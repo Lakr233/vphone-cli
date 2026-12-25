@@ -119,8 +119,8 @@ The result names the template, whether this creation built it, and the patches i
 | An iPad product type | iPadOS | See [iPadOS guests](../firmware/ipados.md) |
 | `AppleTV5,3` | Apple TV HD | Always restored on its own without slimming; takes the `tvos` preset unless `--preset` names another |
 | `AppleTV14,1` | Apple TV 4K (3rd generation) | The same, with the `tvos-4k` preset and its userland from the catalog's OTA |
-| `AppleTV18,1` | Apple TV 4K (4th generation) | Bring-up only: selects `tvos-4k`, restores on its own without slimming, and takes tvOS 27.2 beta (`24K120`) from its full OTA over the Apple TV HD base. Creation requires macOS 27; see the [bring-up notes](../../../Research/Firmware/tvos_support/apple-tv-4k.md) |
-| `RealityDevice14,1` | Apple Vision Pro | Always restored on its own without slimming; takes the `visionos` preset, and visionOS 27.2.1 on cloudOS 27.2 from the catalog |
+| `AppleTV18,1` | Apple TV 4K (4th generation) | Bring-up only: selects `tvos-4k`, restores on its own without slimming, and takes tvOS 27.2 beta (`24K120`) or 27.3.1 (`24K330`) from its full OTA over the Apple TV HD base. Creation requires macOS 27; see the [bring-up notes](../../../Research/Firmware/tvos_support/apple-tv-4k.md) |
+| `RealityDevice14,1` | Apple Vision Pro | Always restored on its own without slimming; takes the `visionos` preset, and visionOS 27.2.1 or later on cloudOS 27.2 from the catalog |
 
 Two more cases:
 

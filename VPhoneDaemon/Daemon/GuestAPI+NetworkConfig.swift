@@ -6,35 +6,70 @@ import VphonedNative
 // MARK: - Network configuration
 
 extension GuestAPI {
-    /// Read, or with `set` write, the interface's IPv4 settings in configd's
-    /// network preferences. The host calls `set` after every connect to hold
-    /// the guest to the address in its manifest.
-    static func networkIPv4(interface: String, set params: [String: Any]?) throws -> [String: Any] {
-        var error: NSString?
-        let result = if let params {
-            vp_network_ipv4_set(interface, params, &error)
-        } else {
-            vp_network_ipv4_get(interface, &error)
+    /// Marks what vphoned writes into configd's network preferences
+    /// (`VPhoneManaged`, `VPhoneOriginalLocalHostName`, …). Only marked settings
+    /// are ever undone, so an address the user typed in the guest's own
+    /// Settings survives a host that asks for DHCP. Guests carry these marks
+    /// on disk: the name must not change.
+    private static let networkOwner = "VPhone"
+
+    /// The interface's IPv4 settings in configd's network preferences.
+    static func networkIPv4(interface: String) throws -> [String: Any] {
+        try networkSettings {
+            var settings = try IcliKit.networkIPv4(interface: interface, owner: networkOwner)
+            settings["active"] = nil // icli's addition: the addresses in use now
+            return settings
         }
-        guard let result = result as? [String: Any] else {
-            throw GuestAPIError.operationFailed(error.map(String.init) ?? "network configuration failed")
-        }
-        return result
     }
 
-    /// Read the guest's mDNS name, or with `set` change it (`.some(nil)` puts
-    /// back the one vphoned replaced).
-    static func networkHostName(set name: String??) throws -> [String: Any] {
-        var error: NSString?
-        let result = if let name {
-            vp_network_hostname_set(name, &error)
-        } else {
-            vp_network_hostname_get(&error)
+    /// The host calls this after every connect to hold the guest to the
+    /// address in its manifest.
+    static func setNetworkIPv4(interface: String, _ params: [String: Any]) throws -> [String: Any] {
+        try networkSettings {
+            switch params["method"] as? String {
+            case "dhcp":
+                return try setNetworkIPv4DHCP(interface: interface, owner: networkOwner)
+            case "manual":
+                guard let address = ipv4Text(params["address"]), let mask = ipv4Text(params["subnet_mask"]),
+                      let router = ipv4Text(params["router"]), let dns = (params["dns"] ?? [String]()) as? [String],
+                      dns.allSatisfy({ ipv4Text($0) != nil })
+                else {
+                    throw GuestAPIError.operationFailed("manual needs address, subnet_mask, router and dns as dotted IPv4 addresses")
+                }
+                // `force`: the host's address also replaces one typed into Settings.
+                return try setNetworkIPv4Manual(
+                    interface: interface, address: address, subnetMask: mask, router: router, dns: dns,
+                    force: true, owner: networkOwner,
+                )
+            default:
+                throw GuestAPIError.operationFailed("method must be manual or dhcp")
+            }
         }
-        guard let result = result as? [String: Any] else {
-            throw GuestAPIError.operationFailed(error.map(String.init) ?? "host name change failed")
+    }
+
+    /// The guest's mDNS name.
+    static func networkHostName() throws -> [String: Any] {
+        try networkSettings { try IcliKit.networkHostName(owner: networkOwner) }
+    }
+
+    /// Change the guest's mDNS name; nil puts back the one vphoned replaced.
+    static func setNetworkHostName(_ name: String?) throws -> [String: Any] {
+        if let name, name.range(of: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\z", options: .regularExpression) == nil {
+            throw GuestAPIError.operationFailed("local_host_name must be 1-63 letters, digits and hyphens")
         }
-        return result
+        return try networkSettings { try IcliKit.setNetworkHostName(name, owner: networkOwner) }
+    }
+
+    /// These methods answer every failure with one code, whatever icli calls it.
+    private static func networkSettings(_ body: () throws -> [String: Any]) throws -> [String: Any] {
+        do { return try body() }
+        catch let error as IcliError { throw GuestAPIError.operationFailed(error.message) }
+    }
+
+    private static func ipv4Text(_ value: Any?) -> String? {
+        var address = in_addr()
+        guard let text = value as? String, inet_pton(AF_INET, text, &address) == 1 else { return nil }
+        return text
     }
 }
 

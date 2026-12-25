@@ -83,7 +83,11 @@ For the manual prepare/restore pipeline, select `homepod-mini` with
 
 ## HomePod Software 27.2 from a full OTA
 
-The 27.2 catalog entry uses HomePod mini's full OTA (`24K120`) over its own
+Apple has native HomePod mini IPSWs from 27.2 (`24K122`) on, and the catalog
+offers those. They do not have the LZRAVEN limit below, so the
+OTA entry it had before is gone. An OTA remains usable with `--ota-source`.
+
+The 27.2 OTA work used HomePod mini's full OTA (`24K120`) over its own
 27.0 (`24J361`) restore IPSW, following the Apple TV 4K userland staging path.
 The original HomePod model, cloudOS 26.4 kernel and boot chain remain the base.
 Apple's update metadata calls the OTA `24K6120`; the archive's BuildManifest
@@ -92,9 +96,7 @@ The [AppleDB record](https://api.appledb.dev/ios/HomePod%20Software;24K120.json)
 lists the same active Apple CDN archive: 3,051,441,612 bytes, SHA-256
 `72830cc7ea154fbb6fa26904d6b527977a5d35fe8130e1fcd027ae9e0243507a`.
 
-The historical `--iphone-source` may name the catalog OTA URL. Preparation
-then resolves the 27.0 restore base and stages the OTA. For existing local
-downloads, pass the restore IPSW and full ZIP separately:
+Pass the restore IPSW and the full ZIP separately:
 
 ```zsh
 "$cli" vm create homepod-mini-27-2 --device AudioAccessory5,1 \
@@ -145,11 +147,8 @@ The 27.2 OTA needs a Mac on macOS 27. Its `payloadv2` chunks are `pbzm`:
 LZRAVEN (`COMPRESSION_LZRAVEN`, 0xD05), which libcompression gained in macOS
 27. On macOS 26.6.2 neither AppleArchive nor `aa` reads them, and the creation
 stopped at "payload.000 could not be read: ioError. Download the OTA again."
-although the archive matched AppleDB's SHA-256 (2026-10-23). The catalog
-records the requirement (`VPhoneOTARelease.minimumHostMacOS`): on an older Mac
-`fw catalog` and the default pairing stop at HomePod Software 27.0, an explicit
-27.2 source is refused before anything is downloaded, and staging refuses a
-`pbzm` chunk by name.
+although the archive matched AppleDB's SHA-256 (2026-10-23). Staging refuses a
+`pbzm` chunk by name on an older Mac.
 
 ## Validation
 

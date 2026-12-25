@@ -163,6 +163,9 @@ final class SwiftRealWorldFormTests: XCTestCase {
         char *vp_a_copy_json(void) {
             return icli_json_or_empty(@{@"on": @YES});
         }
+        NSString *vp_icli_x(void) {
+            return takeJSON(icli_x_json());
+        }
         """),
     ]
 
@@ -170,6 +173,7 @@ final class SwiftRealWorldFormTests: XCTestCase {
         let source = """
         func s() throws -> [String: Any] { try decodeBridgeJSON(takeCString(icli_x_json()), "x") }
         func viaDecoder() throws -> [String: Any] { try decodeLocation(takeCString(icli_x_json())) }
+        func viaWrapper() throws -> [String: Any] { try decodeText(vp_icli_x()) }
         func parsed() throws -> [String: Any] {
             guard let raw = takeCString(icli_x_json()), let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { throw E() }
             return obj
@@ -187,6 +191,7 @@ final class SwiftRealWorldFormTests: XCTestCase {
         let lookup = SwiftLookup(native: { name in self.native.filter { $0.text.contains(name) } })
         XCTAssertEqual(try cell(source, "s", lookup: lookup), "name:string,total:integer")
         XCTAssertEqual(try cell(source, "viaDecoder", lookup: lookup), "name:string,total:integer")
+        XCTAssertEqual(try cell(source, "viaWrapper", lookup: lookup), "name:string,total:integer")
         XCTAssertEqual(try cell(source, "parsed", lookup: lookup), "name:string,total:integer")
         XCTAssertEqual(try cell(source, "copy", lookup: lookup), "on:boolean")
         XCTAssertEqual(try cell(source, "nativeCall", lookup: lookup), "extra:integer,on:boolean")

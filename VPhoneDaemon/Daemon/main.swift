@@ -153,7 +153,7 @@ do {
         GuestIrisinInstaller.refreshBootstrapOnStartup()
         if iPhoneStartup {
             GuestAPI.restoreUSBSerialOnStartup()
-            GuestStaticNames.shared.restoreOnStartup()
+            GuestStaticNames.restoreOnStartup()
             GuestLocationdWatchdog.shared.startOnStartup()
             GuestDeveloperModeSnapshot.shared.startOnStartup()
             GuestAPI.reinstallPersistedCryptexesOnStartup()

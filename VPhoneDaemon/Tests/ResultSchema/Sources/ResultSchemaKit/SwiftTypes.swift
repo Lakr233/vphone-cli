@@ -106,7 +106,7 @@ struct TypeEnv {
         "joined": .string, "uppercased": .string, "lowercased": .string, "trimmingCharacters": .string,
         "replacingOccurrences": .string, "base64EncodedString": .string, "capitalized": .string,
         "hasPrefix": .boolean, "hasSuffix": .boolean, "contains": .boolean, "allSatisfy": .boolean,
-        "starts": .boolean, "mapValues": .object, "sorted": .array, "compactMap": .array, "components": .array, "split": .array,
+        "starts": .boolean, "mapValues": .object, "merging": .object, "sorted": .array, "compactMap": .array, "components": .array, "split": .array,
     ]
 
     func ref(_ expression: ExprSyntax) -> TypeRef {
@@ -240,10 +240,19 @@ struct TypeEnv {
             let converted = Self.type(of: TypeSyntax(IdentifierTypeSyntax(name: .identifier(name))))
             if converted != .any { return TypeRef(key: converted) }
             if name == "Array" { return TypeRef(key: .array) }
+            if name == "Dictionary" { return TypeRef(key: .object) }
+            if name == "autoreleasepool", let closure = call.trailingClosure ?? call.arguments.first?.expression.as(ClosureExprSyntax.self) {
+                return closureResult(closure, argument: TypeRef())
+            }
             if local[name] == nil, file[name] == nil, index.isType(name) { return TypeRef(nominal: name) }
             if call.arguments.isEmpty, call.trailingClosure == nil, let result = closureResults[name] { return result }
             if let nested = functions[name]?.filter({ TypeIndex.accepts($0, call) }), !nested.isEmpty {
                 return returns(nested, call)
+            }
+            // icli's `jsonSafe` keeps a dictionary a dictionary and an array an array.
+            if name == "jsonSafe", let argument = call.arguments.first?.expression {
+                let key = ref(argument).key
+                if key == .object || key == .array { return TypeRef(key: key) }
             }
             if ["min", "max", "abs"].contains(name) { return arithmetic(call.arguments.map(\.expression)) }
             if let key = TypeEnv.freeCalls[name] { return TypeRef(key: key) }
@@ -290,7 +299,7 @@ struct TypeEnv {
               let decl = methods.first?.decl,
               // The same declaration may be indexed twice (the producer's file is also a lookup source).
               methods.allSatisfy({ $0.decl?.trimmedDescription == decl.trimmedDescription }) else { return general }
-        return switched(decl, call, general) ?? returned(by: decl) ?? general
+        return switched(decl, call, general) ?? returned(by: decl, call) ?? general
     }
 
     /// The arm of a `switch` on the parameter's dynamic type that the call's argument selects.
@@ -325,7 +334,8 @@ struct TypeEnv {
 
     /// What an `Any`-returning function returns when every `return` in its body has the same known type
     /// (`do { return try f() } catch { return ["error": e] }` is an object either way).
-    private func returned(by decl: FunctionDeclSyntax) -> TypeRef? {
+    /// A closure `call` passes gives the calls of that parameter their type.
+    private func returned(by decl: FunctionDeclSyntax, _ call: FunctionCallExprSyntax) -> TypeRef? {
         guard depth < 3, let body = decl.body, let tree = decl.root.as(SourceFileSyntax.self) else { return nil }
         let collector = ReturnExpressions()
         collector.walk(body)
@@ -333,6 +343,9 @@ struct TypeEnv {
         var inner = TypeEnv(function: decl, tree: tree, index: index, c: c)
         inner.depth = depth + 1
         inner.shape = nil
+        if let closure = call.trailingClosure, let parameter = decl.signature.parameterClause.parameters.last {
+            inner.closureResults[(parameter.secondName ?? parameter.firstName).text] = closureResult(closure, argument: TypeRef())
+        }
         let refs = collector.expressions.map { inner.ref($0) }
         let result = Self.joined(refs)
         return result.key == .any ? nil : result
@@ -637,13 +650,29 @@ final class TypeCollector: SyntaxVisitor {
     override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind { skipBodies ? .skipChildren : .visitChildren }
     override func visit(_ node: AccessorDeclSyntax) -> SyntaxVisitorContinueKind { skipBodies ? .skipChildren : .visitChildren }
 
-    /// Untyped closure parameters shadow outer names and have no known type.
+    /// The parameter types a known function declares for its trailing closure (`change(domain) { domain in ... }`).
+    private func declaredParameters(_ closure: ClosureExprSyntax) -> [TypeRef] {
+        guard let call = closure.parent?.as(FunctionCallExprSyntax.self), call.trailingClosure?.id == closure.id,
+              let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text else { return [] }
+        let callees = index.candidates(type: nil, name: name, call: call)
+        guard let type = callees.first?.decl?.signature.parameterClause.parameters.last?.type,
+              // The same declaration may be indexed twice.
+              callees.allSatisfy({ $0.decl?.signature.trimmedDescription == callees[0].decl?.signature.trimmedDescription }),
+              let function = type.as(FunctionTypeSyntax.self) ?? type.as(AttributedTypeSyntax.self)?.baseType.as(FunctionTypeSyntax.self)
+        else { return [] }
+        return function.parameters.map { TypeRef.of($0.type) }
+    }
+
+    /// Closure parameters shadow outer names; untyped ones have the type the called function declares, if known.
     override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
         closureStack.append(node.id)
         if skipBodies { return .skipChildren }
         switch node.signature?.parameterClause {
         case .simpleInput(let list):
-            for parameter in list { record(parameter.name.text, TypeRef()) }
+            let declared = declaredParameters(node)
+            for (position, parameter) in list.enumerated() {
+                record(parameter.name.text, position < declared.count ? declared[position] : TypeRef())
+            }
         case .parameterClause(let clause):
             for parameter in clause.parameters {
                 record((parameter.secondName ?? parameter.firstName).text, parameter.type.map(TypeRef.of) ?? TypeRef())
@@ -711,6 +740,15 @@ final class TypeCollector: SyntaxVisitor {
 
     override func visit(_ node: PatternBindingSyntax) -> SyntaxVisitorContinueKind {
         if let tuple = node.pattern.as(TuplePatternSyntax.self) {
+            // `let (a, b): (T, U)`, assigned later: the declared types.
+            if node.initializer == nil, let declared = node.typeAnnotation.flatMap({ TypeRef.of($0.type).tuple }) {
+                for (element, ref) in zip(tuple.elements, declared.refs) {
+                    guard let name = element.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
+                    record(name, ref)
+                    notArrays.insert(name)
+                }
+                return .visitChildren
+            }
             bind(tuple, to: node.initializer?.value)
             return .visitChildren
         }

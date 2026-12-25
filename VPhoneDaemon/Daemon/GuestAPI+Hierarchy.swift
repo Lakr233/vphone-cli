@@ -21,11 +21,6 @@ extension GuestAPI {
         return number.intValue
     }
 
-    private static func hierarchyForeground() throws -> [String: Any] {
-        let front = try verifiedForeground()
-        return ["bundle_id": front.bundle, "pid": front.pid, "verified": front.verified, "source": front.source]
-    }
-
     static func nestedHierarchy(_ params: [String: Any]) throws -> [String: Any] {
         guard params["limit"] == nil,
               !bool(params, "clickable_only"), params["visible_only"] == nil
@@ -35,18 +30,17 @@ extension GuestAPI {
         let count = try hierarchyInteger(params, "max_elements", default: 500, range: 1 ... 2000)
         let depth = try hierarchyInteger(params, "max_depth", default: 32, range: 1 ... 32)
         let duration = try hierarchyInteger(params, "timeout_ms", default: 5000, range: 100 ... 10000)
-        let before = try hierarchyForeground()
-        let pid = before["pid"] as! Int
-        let native = vp_ax_hierarchy(Int32(pid), Int32(count), Int32(depth), Int32(duration))
+        let before = try verifiedForeground()
+        let native = vp_ax_hierarchy(Int32(before.pid), Int32(count), Int32(depth), Int32(duration))
         guard let report = native as? [String: Any] else {
             throw GuestAPIError.operationFailed("Native hierarchy returned no diagnostic snapshot")
         }
-        let after = try hierarchyForeground()
-        guard NSDictionary(dictionary: before).isEqual(to: after) else {
+        let after = try verifiedForeground()
+        guard before == after else {
             throw GuestAPIError.operationFailed("Foreground application changed during hierarchy snapshot")
         }
         return report.merging([
-            "foreground_before": before, "foreground_after": after,
+            "foreground_before": before.json, "foreground_after": after.json,
             "action_eligible": false, "filtering_applied": false,
             "runtime": ["daemon_binary_hash": binaryHash, "pid": ProcessInfo.processInfo.processIdentifier],
         ], uniquingKeysWith: { _, value in value })

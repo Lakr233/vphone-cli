@@ -108,51 +108,10 @@ public enum ARM64 {
     /// BLR X10
     public static let blr_x10: UInt32 = 0xD63F_0140
 
-    // MARK: C23 Cave Instructions (verified via keystone)
+    /// LDP X29, X30, [SP] (verified via keystone)
+    public static let c23_ldpFP_LR: UInt32 = 0xA940_7BFD
 
-    //
-    // These are the fixed instructions used in the faithful upstream C23
-    // shellcode cave (vnode getattr → uid/gid/P_SUGID fixup).
-    // Position-dependent BL/B instructions are NOT included here — they are
-    // encoded at build time by ARM64Encoder.
-
-    public static let c23_cbzX3_0xA8: UInt32 = 0xB400_0543 // cbz x3, #+0xa8
-    public static let c23_subSP_0x400: UInt32 = 0xD110_03FF // sub sp, sp, #0x400
-    public static let c23_stpFP_LR: UInt32 = 0xA900_7BFD // stp x29, x30, [sp]
-    public static let c23_stpX0X1_0x10: UInt32 = 0xA901_07E0 // stp x0, x1, [sp, #0x10]
-    public static let c23_stpX2X3_0x20: UInt32 = 0xA902_0FE2 // stp x2, x3, [sp, #0x20]
-    public static let c23_stpX4X5_0x30: UInt32 = 0xA903_17E4 // stp x4, x5, [sp, #0x30]
-    public static let c23_stpX6X7_0x40: UInt32 = 0xA904_1FE6 // stp x6, x7, [sp, #0x40]
-    public static let c23_movX2_X0: UInt32 = 0xAA00_03E2 // mov x2, x0
-    public static let c23_ldrX0_sp_0x28: UInt32 = 0xF940_17E0 // ldr x0, [sp, #0x28]
-    public static let c23_addX1_sp_0x80: UInt32 = 0x9102_03E1 // add x1, sp, #0x80
-    public static let c23_movzW8_0x380: UInt32 = 0x5280_7008 // movz w8, #0x380
-    public static let c23_stpXZR_X8: UInt32 = 0xA900_203F // stp xzr, x8, [x1]
-    public static let c23_stpXZR_XZR_0x10: UInt32 = 0xA901_7C3F // stp xzr, xzr, [x1, #0x10]
-    public static let c23_cbnzX0_0x4c: UInt32 = 0xB500_0260 // cbnz x0, #+0x4c
-    public static let c23_movW2_0: UInt32 = 0x5280_0002 // mov w2, #0
-    public static let c23_ldrW8_sp_0xcc: UInt32 = 0xB940_CFE8 // ldr w8, [sp, #0xcc]
-    public static let c23_tbzW8_11_0x14: UInt32 = 0x3658_00A8 // tbz w8, #0xb, #+0x14
-    public static let c23_ldrW8_sp_0xc4: UInt32 = 0xB940_C7E8 // ldr w8, [sp, #0xc4]
-    public static let c23_ldrX0_sp_0x18: UInt32 = 0xF940_0FE0 // ldr x0, [sp, #0x18]
-    public static let c23_strW8_x0_0x18: UInt32 = 0xB900_1808 // str w8, [x0, #0x18]
-    public static let c23_movW2_1: UInt32 = 0x5280_0022 // mov w2, #1
-    public static let c23_tbzW8_10_0x14: UInt32 = 0x3650_00A8 // tbz w8, #0xa, #+0x14
-    public static let c23_ldrW8_sp_0xc8: UInt32 = 0xB940_CBE8 // ldr w8, [sp, #0xc8]
-    public static let c23_strW8_x0_0x28: UInt32 = 0xB900_2808 // str w8, [x0, #0x28]
-    public static let c23_cbzW2_0x14: UInt32 = 0x3400_00A2 // cbz w2, #+0x14
-    public static let c23_ldrX0_sp_0x20: UInt32 = 0xF940_13E0 // ldr x0, [sp, #0x20]
-    public static let c23_ldrW8_x0_0x454: UInt32 = 0xB944_5408 // ldr w8, [x0, #0x454]
-    public static let c23_orrW8_0x100: UInt32 = 0x3218_0108 // orr w8, w8, #0x100
-    public static let c23_strW8_x0_0x454: UInt32 = 0xB904_5408 // str w8, [x0, #0x454]
-    public static let c23_ldpX0X1_0x10: UInt32 = 0xA941_07E0 // ldp x0, x1, [sp, #0x10]
-    public static let c23_ldpX2X3_0x20: UInt32 = 0xA942_0FE2 // ldp x2, x3, [sp, #0x20]
-    public static let c23_ldpX4X5_0x30: UInt32 = 0xA943_17E4 // ldp x4, x5, [sp, #0x30]
-    public static let c23_ldpX6X7_0x40: UInt32 = 0xA944_1FE6 // ldp x6, x7, [sp, #0x40]
-    public static let c23_ldpFP_LR: UInt32 = 0xA940_7BFD // ldp x29, x30, [sp]
-    public static let c23_addSP_0x400: UInt32 = 0x9110_03FF // add sp, sp, #0x400
-
-    // MARK: vfs_context_current Shape (verified via keystone)
+    // MARK: System Registers (verified via keystone)
 
     /// mrs x0, tpidr_el1
     public static let mrs_x0_tpidr_el1: UInt32 = 0xD538_D080

@@ -23,7 +23,9 @@
 // the repository: `ks_asm` on the KS_ARCH_ARM64 / KS_MODE_LITTLE_ENDIAN engine,
 // one instruction per line. The same driver reproduced the kernel's own bytes for
 // `mov x26, #0x180000000`, `dup v0.2d, x22` and `str q0, [sp, #0x70]` before
-// it was trusted with these.
+// it was trusted with these. `encodeLdpX` and `encodeMrsTPIDREL1` are from
+// `kstool arm64` of the same version. Keystone refuses every LSE atomic, so the
+// words of `encodeLdsetW` are Apple clang's (`.arch armv8.1-a`).
 
 @testable import FirmwarePatcher
 import Foundation
@@ -610,6 +612,50 @@ struct ARM64EncoderKeystoneParityTests {
             encoded: ARM64Encoder.encodeStpX(rt1: 29, rt2: 30, rn: 31, offset: 0x1F8),
             origin: "STP X max imm7",
         ),
+        // --- encodeLdpX: the patch's restore, zero, both imm7 ends --------
+        ARM64EncodingCase(
+            source: "ldp x0, x1, [sp, #0x10]",
+            keystone: 0xA941_07E0,
+            encoded: ARM64Encoder.encodeLdpX(rt1: 0, rt2: 1, rn: 31, offset: 0x10),
+            origin: "kernel-boot-hook_cred_label restore",
+        ),
+        ARM64EncodingCase(
+            source: "ldp x3, x4, [x5]",
+            keystone: 0xA940_10A3,
+            encoded: ARM64Encoder.encodeLdpX(rt1: 3, rt2: 4, rn: 5, offset: 0),
+            origin: "LDP X offset 0",
+        ),
+        ARM64EncodingCase(
+            source: "ldp x0, x1, [x2, #-0x200]",
+            keystone: 0xA960_0440,
+            encoded: ARM64Encoder.encodeLdpX(rt1: 0, rt2: 1, rn: 2, offset: -0x200),
+            origin: "LDP X min imm7",
+        ),
+        ARM64EncodingCase(
+            source: "ldp x29, x30, [sp, #0x1f8]",
+            keystone: 0xA95F_FBFD,
+            encoded: ARM64Encoder.encodeLdpX(rt1: 29, rt2: 30, rn: 31, offset: 0x1F8),
+            origin: "LDP X max imm7",
+        ),
+        // --- encodeMrsTPIDREL1 --------------------------------------------
+        ARM64EncodingCase(
+            source: "mrs x8, tpidr_el1",
+            keystone: 0xD538_D088,
+            encoded: ARM64Encoder.encodeMrsTPIDREL1(rt: 8),
+            origin: "kernel-boot-fpfs_scoped_open thread",
+        ),
+        ARM64EncodingCase(
+            source: "mrs x0, tpidr_el1",
+            keystone: 0xD538_D080,
+            encoded: ARM64Encoder.encodeMrsTPIDREL1(rt: 0),
+            origin: "MRS TPIDR_EL1 lowest Rt",
+        ),
+        ARM64EncodingCase(
+            source: "mrs x30, tpidr_el1",
+            keystone: 0xD538_D09E,
+            encoded: ARM64Encoder.encodeMrsTPIDREL1(rt: 30),
+            origin: "MRS TPIDR_EL1 highest Rt",
+        ),
     ]
 
     // Frozen from Keystone 0.9.2 ks_asm outside the repository.
@@ -875,6 +921,39 @@ struct ARM64EncoderRangeTests {
         #expect(ARM64Encoder.encodeStpX(rt1: 0, rt2: 1, rn: 31, offset: 0x200) == nil, "one past imm7")
         #expect(ARM64Encoder.encodeStpX(rt1: 0, rt2: 1, rn: 31, offset: -0x208) == nil, "one below imm7")
         #expect(ARM64Encoder.encodeStpX(rt1: 32, rt2: 1, rn: 31, offset: 0) == nil)
+    }
+
+    @Test func `ldp refuses unscalable offsets and one register twice`() {
+        #expect(ARM64Encoder.encodeLdpX(rt1: 0, rt2: 1, rn: 31, offset: 0x74) == nil, "multiple of 8")
+        #expect(ARM64Encoder.encodeLdpX(rt1: 0, rt2: 1, rn: 31, offset: 0x200) == nil, "one past imm7")
+        #expect(ARM64Encoder.encodeLdpX(rt1: 0, rt2: 1, rn: 31, offset: -0x208) == nil, "one below imm7")
+        #expect(ARM64Encoder.encodeLdpX(rt1: 32, rt2: 1, rn: 31, offset: 0) == nil)
+        #expect(ARM64Encoder.encodeLdpX(rt1: 1, rt2: 1, rn: 31, offset: 0) == nil)
+    }
+
+    // MARK: LDSET
+
+    /// Apple clang's words, read back through Capstone: the mask is the first
+    /// operand, the old value the second.
+    @Test func `ldset matches clang`() throws {
+        let cases: [(word: UInt32, text: String, encoded: Data?)] = [
+            (0xB828_3128, "ldset w8, w8, [x9]", ARM64Encoder.encodeLdsetW(rs: 8, rt: 8, rn: 9)),
+            (0xB820_3041, "ldset w0, w1, [x2]", ARM64Encoder.encodeLdsetW(rs: 0, rt: 1, rn: 2)),
+            (0xB83E_33C0, "ldset w30, w0, [x30]", ARM64Encoder.encodeLdsetW(rs: 30, rt: 0, rn: 30)),
+            (0xB83F_301E, "ldset wzr, w30, [x0]", ARM64Encoder.encodeLdsetW(rs: 31, rt: 30, rn: 0)),
+        ]
+        for (word, text, encoded) in cases {
+            let bytes = try #require(encoded)
+            #expect(bytes == ARM64.encodeU32(word), "\(text)")
+            let instruction = try #require(ARM64Disassembler().disassembleOne(bytes))
+            #expect("\(instruction.mnemonic) \(instruction.operandString)" == text)
+        }
+        // Without a destination it is written STSET.
+        #expect(ARM64Encoder.encodeLdsetW(rs: 0, rt: 31, rn: 31) == ARM64.encodeU32(0xB820_33FF), "stset w0, [sp]")
+        #expect(ARM64Encoder.encodeLdsetW(rs: 32, rt: 0, rn: 0) == nil)
+        #expect(ARM64Encoder.encodeLdsetW(rs: 0, rt: 32, rn: 0) == nil)
+        #expect(ARM64Encoder.encodeLdsetW(rs: 0, rt: 0, rn: 32) == nil)
+        #expect(ARM64Encoder.encodeMrsTPIDREL1(rt: 32) == nil)
     }
 
     // MARK: CSET

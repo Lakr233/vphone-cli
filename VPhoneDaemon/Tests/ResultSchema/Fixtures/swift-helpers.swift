@@ -322,3 +322,113 @@ func storedState() -> [String: Any] {
     guard flag else { return ["udid": NSNull(), "path": NSNull()] }
     return ["udid": storedName() ?? NSNull(), "path": appPath()]
 }
+
+// Helpers that parse the bridge call they are given, under icli's names for them.
+// expect: listWidgets => count:integer,items:array
+func listWidgets() throws -> [String: Any] { try bridgeJSON(icli_widget_json(3)) }
+
+// A helper that returns what its closure parameter returns: the call site's closure, read where it was written.
+// expect: changeSetting => domain:string,pid:integer
+func changeSetting(_ domain: String) throws -> [String: Any] {
+    let pid = pidCount()
+    return try locked(domain) { name in
+        ["domain": appPath(), "pid": pid]
+    }
+}
+
+func locked(_ domain: String, _ body: (String) throws -> [String: Any]) throws -> [String: Any] {
+    guard !domain.isEmpty else { throw Failure() }
+    return try body(domain)
+}
+
+// A trailing closure skips a defaulted parameter that is not a function.
+// expect: changeQuietly => domain:string
+func changeQuietly() throws -> [String: Any] { try withCodes { ["domain": appPath()] } }
+
+func withCodes(_ codes: Set<Int> = [], _ body: () throws -> [String: Any]) throws -> [String: Any] { try body() }
+
+// `(row["a"], row["b"]) = (x, y)` writes both keys.
+// expect: tupleWrites => id:string,path:string,pid:integer
+func tupleWrites() -> [String: Any] {
+    var row: [String: Any] = ["id": appPath()]
+    (row["pid"], row["path"]) = (pidCount(), appPath())
+    return row
+}
+
+// `row["k"] = nil` removes the key for the rest of its block; after the block it may be missing.
+// expect: removesKey => kept:integer?,maybe:string?
+func removesKey(flag: Bool) -> [String: Any] {
+    var row: [String: Any] = ["gone": 1, "kept": 2]
+    if flag { row["maybe"] = appPath() } else { row["kept"] = nil }
+    row["gone"] = nil
+    return row
+}
+
+// `let (a, b): (T, U)`, assigned later, has the declared types.
+// expect: declaredTuple => label:string,size:integer
+func declaredTuple(flag: Bool) -> [String: Any] {
+    let (label, size): (String, Int)
+    if flag { (label, size) = ("a", 1) } else { (label, size) = ("b", 2) }
+    return ["label": label, "size": size]
+}
+
+// Storing an optional stores nothing when it is nil.
+// expect: storesOptionals => cast:string?,first:string?,kept:string
+func storesOptionals(_ params: [String: Any]) -> [String: Any] {
+    var row: [String: Any] = ["kept": appPath()]
+    row["cast"] = params["a"] as? String
+    row["first"] = (params["b"] as? [String])?.first
+    return row
+}
+
+// expect: typedCalls => merged:object,pooled:integer
+func typedCalls() -> [String: Any] {
+    let extra: [String: Any] = [:]
+    return ["merged": extra.merging(extra) { $1 }, "pooled": autoreleasepool { pidCount() }]
+}
+
+// icli's `appDicts(helper(), "k")` is the array of dictionaries under `k`.
+// expect: widgetRow => a:string,x:integer?
+func widgetRow(_ id: String) throws -> [String: Any] {
+    guard let row = try appDicts(widgets(), "widgets").first(where: { $0["a"] as? String == id }) else { throw Failure() }
+    return row
+}
+
+// `if let result = try a() ?? b()`: either helper's keys.
+// expect: eitherHelper => a:string?,exists:boolean?,key:string?,name:string?,value:string:null?
+func eitherHelper() throws -> [String: Any] {
+    if let result = try storeValue("k", value: appPath()) ?? nameOnly() { return result }
+    return ["a": appPath()]
+}
+
+func nameOnly() -> [String: Any]? { ["name": appPath()] }
+
+// The type of an `Any`-returning helper that hands on its closure's value; `jsonSafe` keeps a dictionary one.
+// expect: guardedValues => rows:object,safe:object
+func guardedValues() -> [String: Any] {
+    func attempt(_ body: () throws -> Any) -> Any {
+        do { return try body() } catch { return ["error": "failed"] }
+    }
+    let info: [String: Any] = [:]
+    return ["rows": attempt { try storeValue("k", value: nil) }, "safe": jsonSafe(info)]
+}
+
+// iDroid's installer is never in a vphone guest: what icli answers there is no part of the result.
+// expect: noForeignInstaller => path:string
+func noForeignInstaller(_ path: String) -> [String: Any] {
+    if IDroidInstalld.isPresent(), !path.isEmpty {
+        return ["delegated": "x", "path": path]
+    }
+    return ["path": path]
+}
+
+struct StagedThing { let stage, bundle: String }
+
+func stageThing() -> StagedThing { StagedThing(stage: appPath(), bundle: appPath()) }
+
+// `let a, b: T` declares both as `T`.
+// expect: groupedMembers => bundle:string,stage:string
+func groupedMembers() -> [String: Any] {
+    let staged = stageThing()
+    return ["bundle": staged.bundle, "stage": staged.stage]
+}
