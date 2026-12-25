@@ -277,7 +277,9 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
                 log?("  [.] VisionCore opens the detector's source in \(name)")
             }
         } else if symbols[compilerSymbol] == nil {
-            return .unreachable("TextRecognition neither opens a model source through VisionCore nor compiles one itself")
+            // A loader in an unknown form is a finder that needs a repair, not a release
+            // without one: a miss leaves what an earlier install wrote.
+            throw PatcherError.patchSiteNotFound("expected TextRecognition to open a model source through VisionCore or to compile one itself")
         }
 
         let calls = callers(of: Set(called.map(\.address)), in: text.code, at: text.address, disassembler: disassembler)
