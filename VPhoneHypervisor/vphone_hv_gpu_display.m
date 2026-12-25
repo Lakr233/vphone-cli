@@ -151,6 +151,10 @@ static IOSurfaceRef create_export_iosurface(uint32_t w, uint32_t h) {
         (id)kIOSurfaceBytesPerElement: @4,
         (id)kIOSurfaceBytesPerRow: @(bpr),
         (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA'),
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        (id)kIOSurfaceIsGlobal: @YES,
+#pragma clang diagnostic pop
     };
     return IOSurfaceCreate((__bridge CFDictionaryRef)props);
 }
