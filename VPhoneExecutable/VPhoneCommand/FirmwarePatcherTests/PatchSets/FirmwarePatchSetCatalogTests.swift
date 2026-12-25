@@ -857,21 +857,21 @@ struct FirmwarePatchSetCatalogTests {
 
     @Test(arguments: [FirmwareGuestSystemPatchSet.glesUpperLeft, FirmwareGuestSystemPatchSet.metalVertexIDFormat,
                      FirmwareGuestSystemPatchSet.glesPrimitiveRestart, FirmwareGuestSystemPatchSet.glesPointDraw,
-                     FirmwareGuestSystemPatchSet.glesBlitOrientation])
-    func `Native GLES corrections follow the driver transport across userland versions`(patch: String) throws {
-        for base in ["26.4", "26.5", "26.6", "26.6.2", "26.7", "27.0.1", "27.1", "unknown"] {
-            for cloud in ["26.1", "26.4", "26.5", "unknown"] {
+                     FirmwareGuestSystemPatchSet.glesBlitOrientation, FirmwareGuestSystemPatchSet.paravirtGPUIndexOffset,
+                     FirmwareGuestSystemPatchSet.paravirtGPUPrimitiveRestart])
+    func `GPU driver corrections are left to the driver, not to a release`(patch: String) throws {
+        for base in ["26.4", "26.5", "26.6", "26.6.2", "26.7", "27.0.1", "27.1", "27.3.1", "unknown"] {
+            for cloud in ["26.1", "26.4", "26.5", "27.2", "28.0", "unknown"] {
                 let plan = try VPhonePatchPlan.resolve(
                     preset: FirmwarePatchSetCatalog.standardPreset,
                     patchSets: FirmwarePatchSetCatalog.bundled,
                     iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
                 )
-                let supported = cloud == "26.4"
-                #expect(plan.isEnabled(patch) == supported, "\(base)/\(cloud)")
+                #expect(plan.isEnabled(patch), "\(base)/\(cloud)")
                 let updated = FirmwareGuestPatchResolution.effectiveEnabled(
                     planEnabled: [], selectionEnabled: plan.enabled,
                 )
-                #expect(updated.contains(patch) == supported, "A guest update must include new patches absent from the boot plan")
+                #expect(updated.contains(patch), "A guest update must include new patches absent from the boot plan")
             }
         }
         let blocked = try VPhonePatchPlan.resolve(
@@ -885,22 +885,16 @@ struct FirmwarePatchSetCatalogTests {
         #expect(!FirmwareGuestPatchResolution.effectiveEnabled(
             planEnabled: [patch], selectionEnabled: blocked.enabled,
         ).contains(patch))
-        let unsupported = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.standardPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.1"), cloudOS: VPhoneVersion("26.5"),
-            allowed: [patch],
-        )
-        #expect(!unsupported.isEnabled(patch), "An explicit selection must not widen the version gate")
-        // Test the preset exclusions on the applicable pair so the version
-        // gate cannot hide an accidentally missing block-list entry.
         for preset in [FirmwarePatchSetCatalog.tvOSPreset, FirmwarePatchSetCatalog.tvOS4KPreset,
-                       FirmwarePatchSetCatalog.homePodMiniPreset, FirmwarePatchSetCatalog.homeViewPreset] {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion("26.6.2"), cloudOS: VPhoneVersion("26.4"),
-            )
-            #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+                       FirmwarePatchSetCatalog.homePodMiniPreset, FirmwarePatchSetCatalog.homeViewPreset,
+                       FirmwarePatchSetCatalog.visionOSPreset, FirmwarePatchSetCatalog.watchOSPreset] {
+            for (base, cloud) in [("26.6.2", "26.4"), ("27.3.1", "27.2")] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
+                )
+                #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+            }
         }
     }
 

@@ -132,7 +132,9 @@ kernel-cfw-display_promotion`, then `cfw update-kernel`.
 ## Heap index buffers reach the host whole (2026-10-14)
 
 New guest patch **`system-paravirt_gpu-cfw-heap_index_offset`**, on in
-`standard`, gated to cloudOS 26.4: four words in the paravirtual GPU driver.
+`standard`: four words in the paravirtual GPU driver. Until 2026-12-25 it was
+declared for cloudOS 26.4 only; now
+[the installed driver decides](opengl-es.md#the-driver-decides-2026-12-25).
 
 **Symptom.** Unity games (Wing Fighter on iOS 27.0.1, Subway Surfers on iPadOS
 26.6.2) drew meshes with the right vertices and the wrong triangles. A probe
@@ -148,12 +150,12 @@ those fields (`strh`). The heap offset is never part of the test, so it wraps.
 **Patch.** The selecting `cbz`/`cbnz` in each of the three methods (two in the
 `baseVertex:baseInstance:` one) becomes a `b` to the full command:
 
-| Offset (23E5207q) | Before | After |
-| --- | --- | --- |
-| `0x140b0` | `dc0000b5` `cbnz x28, +0x18` | `06000014` `b +0x18` |
-| `0x1421c` | `db0000b5` `cbnz x27, +0x18` | `06000014` `b +0x18` |
-| `0x143b4` | `540100b5` `cbnz x20, +0x28` | `0a000014` `b +0x28` |
-| `0x143c4` | `78010034` `cbz w24, +0x2c` | `0b000014` `b +0x2c` |
+| Offset (23E5207q) | Offset (24B115) | Before | After |
+| --- | --- | --- | --- |
+| `0x140b0` | `0x148ac` | `dc0000b5` `cbnz x28, +0x18` | `06000014` `b +0x18` |
+| `0x1421c` | `0x14a20` | `db0000b5` `cbnz x27, +0x18` | `06000014` `b +0x18` |
+| `0x143b4` | `0x14bc4` | `540100b5` `cbnz x20, +0x28` | `0a000014` `b +0x28` |
+| `0x143c4` | `0x14bd4` | `78010034` `cbz w24, +0x2c` | `0b000014` `b +0x2c` |
 
 The sites are found by content, not offset: the compact command's `mov w2,
 #size ; mov w3, #command` pair is unique in `__text`, the word before it must

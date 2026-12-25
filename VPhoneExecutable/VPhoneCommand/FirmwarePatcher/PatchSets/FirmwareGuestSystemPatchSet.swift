@@ -651,7 +651,6 @@ public enum FirmwareGuestSystemPatchSet {
                 ordinary draws, caller buffers and source texture coordinates stay intact.
                 """,
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(cloudOS: .release(major: 26, minor: 4)),
             ),
 
             // Depth conversion and its cache dependencies are not tied to an
@@ -690,9 +689,6 @@ public enum FirmwareGuestSystemPatchSet {
                 point-size checks in AppleMetalGLRenderer; other draw guards remain active.
                 """,
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(
-                    cloudOS: .release(major: 26, minor: 4),
-                ),
             ),
             VPhonePatchDeclaration(
                 identifier: glesPrimitiveRestart,
@@ -705,9 +701,6 @@ public enum FirmwareGuestSystemPatchSet {
                 correction. The fallback copies vertex data on the CPU.
                 """,
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(
-                    cloudOS: .release(major: 26, minor: 4),
-                ),
             ),
             VPhonePatchDeclaration(
                 identifier: metalVertexIDFormat,
@@ -719,9 +712,6 @@ public enum FirmwareGuestSystemPatchSet {
                 original descriptor and shader code are unchanged.
                 """,
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(
-                    cloudOS: .release(major: 26, minor: 4),
-                ),
             ),
             VPhonePatchDeclaration(
                 identifier: "dyld-boot-maxslide",
@@ -978,9 +968,6 @@ public enum FirmwareGuestSystemPatchSet {
                 environment setting takes precedence.
                 """,
                 target: .guestFile(path: glesUpperLeftMarker),
-                applicability: VPhonePatchApplicability(
-                    cloudOS: .release(major: 26, minor: 4),
-                ),
             ),
             VPhonePatchDeclaration(
                 identifier: ios17Wallpaper,
@@ -1052,7 +1039,6 @@ public enum FirmwareGuestSystemPatchSet {
                 mesh's indices.
                 """,
                 target: .guestExecutable(path: "/\(paravirtGPUDriverPath)"),
-                applicability: VPhonePatchApplicability(cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: paravirtGPUPrimitiveRestart,
@@ -1063,7 +1049,6 @@ public enum FirmwareGuestSystemPatchSet {
                 index and fails the whole command buffer, so nothing an OpenGL ES app draws appears.
                 """,
                 target: .guestExecutable(path: "/\(paravirtGPUDriverPath)"),
-                applicability: VPhonePatchApplicability(cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: paravirtGPUCompilerCache,
