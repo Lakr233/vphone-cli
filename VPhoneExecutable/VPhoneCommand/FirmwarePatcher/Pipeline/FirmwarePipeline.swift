@@ -913,7 +913,12 @@ public final class FirmwarePipeline {
         log("[*] Patch preset:     \(preset.identifier)"
             + "  (\(plan.patchSets.count) sets, \(plan.enabled.count) patches on)")
         if !plan.skippedByVersion.isEmpty {
-            log("[*] Not applicable:    \(plan.skippedByVersion.count) patches for other OS versions")
+            log("[*] Not for iOS \(iOSBase?.description ?? "of an unknown release") on cloudOS "
+                + "\(cloudOS?.description ?? "of an unknown release"): \(plan.skippedByVersion.count) selected patches")
+            let skipped = plan.declarations.filter { plan.skippedByVersion.contains($0.identifier) }
+            for (releases, patches) in Dictionary(grouping: skipped, by: \.applicability.description).sorted(by: { $0.key < $1.key }) {
+                log("    declared for \(releases): \(patches.map(\.identifier).sorted().joined(separator: ", "))")
+            }
         }
         let blocked: [String] = plan.declarations
             .filter { !plan.enabled.contains($0.identifier) && !plan.skippedByVersion.contains($0.identifier) }

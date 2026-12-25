@@ -38,12 +38,115 @@ public extension FirmwareGuestPatchResolution {
         [.homePod, .vision].contains(device.family) || (device.family == .appleTV && !device.hasPlainArm64Userland)
     }
 
+    /// Patches only one kind of device has a use for.
+    struct DeviceRule: Sendable {
+        public let patches: Set<String>
+        public let serves: @Sendable (VPhoneGuestDevice) -> Bool
+        /// What an install says when one was allowed by name for another device.
+        public let refusal: String
+
+        init(_ patches: Set<String>, _ refusal: String, serves: @escaping @Sendable (VPhoneGuestDevice) -> Bool) {
+            self.patches = patches
+            self.serves = serves
+            self.refusal = refusal
+        }
+
+        init(_ patches: Set<String>, only family: VPhoneGuestDevice.Family, _ refusal: String) {
+            self.init(patches, refusal) { $0.family == family }
+        }
+    }
+
+    static let deviceRules: [DeviceRule] = {
+        typealias System = FirmwareGuestSystemPatchSet
+        return [
+            DeviceRule([System.visionOSNonfatalServices], only: .vision,
+                       "Headless service panic policies are available only for visionOS research guests."),
+            DeviceRule([System.visionOSSkipBuddy], only: .vision,
+                       "The headset onboarding preference requires a visionOS guest."),
+            DeviceRule([System.visionOSEnvironments], only: .vision,
+                       "The native environment feature flag requires a visionOS guest."),
+            DeviceRule([System.visionOSFramePacing], only: .vision,
+                       "The V201 frame pacing correction requires a visionOS guest."),
+            DeviceRule([System.visionOSMigrationProgress], only: .vision,
+                       "Windowless migration progress requires a visionOS guest."),
+            DeviceRule(System.visionOSDisplayIPCPatches
+                .union([System.visionOSVirtualProduct, System.visionOSLegacyUXM, System.visionOSUXMIPC]), only: .vision,
+                "The virtual display product, legacy UXM and native IPC experiments require a visionOS research guest."),
+            DeviceRule([System.bluetoothHCITransport], only: .iPhone, CustomFirmwareBluetoothTransportError.family.description),
+            DeviceRule([System.tvLegacySetup], only: .appleTV,
+                       "The TV setup compatibility patch is supported only for an Apple TV guest."),
+            DeviceRule([System.tvSetupDisplayLookup], only: .appleTV,
+                       "The TV setup display-connection patch is supported only for an Apple TV guest."),
+            DeviceRule([System.tvLocalActivation], only: .appleTV,
+                       "The TV local-activation patch is supported only for an Apple TV guest."),
+            DeviceRule([System.tvSetupFocus], only: .appleTV,
+                       "The TV setup focus adapter is supported only for an Apple TV guest."),
+            DeviceRule([System.homeViewProfileLookup], only: .homeView,
+                       "HomeView guest-profile keybag access requires a HomeView guest."),
+            DeviceRule([FirmwareGuestDisplayPatchSet.homeViewSwapEnd], only: .homeView,
+                       "The HomeView framebuffer layout requires a HomeView guest."),
+            DeviceRule([System.homeViewCampoDisplay], only: .homeView,
+                       "The Siri AI display adapter requires a HomeView guest."),
+            DeviceRule([System.homeViewNetwork, System.homeViewWidgetFallback, System.homeViewHomeGesture], only: .homeView,
+                       "BreadBoard adapters require a HomeView guest."),
+            DeviceRule([System.homeViewDisplayLookups], only: .homeView,
+                       "BreadBoard display access is supported only for a HomeView guest."),
+            DeviceRule([System.homeViewSetupBypass], only: .homeView,
+                       "The HomeView setup bypass is supported only for a HomeView guest."),
+            DeviceRule([System.homeViewEnvironmentService], only: .homeView,
+                       "The HomeView environment simulation service requires a HomeView guest."),
+            DeviceRule([System.homePodTopCap], only: .homePod,
+                       "The HomePod top-cap patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodSetupBypass], only: .homePod,
+                       "The HomePod setup-completion patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodAirPlayVM], only: .homePod,
+                       "The HomePod AirPlay patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodAudioProduct], only: .homePod,
+                       "The HomePod audio-product patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodWelcome], only: .homePod,
+                       "The HomePod welcome patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodSiriSpeech], only: .homePod,
+                       "The HomePod Siri-speech patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodAdHocInstall], only: .homePod,
+                       "The HomePod local app signature patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodCryptexStaging, System.homePodCryptexClass],
+                       "The developer image patches are supported only for a HomePod, Apple TV 4K or Vision Pro guest.",
+                       serves: { takesStagedDeveloperImage($0) }),
+            DeviceRule([System.homePodSoundGlow], only: .homePod,
+                       "The HomePod Sound Glow patch is supported only for a HomePod guest."),
+            DeviceRule([System.homePodOTAUserland], only: .homePod,
+                       "The HomePod OTA userland patch is supported only for a HomePod guest."),
+        ]
+    }()
+
+    /// The patches of `enabled` that another kind of device has a use for and
+    /// nobody chose for this one.
+    ///
+    /// A preset with a block list turns on every patch it does not name, and one
+    /// exported by an older bundle cannot name those of a later bundle. A patch
+    /// that an allow list or the VM's own selection names stays in, and
+    /// ``refusal(enabled:for:)`` stops the install.
+    static func patchesForAnotherDevice(
+        enabled: Set<String>, device: VPhoneGuestDevice, preset: VPhonePatchPreset?, allowed: Set<String>,
+    ) -> Set<String> {
+        var named = allowed
+        if case let .allow(identifiers) = preset?.selection { named.formUnion(identifiers) }
+        return deviceRules.filter { !$0.serves(device) }
+            .reduce(into: Set<String>()) { $0.formUnion($1.patches) }
+            .intersection(enabled).subtracting(named)
+    }
+
+    /// Why an install of `enabled` on `device` must stop, or nil.
+    static func refusal(enabled: Set<String>, for device: VPhoneGuestDevice) -> String? {
+        deviceRules.first { !$0.serves(device) && !$0.patches.isDisjoint(with: enabled) }?.refusal
+    }
+
     /// Patches for other models than `device`.
     ///
     /// A guest whose board tree could not be recovered is not covered here: its
     /// repair is missed.
     static func patchesForOtherDevices(than device: VPhoneGuestDevice) -> Set<String> {
-        var result = Set<String>()
+        var result = deviceRules.filter { !$0.serves(device) }.reduce(into: Set<String>()) { $0.formUnion($1.patches) }
         // An iPhone XS Max is not presented as its own board.
         if !device.presentsBoard {
             result.insert(FirmwareGuestSystemPatchSet.prebootBoardAudio)
@@ -58,14 +161,8 @@ public extension FirmwareGuestPatchResolution {
         if ![.iPhone, .iPad].contains(device.family) {
             result.insert(FirmwareGuestSystemPatchSet.prebootVirtualUSBDriverKit)
         }
-        if device.family != .homePod {
-            result.formUnion([FirmwareGuestSystemPatchSet.homePodAudioProduct, FirmwareGuestSystemPatchSet.homePodOTAUserland])
-        }
         if !device.usesTVOS || device.family == .homePod {
             result.insert(FirmwareGuestSystemPatchSet.tvOTAUserland)
-        }
-        if !takesStagedDeveloperImage(device) {
-            result.insert(FirmwareGuestSystemPatchSet.homePodCryptexClass)
         }
         if !isFoldable(device) {
             result.formUnion(foldablePatches)
@@ -84,13 +181,15 @@ public extension FirmwareGuestPatchResolution {
     }
 
     /// The program each of these patches changes, by its path on the System
-    /// volume. Not every system that passes the version gate has it.
+    /// volume. Not every system has it.
     static let optionalPrograms: [String: String] = {
         let virtualAudio = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
         return [
             "system-campo-cfw-entitlements": "Applications/Campo.app/Campo",
             "system-debugserver-cfw-install": CustomFirmwareDebugserver.guestPath,
+            FirmwareGuestSystemPatchSet.settingsRootRows: "Applications/Preferences.app/Preferences",
             FirmwareGuestSystemPatchSet.tvSetupDisplayLookup: "Applications/SetupBackground.app/SetupBackground",
+            FirmwareGuestSystemPatchSet.tvSetupFocus: "Applications/Setup.app/Setup",
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerRouteThrows: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioMuteSetThrow: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerProtectionGate: virtualAudio,

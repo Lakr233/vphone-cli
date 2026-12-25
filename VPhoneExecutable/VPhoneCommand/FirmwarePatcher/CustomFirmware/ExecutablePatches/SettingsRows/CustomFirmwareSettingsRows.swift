@@ -1,11 +1,11 @@
-import CryptoKit
 import Foundation
 import VPhonePatchKit
 
-/// Reviewed iOS 27 / 24A435 Settings root-row transformation.
+/// Settings root-row transformation, for any Preferences whose rows are built the same way.
 /// Discovery uses Swift witnesses and native Mach-O import tables, never fixed addresses.
-/// Input is deliberately restricted to the reviewed original; apply to the installer's
-/// pristine backup. Signing, deployment, patch selection and receipts belong to the caller.
+/// All five instructions must be found, each at one place, or nothing is changed. A patched
+/// file has none of them left: apply to the installer's pristine backup. Signing,
+/// deployment, patch selection and receipts belong to the caller.
 public enum CustomFirmwareSettingsRows {
     public struct Edit: Sendable {
         public let identifier: String
@@ -25,12 +25,6 @@ public enum CustomFirmwareSettingsRows {
         "WalletAndApplePayOrPaymentAndContactlessListItemProvider",
     ]
     public static func patchPreferences(_ original: Data) throws -> Result {
-        let digest = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
-        guard digest == "e59851f14f29409590a6de76ca2fe9b9912341aee526a278692ef0d7a86ee2f3" else {
-            throw InvalidImage(
-                description: "unreviewed Preferences input; use the pristine reviewed backup",
-            )
-        }
         let image = try Image(original)
         var edits = try providerEdits(image)
         edits += try gameCenterEdits(image)
@@ -97,6 +91,12 @@ public enum CustomFirmwareSettingsRows {
             }
         }
 
+        /// A size or file offset, which no file has beyond `Int`.
+        func length(_ p: Int) throws -> Int {
+            guard let value = try Int(exactly: quad(p)) else { throw InvalidImage(description: "bad length") }
+            return value
+        }
+
         func quad(_ p: Int) throws -> UInt64 {
             try check(p, 8)
             return data.withUnsafeBytes {
@@ -146,16 +146,16 @@ public enum CustomFirmwareSettingsRows {
                     guard n >= 72 else { throw InvalidImage(description: "short segment") }
                     let count = try Int(word(p + 64))
                     guard count <= (n - 72) / 80 else { throw InvalidImage(description: "short sections") }
-                    let file = try Int(quad(p + 40))
-                    let size = try quad(p + 48)
-                    try check(file, Int(size))
-                    try segments.append(Segment(va: quad(p + 24), size: size, file: file))
+                    let file = try length(p + 40)
+                    let size = try length(p + 48)
+                    try check(file, size)
+                    try segments.append(Segment(va: quad(p + 24), size: UInt64(size), file: file))
                     for i in 0 ..< count {
                         let s = p + 72 + i * 80
                         try sections.append(
                             Section(
                                 name: String(decoding: data[s ..< s + 16].prefix(while: { $0 != 0 }), as: UTF8.self),
-                                va: quad(s + 32), size: Int(quad(s + 40)), file: Int(word(s + 48)),
+                                va: quad(s + 32), size: length(s + 40), file: Int(word(s + 48)),
                             ),
                         )
                     }
@@ -186,7 +186,9 @@ public enum CustomFirmwareSettingsRows {
                     if value == 0 {
                         break
                     }
-                    va += value
+                    let next = va.addingReportingOverflow(value)
+                    guard !next.overflow else { throw InvalidImage(description: "bad function start") }
+                    va = next.partialValue
                     starts.insert(va)
                 }
             }
@@ -228,7 +230,7 @@ public enum CustomFirmwareSettingsRows {
                           image.starts.contains(UInt64(op.imm))
                     else { continue }
                     let body = try instructions(image, UInt64(op.imm))
-                    for k in 1 ..< body.count {
+                    for k in body.indices.dropFirst() {
                         let prev = body[k - 1]
                         let branch = body[k]
                         guard prev.mnemonic == "cmp", let ops = prev.detail?.operands, ops.count == 2,
@@ -307,7 +309,7 @@ public enum CustomFirmwareSettingsRows {
                     if flags == 6 || flags == 7 {
                         try pointerSections.append(
                             (
-                                image.quad(section + 32), Int(image.quad(section + 40)) / 8,
+                                image.quad(section + 32), image.length(section + 40) / 8,
                                 Int(image.word(section + 68)),
                             ),
                         )
@@ -340,7 +342,7 @@ public enum CustomFirmwareSettingsRows {
                 if try image.name(strings + nameOffset, stringSize - nameOffset)
                     == "_MCFeatureGameCenterAllowed"
                 {
-                    targets.append(base + UInt64(slot * 8))
+                    targets.append(base &+ UInt64(slot * 8))
                 }
             }
         }
@@ -349,16 +351,17 @@ public enum CustomFirmwareSettingsRows {
         guard let text = image.sections.first(where: { $0.name == "__text" }) else {
             throw InvalidImage(description: "missing text")
         }
+        try image.check(text.file, text.size)
         let decoder = ARM64Disassembler()
         let code = decoder.disassemble(Data(image.data[text.file ..< text.file + text.size]), at: text.va)
         var candidates: [(Int, Int, UInt32)] = []
-        for i in 8 ..< code.count {
+        for i in code.indices.dropFirst(8) {
             let a = code[i - 1]
             let l = code[i]
             guard a.mnemonic == "adrp", l.mnemonic == "ldr", let ao = a.detail?.operands,
                   let lo = l.detail?.operands, ao.count == 2, lo.count == 2, ao[1].type == .immediate,
                   lo[1].type == .memory, ao[0].reg == lo[1].mem.base,
-                  UInt64(ao[1].imm) + UInt64(lo[1].mem.disp) == got
+                  UInt64(bitPattern: ao[1].imm) &+ UInt64(bitPattern: Int64(lo[1].mem.disp)) == got
             else { continue }
             let tag = code[i - 4]
             let call = code[i - 3]
@@ -377,10 +380,12 @@ public enum CustomFirmwareSettingsRows {
             throw InvalidImage(description: "expected one construction block, got \(candidates.count)")
         }
         let (s, t, rn) = candidates[0]
-        let changes = [
-            (code[s], ARM64Encoder.encodeStrXUnsignedOffset(rt: 31, rn: rn, offset: 0)!),
-            (code[t], ARM64Encoder.encodeMovzW(rd: 2, imm16: 2)!),
+        guard let clear = ARM64Encoder.encodeStrXUnsignedOffset(rt: 31, rn: rn, offset: 0),
+              let count = ARM64Encoder.encodeMovzW(rd: 2, imm16: 2)
+        else { throw InvalidImage(description: "GameCenter encoding failed") }
+        return try [
+            makeEdit(image, "GameCenter", code[s].address, clear),
+            makeEdit(image, "GameCenter", code[t].address, count),
         ]
-        return try changes.map { try makeEdit(image, "GameCenter", $0.0.address, $0.1) }
     }
 }

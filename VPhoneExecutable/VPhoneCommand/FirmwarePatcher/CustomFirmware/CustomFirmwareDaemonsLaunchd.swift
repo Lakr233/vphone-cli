@@ -130,26 +130,55 @@ public extension CustomFirmwareDaemons {
         return changed
     }
 
+    /// The services some job of launchd's cache publishes, by name.
+    static func publishedServices(inLaunchdCache cache: PlistDict) -> Set<String> {
+        let jobs = cache.values.compactMap { $0 as? PlistDict }.flatMap(\.values)
+        return Set(jobs.compactMap { ($0 as? PlistDict)?["MachServices"] as? PlistDict }.flatMap(\.keys))
+    }
+
+    /// The headset's services whose exit panics the guest, by launchd label, and
+    /// the two keys that say so.
+    private static var visionOSPanicJobs: [String] {
+        ["com.apple.polarisd", "com.apple.realitycamerad", "com.apple.realitycoprocessorloaderd", "com.apple.arkitd"]
+    }
+
+    private static var panicPolicyKeys: [String] { ["_PanicOnCrash", "com.apple.private.spawn-panic-crash-behavior"] }
+
+    /// Those of the jobs that need nothing, each with the fact read from the cache.
+    static func visionOSJobsWithoutPanicPolicy(in cache: PlistDict) -> [String: String] {
+        let jobs = cache["LaunchDaemons"] as? PlistDict ?? [:]
+        return visionOSPanicJobs.reduce(into: [:]) { facts, label in
+            guard let job = jobs["/System/Library/LaunchDaemons/\(label).plist"] as? PlistDict else {
+                facts[label] = "launchd has no such job"
+                return
+            }
+            if !panicPolicyKeys.contains(where: { job[$0] != nil }) { facts[label] = "the job has no panic policy" }
+        }
+    }
+
     /// Preserve every job and unrelated policy. Journal only the two flags
     /// owned by this experimental port so disabling it is an exact inverse.
+    /// A cache that has none of the jobs names them in another way and is
+    /// refused; one whose jobs carry no policy comes back unchanged.
     static func visionOSNonfatalServices(
         cache: inout PlistDict, journal: inout PlistDict, enabled: Bool
     ) throws -> [String] {
         guard var jobs = cache["LaunchDaemons"] as? PlistDict else {
             throw DaemonError.invalidPlist("LaunchDaemons")
         }
-        let labels = ["com.apple.polarisd", "com.apple.realitycamerad",
-                      "com.apple.realitycoprocessorloaderd", "com.apple.arkitd"]
-        let keys = ["_PanicOnCrash", "com.apple.private.spawn-panic-crash-behavior"]
+        let labels = visionOSPanicJobs, keys = panicPolicyKeys
+        guard !enabled || labels.contains(where: { jobs["/System/Library/LaunchDaemons/\($0).plist"] is PlistDict }) else {
+            throw DaemonError.invalidPlist("LaunchDaemons has none of \(labels.joined(separator: ", "))")
+        }
         var changed: [String] = []
         for label in labels {
             let path = "/System/Library/LaunchDaemons/\(label).plist"
             guard var job = jobs[path] as? PlistDict else { continue }
             if enabled {
-                if journal[path] == nil {
+                let hasPolicy = keys.contains { job[$0] != nil }
+                if journal[path] == nil, hasPolicy {
                     journal[path] = job.filter { keys.contains($0.key) }
                 }
-                let hasPolicy = keys.contains { job[$0] != nil }
                 for key in keys { job.removeValue(forKey: key) }
                 if hasPolicy { changed.append(label) }
             } else if let original = journal[path] as? PlistDict {

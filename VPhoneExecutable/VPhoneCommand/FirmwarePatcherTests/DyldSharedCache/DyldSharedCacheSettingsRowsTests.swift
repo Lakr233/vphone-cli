@@ -1,11 +1,47 @@
 import CryptoKit
 import Darwin
-import FirmwarePatcher
+@testable import FirmwarePatcher
 import Foundation
 import Testing
 
 @Suite("Settings Software Update cache")
 struct DyldSharedCacheSettingsRowsTests {
+    private static func cache(_ providers: [String], checks: Int = 1) -> SyntheticDyldCache {
+        let image = SyntheticSettingsImage(
+            installName: "/System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework/GeneralSettingsUI",
+            providers: providers, checks: checks,
+        )
+        return SyntheticDyldCache(images: [.init(installName: image.installName, contents: image.data(at:))])
+    }
+
+    /// Up to 3.4.5 only the image UUID of 24A435 was accepted.
+    @Test
+    func `the row is found by what it is`() throws {
+        try Self.cache(["SoftwareUpdateListItemProvider", "AboutListItemProvider"]).withDirectory { directory in
+            let first = try DyldSharedCacheSettingsRowsPatcher.patch(in: DyldSharedCacheChunkSet(directory: directory))
+            #expect(!first.alreadyPatched)
+            let second = try DyldSharedCacheSettingsRowsPatcher.patch(in: DyldSharedCacheChunkSet(directory: directory))
+            #expect(second.alreadyPatched && second.address == first.address)
+        }
+    }
+
+    @Test
+    func `a row that is missing or found twice changes nothing`() throws {
+        for cache in [
+            Self.cache(["AboutListItemProvider"]), Self.cache(["SoftwareUpdateListItemProvider"], checks: 2),
+            Self.cache(["SoftwareUpdateListItemProvider"], checks: 0),
+        ] {
+            try cache.withDirectory { directory in
+                let file = directory.appendingPathComponent(SyntheticDyldCache.chunkName)
+                let before = try Data(contentsOf: file)
+                #expect(throws: (any Error).self) {
+                    try DyldSharedCacheSettingsRowsPatcher.patch(in: DyldSharedCacheChunkSet(directory: directory))
+                }
+                #expect(try Data(contentsOf: file) == before)
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_SETTINGS_CACHE_FIXTURE"] != nil))
     func `fixture patch repeat and undo`() throws {
         let fm = FileManager.default

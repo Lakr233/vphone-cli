@@ -138,10 +138,13 @@ struct FirmwarePatchSetCatalogTests {
         #expect(!plan.isEnabled("dyld-boot-iomfb_force_kern"))
     }
 
+    /// These two were lowered on 27.1 only, so 27.2 and later kept X1 code that
+    /// the image itself shows. The image decides now, as for the other plug-ins.
     @Test(arguments: [FirmwareGuestSystemPatchSet.arm64eX1CIBarcode,
                       FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility])
-    func `Standalone X1 lowering is scoped to the measured base and can be disabled`(identifier: String) throws {
-        for base in ["26.4", "27.0.1", "27.1", "27.1.1", "27.2", "28.0"] {
+    func `Standalone X1 lowering asks the image, not the release, and can be disabled`(identifier: String) throws {
+        #expect(FirmwareGuestSystemPatchSet.arm64eX1OptionalImages.contains { $0.identifier == identifier })
+        for base in ["26.4", "27.0.1", "27.1", "27.1.1", "27.2", "27.3.1", "28.0"] {
             for blocked in [false, true] {
                 var preset = FirmwarePatchSetCatalog.standardPreset
                 if blocked {
@@ -153,8 +156,7 @@ struct FirmwarePatchSetCatalogTests {
                     iOSBase: VPhoneVersion(base),
                     cloudOS: VPhoneVersion("26.4"),
                 )
-                let supported = base == "27.1" || base.hasPrefix("27.1.")
-                #expect(plan.isEnabled(identifier) == (supported && !blocked))
+                #expect(plan.isEnabled(identifier) == !blocked)
             }
         }
     }
@@ -719,8 +721,8 @@ struct FirmwarePatchSetCatalogTests {
             }.map(\.identifier))
             #expect(experimental.enabled.subtracting(standard.enabled) == applicableManual)
             #expect(standard.enabled.subtracting(experimental.enabled).isEmpty)
-            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsRootRows) == (base == "27.0"))
-            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsSoftwareUpdate) == (base == "27.0"))
+            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsRootRows))
+            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsSoftwareUpdate))
         }
     }
 

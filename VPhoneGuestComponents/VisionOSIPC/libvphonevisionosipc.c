@@ -25,13 +25,19 @@ typedef struct { unsigned int val[8]; } vp_audit_token_t;
 #define VP_ENVIRONMENT_PATH "/Applications/RealityEnvironment.app/RealityEnvironment"
 #define VP_ENVIRONMENT_SERVICE "com.apple.surfboard.environmentservice"
 #define VP_UXM_PATH "/usr/libexec/userexperiencemanagerd"
-#define VP_POLARIS_PATH "/System/Library/PrivateFrameworks/Polaris.framework/polarisd"
 #define VP_PBS_SERVICE "com.apple.polaris.daemon_default"
 #define VP_UXM_SESSION_SERVICE "com.apple.UXMSessionService"
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 extern int csops_audittoken(pid_t pid, unsigned int operations, void *buffer,
                            size_t size, vp_audit_token_t *token);
+
+// polarisd moved from Polaris.framework to /usr/libexec, so its signing identity
+// names it. Only the sealed System volume holds these folders: a program an app
+// or a user installs is not there, whatever identity it signs itself with.
+static int vpVisionOSIsSystemPath(const char *path) {
+    return !strncmp(path, "/System/Library/", 16) || !strncmp(path, "/usr/libexec/", 13);
+}
 
 static int vpVisionOSIPCLookupAllowed(const vp_audit_token_t *token,
                                      const char *operation, unsigned int filter,
@@ -41,14 +47,14 @@ static int vpVisionOSIPCLookupAllowed(const vp_audit_token_t *token,
         strcmp(operation, "mach-lookup"))
         return 0;
 
-    const char *path;
+    const char *path; // NULL: any program of the System volume
     const char *identifier;
     const char *extraMarker = NULL;
     if (!strcmp(name, VP_PBS_SERVICE)) {
         path = VP_UXM_PATH;
         identifier = "com.apple.userexperiencemanagerd";
     } else if (!strcmp(name, VP_UXM_SESSION_SERVICE)) {
-        path = VP_POLARIS_PATH;
+        path = NULL;
         identifier = "com.apple.polarisd";
     } else if (!strcmp(name, VP_ENVIRONMENT_SERVICE)) {
         path = VP_ENVIRONMENT_PATH;
@@ -79,7 +85,7 @@ static int vpVisionOSIPCLookupAllowed(const vp_audit_token_t *token,
     pid_t pid = (pid_t)token->val[5];
     char processPath[PATH_MAX] = {0};
     if (pid <= 0 || proc_pidpath(pid, processPath, sizeof(processPath)) <= 0 ||
-        strcmp(processPath, path))
+        (path ? strcmp(processPath, path) != 0 : !vpVisionOSIsSystemPath(processPath)))
         return 0;
 
     // The kernel validates both PID and PID version from this audit token.
