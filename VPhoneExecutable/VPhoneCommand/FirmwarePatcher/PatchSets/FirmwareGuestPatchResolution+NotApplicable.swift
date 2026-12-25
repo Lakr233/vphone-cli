@@ -123,15 +123,23 @@ public extension FirmwareGuestPatchResolution {
     }
 
     /// The selected guest patches this install missed: neither live in the guest
-    /// nor covered by a fact that says the guest does not need them.
+    /// nor covered by a fact that says the guest does not need them. One whose
+    /// step `failed` in this run is missed even when it is live, because then the
+    /// guest only keeps what an earlier install wrote.
     static func missedPatches(
         enabled: Set<String>, live: Set<String>, notApplicable: Set<String>, reasons: [String: String],
+        failed: Set<String>,
     ) -> [FirmwarePatchMiss] {
         FirmwarePatchSetCatalog.allDeclarations
             .filter {
-                !$0.target.isBootChain && enabled.contains($0.identifier)
-                    && !live.contains($0.identifier) && !notApplicable.contains($0.identifier)
+                !$0.target.isBootChain && enabled.contains($0.identifier) && (failed.contains($0.identifier)
+                    || !live.contains($0.identifier) && !notApplicable.contains($0.identifier))
             }
-            .map { FirmwarePatchMiss($0, reason: reasons[$0.identifier] ?? "no step of this install applied it") }
+            .map {
+                let reason = reasons[$0.identifier] ?? "no step of this install applied it"
+                return FirmwarePatchMiss(
+                    $0, reason: live.contains($0.identifier) ? "the guest keeps what an earlier install wrote: \(reason)" : reason,
+                )
+            }
     }
 }

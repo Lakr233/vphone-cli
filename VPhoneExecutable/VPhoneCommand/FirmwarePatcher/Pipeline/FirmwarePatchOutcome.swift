@@ -93,7 +93,7 @@ public struct FirmwarePatchMiss: Hashable, Sendable {
         guard !misses.isEmpty else { return nil }
         return "[!] \(misses.count) selected patch(es) MISSED: "
             + misses.map(\.identifier).sorted().joined(separator: ", ")
-            + ". They are not in effect; the finder needs a repair for this firmware."
+            + ". They are not in effect as this version writes them; the finder needs a repair for this firmware."
     }
 
     /// Ends the run when a patch the guest cannot boot without was missed.
