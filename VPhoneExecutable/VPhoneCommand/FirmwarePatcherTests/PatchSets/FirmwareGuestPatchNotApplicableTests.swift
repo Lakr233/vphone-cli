@@ -232,6 +232,21 @@ struct FirmwareGuestPatchNotApplicableTests {
         }
     }
 
+    /// The install refuses a tvOS guest these, and a preset exported before the
+    /// bundle had them cannot block them.
+    @Test(arguments: devices)
+    func `an older preset leaves the X1 plug-in folders out of a tvOS guest`(device: VPhoneGuestDevice) {
+        let folders = Set(FirmwareGuestSystemPatchSet.arm64eX1PlugInFolders.map(\.identifier))
+        let older = VPhonePatchPreset(
+            identifier: "older", title: "Older", summary: "Exported before the bundle knew these patches.",
+            patchSets: FirmwarePatchSetCatalog.standardPreset.patchSets, selection: .block([]),
+        )
+        let others = FirmwareGuestPatchResolution.patchesForAnotherDevice(
+            enabled: folders, device: device, preset: older, allowed: [],
+        )
+        #expect(others == (device.usesTVOS ? folders : []))
+    }
+
     @Test
     func `every device rule names declared patches once and serves some device`() {
         let rules = FirmwareGuestPatchResolution.deviceRules

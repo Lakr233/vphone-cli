@@ -116,6 +116,9 @@ public extension FirmwareGuestPatchResolution {
                        "The HomePod Sound Glow patch is supported only for a HomePod guest."),
             DeviceRule([System.homePodOTAUserland], only: .homePod,
                        "The HomePod OTA userland patch is supported only for a HomePod guest."),
+            DeviceRule(Set(System.arm64eX1PlugInFolders.map(\.identifier)),
+                       "Lowering the X1 plug-ins of a folder has not been validated for an Apple TV, HomePod or HomeView guest.",
+                       serves: { !$0.usesTVOS }),
         ]
     }()
 
