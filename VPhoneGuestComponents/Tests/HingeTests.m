@@ -75,6 +75,30 @@
 }
 @end
 
+/// A relay outside this image, so that the search in the image does not see it:
+/// one that holds an angle, or one with an interpolator declared as `type`.
+static const char *VPhoneTestMakeRelay(const char *name, BOOL holdsAngle, const char *type) {
+    Class cls = objc_allocateClassPair(NSObject.class, name, 0);
+    IMP none = imp_implementationWithBlock(^id(__unused id relay) { return nil; });
+    class_addMethod(cls, @selector(_feedAngleUpdate:), imp_implementationWithBlock(^(__unused id relay, __unused id angle){}), "v@:@");
+    if (holdsAngle)
+        class_addMethod(cls, @selector(effectiveAngle), none, "@@:");
+    if (type) {
+        class_addMethod(cls, @selector(interpolator), none, "@@:");
+        objc_property_attribute_t attribute = {"T", type};
+        class_addProperty(cls, "interpolator", &attribute, 1);
+    }
+    objc_registerClassPair(cls);
+    return name;
+}
+
+static NSString *VPhoneTestInstall(NSArray<NSString *> *names) {
+    const char *list[8] = {0};
+    for (NSUInteger index = 0; index < names.count; index++)
+        list[index] = names[index].UTF8String;
+    return VPhoneHingeInstallRelayResend(list, (unsigned)names.count);
+}
+
 int main(void) {
     @autoreleasepool {
         VPhoneHingeState state;
@@ -202,20 +226,31 @@ int main(void) {
         // Only the class that takes an angle as an object and has the last one
         // and an interpolator is a relay. 27.1's has neither.
         unsigned classCount = 0;
-        const char **classNames = objc_copyClassNamesForImage(class_getImageName(CMAngleInterpolator.class), &classCount);
+        const char **classNames = objc_copyClassNamesForImage(_dyld_get_image_name(0), &classCount);
         assert(classCount >= 5);
-        assert([VPhoneHingeRelays(classNames, classCount) isEqual:@[VPhoneTestRelay.class]]);
-        assert(VPhoneHingeRelays(NULL, 0).count == 0);
+        assert([VPhoneHingeRelays(classNames, classCount, VPhoneHingeRelaySkipsEqual) isEqual:@[VPhoneTestRelay.class]]);
+        assert([VPhoneHingeRelays(classNames, classCount, VPhoneHingeRelaySendsAll) isEqual:@[VPhoneTestOlderRelay.class]]);
+        assert(VPhoneHingeRelays(NULL, 0, VPhoneHingeRelaySkipsEqual).count == 0);
         free(classNames);
 
-        // Nothing changes where the relay is absent, ambiguous or different.
+        // Nothing changes where the relay is absent, ambiguous or different, and
+        // only a relay that was found and holds no angle is said to need nothing.
         IMP feed = [VPhoneTestRelay instanceMethodForSelector:@selector(_feedAngleUpdate:)];
-        assert([VPhoneHingeInstallRelayResend(@[], Nil) hasPrefix:@"not needed"]);
-        assert([VPhoneHingeInstallRelayResend(@[], CMAngleInterpolator.class) hasPrefix:@"MISSING, 0 classes"]);
-        assert([VPhoneHingeInstallRelayResend(@[VPhoneTestRelay.class, VPhoneTestRelay.class], CMAngleInterpolator.class)
-            hasPrefix:@"MISSING, 2 classes"]);
-        assert([VPhoneHingeInstallRelayResend(@[VPhoneTestRelay.class], VPhoneTestFloatInterpolator.class)
-            hasPrefix:@"MISSING, the angle interpolator"]);
+        VPhoneTestMakeRelay("VPhoneTestAngleRelay", YES, NULL);
+        VPhoneTestMakeRelay("VPhoneTestUntypedRelay", YES, "@");
+        VPhoneTestMakeRelay("VPhoneTestUnknownRelay", YES, "@\"VPhoneTestNoSuchClass\"");
+        VPhoneTestMakeRelay("VPhoneTestFloatStepRelay", YES, "@\"VPhoneTestFloatInterpolator\"");
+        assert([VPhoneTestInstall(@[@"VPhoneTestOlderRelay"])
+            isEqual:@"not needed, VPhoneTestOlderRelay sends every angle"]);
+        assert([VPhoneTestInstall(@[]) hasPrefix:@"MISSING, 0 classes"]);
+        assert([VPhoneTestInstall(@[@"VPhoneTestNoSuchRelay", @"CMAngleInterpolator"]) hasPrefix:@"MISSING, 0 classes"]);
+        assert([VPhoneTestInstall(@[@"VPhoneTestAngleRelay"]) hasPrefix:@"MISSING, 0 classes"]);
+        assert([VPhoneTestInstall(@[@"VPhoneTestFloatRelay"]) hasPrefix:@"MISSING, 0 classes"]);
+        assert([VPhoneTestInstall(@[@"VPhoneTestRelay", @"VPhoneTestUntypedRelay"]) hasPrefix:@"MISSING, 2 classes"]);
+        for (NSString *name in @[@"VPhoneTestUntypedRelay", @"VPhoneTestUnknownRelay", @"VPhoneTestFloatStepRelay"]) {
+            NSString *miss = [NSString stringWithFormat:@"MISSING, the angle interpolator of %@ has another interface", name];
+            assert([VPhoneTestInstall(@[name]) isEqual:miss]);
+        }
         assert([VPhoneTestRelay instanceMethodForSelector:@selector(_feedAngleUpdate:)] == feed);
 
         assert([VPhoneHingeFindAndInstallRelayResend() isEqual:@"installed in VPhoneTestRelay"]);

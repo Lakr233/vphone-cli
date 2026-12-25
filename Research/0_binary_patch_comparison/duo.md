@@ -202,15 +202,16 @@ started while the hinge rests got no angle again. The relay is now
 interpolation"), and `CMAngleInterpolator` still answers
 `interpolateToAngle:duration:` with a float and a double.
 
-`libvphonehinge.dylib` therefore looks in the image that has
-`CMAngleInterpolator` for the one class named a relay that itself implements
-`_feedAngleUpdate:`, `effectiveAngle` and `interpolator` with those types. No
-such class, two of them, or an interpolator with another interface leaves
-locationd as it is and logs `[vphone-hinge] resend of an unchanged angle:
-MISSING, …`. Without an interpolator (27.1) the log says the resend is not
-needed. A second call never takes the hook for the original. `make test-hinge`
-covers each case. The angle a new client reads is to be measured in a running
-27.3.1 guest.
+`libvphonehinge.dylib` therefore looks in locationd for the one class named a
+relay that itself implements `_feedAngleUpdate:`, `effectiveAngle` and
+`interpolator` with those types. The interpolator is the class that the relay's
+`interpolator` property declares, not a name the hook knows. No such relay, two
+of them, or an interpolator with another interface leaves locationd as it is and
+logs `[vphone-hinge] resend of an unchanged angle: MISSING, …`. Only when the
+one relay there takes angles and has no `effectiveAngle` (27.1) does the log say
+the resend is not needed, and it names that class. A second call never takes the
+hook for the original. `make test-hinge` covers each case. The angle a new
+client reads is to be measured in a running 27.3.1 guest.
 
 ## SpringBoard fold-guard (2026-10-25)
 

@@ -228,9 +228,12 @@ writes it after the X1 instructions of the cache are lowered. On iPhone19,4 the
 entry of `gldRenderVertexArray` is therefore `pacibsppc` in the check and
 `pacibsp` in the write. Until 2026-12-25 the check refused that entry
 ("unfamiliar ABI/prologue") and the patch was left out. The finder now accepts
-an entry that signs with its address as well; a write to one is refused with the
-advice to lower the cache first, since the trampoline runs the displaced
-instruction at another address, where such a signature does not match.
+an entry that signs with its address as well. Such an entry cannot be moved: the
+trampoline runs the displaced instruction at another address, where the
+signature does not match on return. The write refuses it, and so does the check
+when nothing lowers the cache before the write, that is with
+`dyld-cfw-arm64e_x1_cache` off or on a Mac that runs arm64e.x1 itself. The patch
+is then reported as missed and an update goes on.
 
 **Points, `dyld-cfw-gles_point_draw` (row 34).** Recover full next-symbol
 function bounds and context fields from `setRenderPipeline`. Replace three
