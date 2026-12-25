@@ -1,6 +1,7 @@
 @testable import FirmwarePatcher
 import Foundation
 import Testing
+import VPhoneCoreKit
 import VPhonePatchKit
 
 @Suite("kernel-boot-arm64e_x1")
@@ -179,9 +180,12 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         #expect(patcher.patches.isEmpty)
     }
 
-    @Test func `standard enables the complete X1 path only for its iOS gate`() throws {
+    /// The kernel's part goes by the guest, not by a release: `resolveFirmwareApplicability`
+    /// drops it for a device whose userland is not ARM64E_X1. The guest files still have
+    /// a gate each.
+    @Test(arguments: [("26.4", false), ("27.0.1", true), ("28.0", false)])
+    func `standard selects the kernel part on every release`(base: String, guestFiles: Bool) throws {
         let identifiers = [
-            "kernel-boot-arm64e_x1",
             FirmwareGuestSystemPatchSet.arm64eX1DyldBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining,
@@ -189,14 +193,30 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
             FirmwareGuestSystemPatchSet.arm64eX1FsckBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1MountBootstrap,
         ]
-        for base in ["26.4", "27.0.1", "28.0"] {
-            for cloud in ["26.4", "27.2"] {
-                let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
-                    patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
-                for identifier in identifiers {
-                    #expect(standard.isEnabled(identifier) == base.hasPrefix("27."))
-                }
+        for cloud in ["26.4", "27.2"] {
+            let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
+                patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
+            #expect(standard.isEnabled("kernel-boot-arm64e_x1"))
+            for identifier in identifiers {
+                #expect(standard.isEnabled(identifier) == guestFiles)
             }
+        }
+    }
+
+    @Test(arguments: [(VPhoneGuestDevice.iPhone17_3, false), (.iPhone19_4, true)])
+    func `the device decides whether the kernel part applies`(device: VPhoneGuestDevice, applies: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try VPhoneVirtualMachineManifest.newVM().updating(guestDevice: device).write(to: folder.appendingPathComponent("config.plist"))
+        try RestoreTreeFixture.write(to: folder)
+        let pipeline = FirmwarePipeline(vmDirectory: folder, variant: .jb, verbose: false, preset: FirmwarePatchSetCatalog.standardPreset)
+        for (base, cloud) in [("26.4", "26.4"), ("27.2", "26.4"), ("27.2", "27.2")] {
+            let plan = try #require(try pipeline.resolvePlan(iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud)))
+            try pipeline.resolveFirmwareApplicability(
+                restoreDir: folder, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud), plan: plan,
+            )
+            #expect(pipeline.notApplicablePatches.contains("kernel-boot-arm64e_x1") == !applies)
         }
     }
 

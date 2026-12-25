@@ -97,12 +97,7 @@ struct KernelX1ExceptionPortTests {
 
     // MARK: - The locator
 
-    @Test func `gate targets an iOS 27 userland on a cloudOS 27 kernel`() throws {
-        for (base, cloud, expected) in [("27.2", "27.2", true), ("27.1", "26.4", false), ("26.7", "27.2", false)] {
-            let plan = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
-                patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
-            #expect(plan.isEnabled(FirmwareKernelCustomFirmwarePatchSet.x1ExceptionPort) == expected)
-        }
+    @Test func `a kernel without the validator is refused`() throws {
         let patcher = KernelCustomFirmwarePatcher(data: Data(repeating: 0, count: 256), verbose: false)
         #expect(throws: (any Error).self) { try patcher.patchX1ExceptionPort() }
         #expect(patcher.patches.isEmpty)
@@ -136,6 +131,56 @@ struct KernelX1ExceptionPortTests {
         let patcher = try Self.patcher(Self.kernel(siteTarget: Self.site + 8))
         #expect(throws: (any Error).self) { try patcher.patchX1ExceptionPort() }
         #expect(patcher.patches.isEmpty)
+    }
+
+    // MARK: - The rules
+
+    /// A validator that asks for rules 0 and 1, the second at the end of a function it
+    /// jumps to, with their modes in the table the evaluator indexes.
+    private static func ruleKernel(modes: (UInt64, UInt64), viaTailCall: Bool) throws -> SyntheticKernel {
+        func word(_ data: Data?) throws -> SyntheticKernel.Code { try .word(SyntheticKernel.word(data)) }
+        let entry = SyntheticKernel.Code.word(ARM64.pacibspU32), exit = SyntheticKernel.Code.word(ARM64.retabU32)
+        var kernel = SyntheticKernel()
+        kernel.strings = [.init(name: "entitlement", content: anchor)]
+        // 0x18 bytes for each rule, the mode first.
+        kernel.data = [.init(name: "rules", content: [.value(modes.0), .value(0), .value(0), .value(modes.1), .value(0), .value(0)])]
+        try kernel.function("evaluate", [
+            entry, word(ARM64Encoder.encodeMovzW(rd: 8, imm16: 0x18)), .word(0x9BA8_7C09), // umull x9, w0, w8
+            .address(10, "rules"), exit,
+        ])
+        let second = try [word(ARM64Encoder.encodeMovzW(rd: 0, imm16: 1)), .call("evaluate")]
+        try kernel.function("validator", [entry, word(ARM64Encoder.encodeMovzW(rd: 0, imm16: 0)), .call("evaluate")]
+            + (viaTailCall ? [.jump("rest")] : second + [exit]))
+        kernel.function("rest", [entry] + second + [exit])
+        try kernel.function("set exception port", [
+            entry, .address(8, "entitlement"), .jump("ask"),
+            .label("accept"), word(ARM64Encoder.encodeMovzW(rd: 0, imm16: 0)), exit,
+            .label("ask"), .call("validator"),
+            .to("accept") { ARM64Encoder.encodeCompareBranch(nonzero: true, register: 0, from: $0, to: $1) },
+            word(ARM64Encoder.encodeMovzW(rd: 0, imm16: 0x11)), exit,
+        ])
+        return kernel
+    }
+
+    @Test(arguments: [false, true])
+    func `a kernel that only counts violations needs no patch`(viaTailCall: Bool) throws {
+        let patcher = try Self.patcher(Self.ruleKernel(modes: (2, 1), viaTailCall: viaTailCall).image().data)
+        try patcher.patchX1ExceptionPort()
+        #expect(patcher.patches.isEmpty)
+        let fact = try #require(patcher.patchesNotNeeded[FirmwareKernelCustomFirmwarePatchSet.x1ExceptionPort])
+        #expect(fact.contains("0, 1"))
+    }
+
+    /// 27.2 refuses by the rule its validator reaches through a tail call. A mode
+    /// nobody knows is no reason to leave the patch out either.
+    @Test(arguments: [(2, 3), (3, 2), (2, 9)] as [(UInt64, UInt64)], [false, true])
+    func `a kernel that refuses by one rule is patched`(modes: (UInt64, UInt64), viaTailCall: Bool) throws {
+        let data = try Self.ruleKernel(modes: modes, viaTailCall: viaTailCall).image().data
+        let patcher = Self.patcher(data)
+        try patcher.patchX1ExceptionPort()
+        #expect(patcher.patchesNotNeeded.isEmpty)
+        #expect(patcher.patches.count == 1)
+        try Self.expectAcceptBranch(#require(patcher.patches.first), original: data)
     }
 
     // MARK: - The real kernel

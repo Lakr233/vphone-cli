@@ -184,7 +184,8 @@ The `iosBaseIs18` / `iosBaseIs27` booleans are gone from the pipeline too: it no
 carries a parsed `VPhoneVersion` (major, minor, patch). Two things still branch
 on the release rather than on a selection, because they change *which shapes a
 patch looks for* rather than whether it runs: the 18.x skywalk-netagent
-boot-arg, and `KernelJailbreakPatcher.applyIOS27`.
+boot-arg, and `KernelJailbreakPatcher.applyIOS27`. (The second is gone since
+2026-12-25: the guest's own kernel decides, see [kernels.md](kernels.md).)
 
 **Byte-identity check (2026-09-28):** the golden corpus was re-run over cloudOS
 26.4 with iOS 26.1, 26.4 and 27.0 bases. `--preset standard` reproduced the

@@ -84,7 +84,54 @@ patch has to leave `ops[267]` alone on that kernel as well, both under one
 condition, and a guest has to show that the first vnode opens after launchd do
 not panic.
 
+## Which patches a guest needs is read from two kernels (2026-12-25)
+
+A guest runs the userland of one release on the kernel of another. Until 3.4.6 the
+version numbers of both decided which patches that takes. Now a value decides that
+the kernels carry themselves. Apple built the guest's userland for the kernel of
+the same firmware, so what that kernel takes is what the userland sends.
+`KernelUserlandInterface` reads the values from the guest's own kernelcache and from
+the kernel being patched with the same code, and `KernelGuestNeeds` compares them.
+
+| Kernels | Frame | Shared region | Disk image interface | VMA2 tag | Asks containermanagerd |
+| --- | --- | --- | --- | --- | --- |
+| cloudOS 18.1 | `0x508` | 6 GiB | 8 | none | yes |
+| cloudOS 18.6 and 18.7.2, iOS 18.6 | `0x514` | 6 GiB | 8 | none | yes |
+| cloudOS 26.1 and 26.2, iOS 26.1 | `0x560` | 6 GiB | 9 | none | yes |
+| cloudOS 26.3, iOS 26.3.1 | `0x588` | 6 GiB | 9 | none | yes |
+| cloudOS 26.4 beta to 26.7, iOS and iPadOS 26.4 to 26.6.2, watchOS 26.4 | `0x588` | 6 GiB | 9 | `c1av` | yes |
+| cloudOS 27.2, also with the 26.4 drivers; the 27.0 to 27.2 kernels of the devices | `0x6E0` | 57 GiB | 11 | `c1ma` | no |
+| all 27.3 and 27.3.1 kernels of the devices | `0x830` | 57 GiB | 11 | `c1ma` | no |
+
+| Patch | Applied when |
+| --- | --- |
+| `kernel-boot-iomfb_swapend` | the kernel takes less than `0x6E0` and the guest sends that or more |
+| `kernel-boot-shared_region_size` | the guest's region is larger than the kernel's |
+| `kernel-boot-di2` | the guest's interface number is higher |
+| `kernel-cfw-image4_cryptex1_vma2` | the kernel says `c1av`, the guest's own `c1ma` |
+| `kernel-boot-container_manager_upcall_force_success` | the kernel asks at exec, the guest's own does not |
+| `kernel-boot-fpfs_scoped_open` | as `kernel-boot-di2`. Its offsets are right on 27.2 too, but there it has not run in a guest |
+| `kernel-boot-iouc_sandbox_gate`, else `kernel-cfw-paravirt_user_clients` | the guest sends the wider frame. This is a stand-in: which denial kept that generation's display black was never found |
+| `kernel-cfw-virtio_ane_chunking` | the guest sends the wider frame, and the kernel has the driver. Also a stand-in: the request size is in no device kernel |
+| `kernel-boot-arm64e_x1` | the device has an ARM64E_X1 userland |
+| `kernel-boot-x1_exception_port` | the kernel enforces the rule (mode 3). It has no such rule on 26.1 to 26.3 and only counts violations on 26.4 beta to 26.7 |
+| `kernel-cfw-aks_unlock_bag`, `kernel-boot-cssc`, `kernel-boot-exec_security_policy_kill`, the Frida patches, `kernel-cfw-paravirt_gpu_task3` | the site is there. A kernel that has the change itself is reported as in place |
+
+**Where the guest's kernel comes from.** `fw patch` reads the kernelcache that the
+restore tree's manifest names for the device; for a guest made from an OTA,
+`fw prepare` stages that file. The values go into `PatchPlan.plist` as `GuestKernel`,
+so `cfw update-kernel` needs no restore tree. A plan of an older release has no such
+key. Which generation it was for shows in the patches it selected, and it is read as
+that. With neither file nor plan, `fw patch` says so and stops.
+
+**Read, not run.** The table comes from the kernelcaches. In a guest, a pairing that
+gained a patch is still to be tested: iOS 27 on cloudOS 26.1 to 26.3, and an iOS 26
+guest with `cssc`, `exec_security_policy_kill` and `aks_unlock_bag`.
+
 ## `standard` on a cloudOS 27.2 kernel (2026-11-16)
+
+*The flags `applyIOS27` and `applyIOS27LegacyKernel` named here were removed on
+2026-12-25; the section above says what decides now.*
 
 The 27.2 kernelcache
 recipe (`27.2_24B119`: cloudOS 27.2's 24B112 kernel with the vphone600 26.4
@@ -258,8 +305,8 @@ which changed on its own (see "Set-uid exec on the cloudOS 27.2 kernel").
 `standard` and `experimental` now include two iOS-27 userland kernel
 compatibility patches:
 
-- **`kernel-cfw-image4_cryptex1_vma2`** (`iOSBase: .major(27), cloudOS: .release(26, 4)`, runs under `applyIOS27 && applyIOS27LegacyKernel`, 2 sites): On `cloudOS 26.4` (`vphone600`), `AppleImage4.kext` tags `CHIP_CRYPTEX1_MOBILE_ASSET_VMA2` and `CHIP_CRYPTEX1_MOBILE_ASSET_DFU_VMA2` in `__DATA_CONST` as `'c1av'` / `'c1dv'`, whereas iOS 27 `libimg4` / `mobileassetd` and `cloudOS 27.2` `AppleImage4.kext` unify them with AP's `'c1ma'` / `'c1md'`. Without alignment, Secure MobileAsset Cryptex personalization fails on 26.4-kernel iOS/iPadOS 27 guests (`AppleImage4: failed to resolve nonce slot handle: fourcc = c1ma, handle = 0x5`, `SecureMobileAssetErrorDomain Code=102`, `SecureUnableToPersonalize(6535)`). Anchored by exact NUL-bounded chip name strings, `ARM64E_KERNEL` non-auth chained rebase decoding at `+0x08`, version word `1` at `+0x10`, and the one-way `VMA2` `+0x50` → `DFU_VMA2` peer link (`DFU_VMA2` `+0x50 == 0`); self-guards on kernels already carrying `'c1ma'` / `'c1md'` (`27.2_24B119`). Verified on `vphone600_26.4_23E5207q` release (`0x819748`, `0x8188D8`) and self-guard verified on `27.2_24B119`.
-- **`kernel-cfw-virtio_ane_chunking`** (`iOSBase: .major(27)`, runs under `applyIOS27`, 4 sites): Even `27.2_24B119` inherits `AppleVirtIONeuralEngineDevice.kext` from the `26.4` `vphone600` donor (`cloudOS 27.2` ships none). In `26.4`, selector `22` (`0x16`, `sChunking`) expects a `0x1c8`-byte `VirtANEChunkingInStruct` (`genericFileName[0x100]` at `+0x21`, `csIdentity[0x80]` at `+0x121`, `overWriteFileName[0x20]` at `+0x1a1`). iOS 27's `_ANEVirtualClient` doubled `genericFileName` to `char[0x200]` and widened `overWriteFileName` to `0x25` bytes (`0x2c8` total), shifting `csIdentity` to `+0x221` and `overWriteFileName` to `+0x2a1`, causing `IOUserClient::externalMethod` to reject `> 200 MiB` chunked transfers with `0xe00002c2` (`kIOReturnBadArgument`). Anchored by the unique `IOExternalMethodDispatch` entry (`0, 0x1c8, 0, 1` with code pointer in `__DATA_CONST`) and the `"chunkSequence"` `ADRP+ADD` string xref in `__TEXT_EXEC`, decoded via `ARM64Disassembler` semantic operands and re-encoded via `ARM64Encoder.encodeAddImm12` / `encodeLdrBUnsignedOffset` (all-or-nothing across all 4 sites). Verified on both `vphone600_26.4_23E5207q` release (`0x8DA93C`, `0x103E240`, `0x103E31C`, `0x103E324`) and `27.2_24B119` mix (`0x987424`, `0x11ED9C0`, `0x11EDA9C`, `0x11EDAA4`). See [Photos Spatial Scene](../Guest/photos_spatial_scene.md).
+- **`kernel-cfw-image4_cryptex1_vma2`** (applied when this kernel says `c1av` and the guest's own `c1ma`, 2 sites): On `cloudOS 26.4` (`vphone600`), `AppleImage4.kext` tags `CHIP_CRYPTEX1_MOBILE_ASSET_VMA2` and `CHIP_CRYPTEX1_MOBILE_ASSET_DFU_VMA2` in `__DATA_CONST` as `'c1av'` / `'c1dv'`, whereas iOS 27 `libimg4` / `mobileassetd` and `cloudOS 27.2` `AppleImage4.kext` unify them with AP's `'c1ma'` / `'c1md'`. Without alignment, Secure MobileAsset Cryptex personalization fails on 26.4-kernel iOS/iPadOS 27 guests (`AppleImage4: failed to resolve nonce slot handle: fourcc = c1ma, handle = 0x5`, `SecureMobileAssetErrorDomain Code=102`, `SecureUnableToPersonalize(6535)`). Anchored by exact NUL-bounded chip name strings, `ARM64E_KERNEL` non-auth chained rebase decoding at `+0x08`, version word `1` at `+0x10`, and the one-way `VMA2` `+0x50` → `DFU_VMA2` peer link (`DFU_VMA2` `+0x50 == 0`); self-guards on kernels already carrying `'c1ma'` / `'c1md'` (`27.2_24B119`). Verified on `vphone600_26.4_23E5207q` release (`0x819748`, `0x8188D8`) and self-guard verified on `27.2_24B119`.
+- **`kernel-cfw-virtio_ane_chunking`** (applied when the guest is of the generation that sends the wider frame, 4 sites): Even `27.2_24B119` inherits `AppleVirtIONeuralEngineDevice.kext` from the `26.4` `vphone600` donor (`cloudOS 27.2` ships none). In `26.4`, selector `22` (`0x16`, `sChunking`) expects a `0x1c8`-byte `VirtANEChunkingInStruct` (`genericFileName[0x100]` at `+0x21`, `csIdentity[0x80]` at `+0x121`, `overWriteFileName[0x20]` at `+0x1a1`). iOS 27's `_ANEVirtualClient` doubled `genericFileName` to `char[0x200]` and widened `overWriteFileName` to `0x25` bytes (`0x2c8` total), shifting `csIdentity` to `+0x221` and `overWriteFileName` to `+0x2a1`, causing `IOUserClient::externalMethod` to reject `> 200 MiB` chunked transfers with `0xe00002c2` (`kIOReturnBadArgument`). Anchored by the unique `IOExternalMethodDispatch` entry (`0, 0x1c8, 0, 1` with code pointer in `__DATA_CONST`) and the `"chunkSequence"` `ADRP+ADD` string xref in `__TEXT_EXEC`, decoded via `ARM64Disassembler` semantic operands and re-encoded via `ARM64Encoder.encodeAddImm12` / `encodeLdrBUnsignedOffset` (all-or-nothing across all 4 sites). Verified on both `vphone600_26.4_23E5207q` release (`0x8DA93C`, `0x103E240`, `0x103E31C`, `0x103E324`) and `27.2_24B119` mix (`0x987424`, `0x11ED9C0`, `0x11EDA9C`, `0x11EDAA4`). See [Photos Spatial Scene](../Guest/photos_spatial_scene.md).
 
 ## iOS 27.3 (`24C69`) on cloudOS 26.4 hybrid guests (2026-12-16)
 

@@ -19,10 +19,9 @@ extension FirmwarePipeline {
     ///   - restoreDir: The `*Restore*` directory `patchAll()` resolved, captured by value
     ///     into the patcher factory closures below.
     ///   - iOSBase: The iPhone base `ProductVersion` read from `iPhone-BuildManifest.plist`,
-    ///     or nil when it could not be read. Two patchers still branch on the release
-    ///     itself rather than on a patch being selected: the compatibility boot-args
-    ///     depend on the guest and firmware pairing, and `KernelCustomFirmwarePatcher.applyIOS27` changes the shapes a patch
-    ///     method looks for rather than whether it runs.
+    ///     or nil when it could not be read. Only the choices for iOS 16, 17 and 18
+    ///     and the compatibility boot-args go by it. What a later guest needs from the
+    ///     kernel is read from the guest's own kernel (`KernelGuestNeeds`).
     ///   - plan: The resolved preset, or nil when there is none. A patcher whose whole
     ///     patch set the preset left out is not built at all: its records would be
     ///     declared by nothing, and an undeclared record applies rather than being
@@ -97,8 +96,6 @@ extension FirmwarePipeline {
             && isEnabled("kernel-exp-hv_vmm", fallback: false)
 
         let baseIs18 = iOSBase?.major == 18
-        let baseIs27 = iOSBase?.major == 27
-        let cloudIs264 = cloudOSProductVersion?.major == 26 && cloudOSProductVersion?.minor == 4
 
         // The Mach port guard disable. Pinned to iOS 18, whose runningboardd and
         // SpringBoard trip GUARD_TYPE_MACH_PORT flavor 10 and crash-loop the UI —
@@ -106,48 +103,13 @@ extension FirmwarePipeline {
         // violations, so it is off unless a VM checks it on.
         let applyExcGuard = isEnabled("kernel-boot-thread_guard_violation", fallback: baseIs18)
 
-        // Not a selection: `applyIOS27` changes which shapes the JB patch methods
-        // look for, and which sandbox hook is left real for the fpfs trampoline.
-        // It follows the base release, and the gate decides separately whether each
-        // of those patches is written.
-        let applyIOS27 = baseIs27
-
-        // Several of those patches are not 27 support but pre-27-kernel support: they
-        // make a 26.x kernel behave the way a 27 kernel already does (DiskImages2 ABI
-        // 9 vs 11, the 6 GiB shared region, ARM64E_X1 subtype admission, the deleted
-        // container-manager upcall, the 0x588 IOMFB SwapEnd gates, sandbox ops[124],
-        // the fpfs trampoline). On a 27 kernel they have nothing to match, so
-        // requiring them fails the run, and applying the half that still matches
-        // patches a kernel that was never wrong.
-        //
-        // The condition is the kernel's major, not an exact 26.4, so every cloudOS
-        // this ever ran against keeps the behaviour it had when `applyIOS27` alone
-        // decided — only a 27-era kernel changes. An unreadable version is treated as
-        // pre-27 for the same reason.
-        let applyIOS27LegacyKernel = baseIs27 && (cloudOSProductVersion?.major ?? 0) < 27
-
-        // The AppleSEPKeyStore keybag-unlock external method began sending
-        // inputScalarCount == 5 in iOS 26.6 (26.5 and earlier send 4), so a
-        // 26.6-or-newer userland needs the count-5 acceptance patch on the
-        // 26.4-kernel hybrid — not just a 27 base. The patch's anchor self-guards
-        // on a kernel that already accepts 5, so no cloudOS condition is needed.
-        let applyAksUnlockBag5 = baseIs27
-            || (iOSBase?.major == 26 && (iOSBase?.minor ?? 0) >= 6)
-
-        // Frida Stalker relaxations, off unless the VM asked for them. Their own
-        // cloudOS 26.4+ gate decides whether they then land.
+        // Frida Stalker relaxations, off unless the VM asked for them.
         let applyFrida = FirmwareKernelFridaPatchSet.manifest.patches.contains {
             isEnabled($0.identifier, fallback: false)
         }
 
         // ProMotion, the 120 Hz display timing: on in `standard`, on every base.
         let applyProMotion = isEnabled(FirmwarePatchSetCatalog.proMotionPatch, fallback: true)
-        // The paravirtual user-client allowlist, on in `standard` and pinned to the
-        // 26.x and 18.x bases (27 opens the whole gate instead).
-        let applyParavirtUserClients = isEnabled(
-            FirmwarePatchSetCatalog.paravirtUserClientsPatch,
-            fallback: baseIs18 || iOSBase?.major == 26,
-        )
 
         let extraBootArgs = VPhoneHypervisorBootPlanner.compatibilityBootArguments(
             for: guestDevice, iOS: iOSBase?.description, cloudOS: cloudOSProductVersion?.description,
@@ -287,12 +249,11 @@ extension FirmwarePipeline {
         // 6. Restore ramdisk and trust cache
         let sealPatch = RestoreRamDiskSealPatcher.patchIdentifier
         let includeSealPatch = includeBootChain
-            && isEnabled(sealPatch, fallback: baseIs27 && cloudIs264)
+            && isEnabled(sealPatch, fallback: false)
             && !notApplicablePatches.contains(sealPatch)
         let manifestURL = restoreDir.appendingPathComponent("BuildManifest.plist")
         // Empty factories restore both originals when the patch is disabled.
-        let includeSealComponents = includeSealPatch || (baseIs27 && cloudIs264)
-        if includeSealComponents {
+        if includeSealPatch || (try? RestoreRamDiskSealPatcher.systemVolumeHashType(in: restoreDir)) == RestoreRamDiskSealPatcher.sha3_256_4KType {
             // Catalogue-only tests have no restore tree.
             if FileManager.default.fileExists(atPath: manifestURL.path) {
                 let ramdiskPath = try Self.manifestComponentPath("RestoreRamDisk", in: restoreDir)
@@ -387,19 +348,18 @@ extension FirmwarePipeline {
                 case .jb, .exp:
                     kernelCustomFirmwareFactories(
                         applyExcGuard: applyExcGuard,
-                        applyIOS27: applyIOS27,
-                        applyIOS27LegacyKernel: applyIOS27LegacyKernel,
-                        applyAksUnlockBag5: applyAksUnlockBag5,
                         applyFrida: applyFrida,
                         applyProMotion: applyProMotion,
                         applyTVTPROPagers: isEnabled(FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers, fallback: false),
-                        applyParavirtUserClients: applyParavirtUserClients,
                         applyParavirtTask3: isEnabled(FirmwarePatchSetCatalog.paravirtTask3Patch, fallback: false),
                         applyParavirtGLES: isEnabled(FirmwarePatchSetCatalog.paravirtGLESPatch, fallback: false),
                         applyVirtioBalloon: isEnabled(FirmwarePatchSetCatalog.virtioBalloonPatch, fallback: false),
                         includeBase: includeKernelBase,
                         includeCustomFirmware: includeKernelCustomFirmware,
                         includeHypervisor: includeHypervisor,
+                        needsGuestKernel: KernelCustomFirmwarePatcher.patchesForGuest.contains { identifier in
+                            plan.map { $0.isEnabled(identifier) && !notApplicablePatches.contains(identifier) } ?? false
+                        },
                         gate: gate,
                     )
                 }
@@ -591,19 +551,16 @@ extension FirmwarePipeline {
     /// left out drops its patcher rather than being filtered afterwards.
     private func kernelCustomFirmwareFactories(
         applyExcGuard: Bool,
-        applyIOS27: Bool,
-        applyIOS27LegacyKernel: Bool,
-        applyAksUnlockBag5: Bool,
         applyFrida: Bool,
         applyProMotion: Bool,
         applyTVTPROPagers: Bool,
-        applyParavirtUserClients: Bool,
         applyParavirtTask3: Bool,
         applyParavirtGLES: Bool,
         applyVirtioBalloon: Bool,
         includeBase: Bool,
         includeCustomFirmware: Bool,
         includeHypervisor: Bool,
+        needsGuestKernel: Bool,
         gate: VPhonePatchGate,
     ) -> [(Data, Bool) throws -> any Patcher] {
         var factories: [(Data, Bool) throws -> any Patcher] = []
@@ -617,13 +574,10 @@ extension FirmwarePipeline {
         if includeCustomFirmware {
             factories.append { data, verbose in
                 let p = KernelCustomFirmwarePatcher(data: data, verbose: verbose)
-                p.applyIOS27 = applyIOS27
-                p.applyIOS27LegacyKernel = applyIOS27LegacyKernel
-                p.applyAksUnlockBag5 = applyAksUnlockBag5
+                p.guest = needsGuestKernel ? try self.requiredGuestKernel() : self.guestKernel
                 p.applyFrida = applyFrida
                 p.applyProMotion = applyProMotion
                 p.applyTVTPROPagers = applyTVTPROPagers
-                p.applyParavirtUserClients = applyParavirtUserClients
                 p.applyParavirtTask3 = applyParavirtTask3
                 p.applyParavirtGLES = applyParavirtGLES
                 p.applyVirtioBalloon = applyVirtioBalloon

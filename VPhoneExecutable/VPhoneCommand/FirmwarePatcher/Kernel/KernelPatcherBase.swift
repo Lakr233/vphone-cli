@@ -92,6 +92,10 @@ open class KernelPatcherBase: PatchOutcomeReporting {
         } else if let textText = sections["__TEXT,__text"] {
             codeRanges.append((Int(textText.fileOffset), Int(textText.fileOffset) + Int(textText.size)))
         }
+        // A kernelcache that is no file set, as the Apple TV HD's, has its kexts' code here.
+        if let kexts = segments.first(where: { $0.name == "__PLK_TEXT_EXEC" }) {
+            codeRanges.append((Int(kexts.fileOffset), Int(kexts.fileOffset + kexts.fileSize)))
+        }
     }
 
     // MARK: - Emit System

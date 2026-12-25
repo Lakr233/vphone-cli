@@ -153,10 +153,11 @@ struct PatchComponentCommand: ParsableCommand {
     var recordsOut: String?
 
     @Option(
-        name: .customLong("target-os"),
-        help: "kernel-cfw only: base iOS version the kernel will run under (e.g. 27.0). Gates the iOS-27-only CFW patches exactly as the pipeline does. Omit to apply the full set (dev/test default).",
+        name: .customLong("guest-kernelcache"),
+        help: "kernel-cfw only: the kernelcache of the guest's own firmware. The patches that make this kernel suit that guest follow from comparing the two, as in the pipeline. Without it the guest is taken to be an iPhone on iOS 27.",
+        transform: URL.init(fileURLWithPath:),
     )
-    var targetOS: String?
+    var guestKernelcache: URL?
 
     @Flag(
         name: .customLong("frida"),
@@ -188,19 +189,8 @@ struct PatchComponentCommand: ParsableCommand {
             // KernelCustomFirmwarePatcher standalone faithfully reproduces CFW hook
             // behavior without the base patcher or the rest of the boot chain.
             let patcher = KernelCustomFirmwarePatcher(data: payload, verbose: !quiet)
-            // Mirror the pipeline's per-base gating: apply the iOS-27-only patches when
-            // --target-os is 27.x, skip them for an explicit non-27 target. With no
-            // --target-os, default to applying them so the dev/test tool exercises the
-            // full set.
-            patcher.applyIOS27 = targetOS.map { $0.hasPrefix("27.") } ?? true
-            // The dev tool takes one payload and is told nothing about the cloudOS, so
-            // it keeps exercising the 26.4-kernel shims: that is the pairing they were
-            // revealed against, and the reference corpus is a 26.4 kernel.
-            patcher.applyIOS27LegacyKernel = patcher.applyIOS27
+            patcher.guest = try guestKernelcache.map { try .read(from: Data(contentsOf: $0, options: .mappedIfSafe)) } ?? .iOS27
             patcher.applyFrida = frida
-            // The narrow paravirt user-client allowlist is the 26.x/18.x counterpart
-            // of the iOS-27 sandbox gate; exercise it when the 27 gate is off.
-            patcher.applyParavirtUserClients = !patcher.applyIOS27
             count = try patcher.apply()
             patchedData = patcher.buffer.data
             records = patcher.patches

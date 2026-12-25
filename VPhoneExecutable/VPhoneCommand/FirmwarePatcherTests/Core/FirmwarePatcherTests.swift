@@ -678,105 +678,66 @@ struct FirmwarePipelineTests {
     }
 
     @Test func `the minimal preset builds no kernel or TXM patcher, and of the boot chain only iBEC's and LLB's`() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-        func patched(_ preset: VPhonePatchPreset) throws -> [String] {
+        /// The components a preset patches for a guest, and what does not apply to it.
+        func patched(
+            _ preset: VPhonePatchPreset, iOS: String, cloudOS: String, device: VPhoneGuestDevice,
+        ) throws -> (components: Set<String>, notApplicable: Set<String>) {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("minimal-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try VPhoneVirtualMachineManifest.newVM().updating(guestDevice: device)
+                .write(to: root.appendingPathComponent("config.plist"))
+            try RestoreTreeFixture.write(to: root)
+            let (iOSBase, cloud) = (VPhoneVersion(iOS), VPhoneVersion(cloudOS))
             let plan = try VPhonePatchPlan.resolve(
-                preset: preset,
-                patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion("26.4"),
-                cloudOS: VPhoneVersion("26.4"),
+                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: iOSBase, cloudOS: cloud,
             )
             let pipeline = FirmwarePipeline(vmDirectory: root, variant: .jb, verbose: false)
-            return try pipeline.buildComponentList(restoreDir: root, iOSBase: VPhoneVersion("26.4"), plan: plan)
-                .filter { !$0.patcherFactories.isEmpty }
-                .map(\.name)
-        }
-        let minimal = try patched(FirmwarePatchSetCatalog.minimalPreset)
-        #expect(!minimal.contains("kernelcache"))
-        #expect(!minimal.contains("TXM"))
-        #expect(Set(minimal).isDisjoint(with: ["AVPBooter", "iBSS"]))
-        #expect(Set(["iBEC", "LLB", "DeviceTree", "Filesystem", "Manifest"]).isSubset(of: Set(minimal)))
-        let standard = try patched(FirmwarePatchSetCatalog.standardPreset)
-        #expect(!standard.contains("Filesystem"))
-        #expect(!standard.contains("Manifest"))
-
-        // On iOS 27, minimal builds a kernel patcher only for an arm64e.x1 guest;
-        // plain arm64e guests mark kernel-boot-arm64e_x1 not-applicable and keep
-        // a stock kernel.
-        func minimalComponents27(for device: VPhoneGuestDevice) throws -> (components: [String], notApplicable: Set<String>) {
-            let vmDir = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("minimal-27-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: vmDir) }
-            try VPhoneVirtualMachineManifest.newVM().updating(guestDevice: device)
-                .write(to: vmDir.appendingPathComponent("config.plist"))
-            let plan = try VPhonePatchPlan.resolve(
-                preset: FirmwarePatchSetCatalog.minimalPreset,
-                patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion("27.2"),
-                cloudOS: VPhoneVersion("27.2"),
-            )
-            let pipeline = FirmwarePipeline(vmDirectory: vmDir, variant: .jb, verbose: false)
-            try pipeline.resolveFirmwareApplicability(
-                restoreDir: vmDir,
-                iOSBase: VPhoneVersion("27.2"),
-                cloudOS: VPhoneVersion("27.2"),
-                plan: plan,
-            )
+            try pipeline.resolveFirmwareApplicability(restoreDir: root, iOSBase: iOSBase, cloudOS: cloud, plan: plan)
             let gate = VPhonePatchGate(
                 declared: Set(plan.declarations.map(\.identifier)),
                 enabled: plan.enabled.subtracting(pipeline.notApplicablePatches),
             )
-            let names = try pipeline.buildComponentList(
-                restoreDir: vmDir,
-                iOSBase: VPhoneVersion("27.2"),
-                plan: plan,
-                gate: gate,
-            )
-            .filter { !$0.patcherFactories.isEmpty }
-            .map(\.name)
-            return (names, pipeline.notApplicablePatches)
+            let components = try pipeline.buildComponentList(restoreDir: root, iOSBase: iOSBase, plan: plan, gate: gate)
+                .filter { !$0.patcherFactories.isEmpty }
+            return (Set(components.map(\.name)), pipeline.notApplicablePatches)
         }
-        let plain27 = try minimalComponents27(for: .iPhone17_3)
-        #expect(!plain27.components.contains("kernelcache"))
-        #expect(plain27.notApplicable.contains("kernel-boot-arm64e_x1"))
 
-        let duo27 = try minimalComponents27(for: .iPhone19_4)
-        #expect(duo27.components.contains("kernelcache"))
-        #expect(!duo27.notApplicable.contains("kernel-boot-arm64e_x1"))
+        let minimal = FirmwarePatchSetCatalog.minimalPreset
+        for (iOS, cloudOS) in [("26.4", "26.4"), ("27.2", "27.2")] {
+            let plain = try patched(minimal, iOS: iOS, cloudOS: cloudOS, device: .iPhone17_3)
+            #expect(plain.components.isDisjoint(with: ["AVPBooter", "iBSS", "TXM", "kernelcache"]), "iOS \(iOS)")
+            #expect(plain.components.isSuperset(of: ["iBEC", "LLB", "DeviceTree", "Filesystem", "Manifest"]), "iOS \(iOS)")
+            #expect(plain.notApplicable.contains("kernel-boot-arm64e_x1"), "iOS \(iOS)")
+        }
+        let standard = try patched(FirmwarePatchSetCatalog.standardPreset, iOS: "26.4", cloudOS: "26.4", device: .iPhone17_3)
+        #expect(standard.components.isDisjoint(with: ["Filesystem", "Manifest"]))
+
+        // An arm64e.x1 guest does not start on a stock kernel.
+        let duo = try patched(minimal, iOS: "27.2", cloudOS: "27.2", device: .iPhone19_4)
+        #expect(duo.components.contains("kernelcache"))
+        #expect(!duo.notApplicable.contains("kernel-boot-arm64e_x1"))
     }
 
-    @Test func `standard turns the paravirtual user-client allowlist on before 27`() throws {
-        // The flag the kernel CFW patcher is built with, from the standard plan and
-        // from the no-plan fallback, which has to give the same answer.
+    @Test func `the kernel patcher is given the guest's own kernel or says how to get it`() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
-        func flag(_ base: String?, standard: Bool) throws -> Bool {
-            let version = VPhoneVersion(base)
-            let pipeline = FirmwarePipeline(
-                vmDirectory: root,
-                variant: .jb,
-                verbose: false,
-                preset: standard ? FirmwarePatchSetCatalog.standardPreset : nil,
-            )
-            let plan = try pipeline.resolvePlan(iOSBase: version, cloudOS: VPhoneVersion("26.4"))
-            let components = try pipeline.buildComponentList(
-                restoreDir: root,
-                iOSBase: version,
-                plan: plan,
-                gate: plan.map { VPhonePatchGate(plan: $0) } ?? .unrestricted,
-            )
-            let kernel = try #require(components.first { $0.name == "kernelcache" })
-            let patcher = try #require(
-                kernel.patcherFactories.lazy.compactMap { try? $0(Data(), false) as? KernelCustomFirmwarePatcher }.first,
-            )
-            return patcher.applyParavirtUserClients
+        func patcher(of preset: VPhonePatchPreset, guest: KernelUserlandInterface?) throws -> KernelCustomFirmwarePatcher? {
+            let version = VPhoneVersion("27.0")
+            let pipeline = FirmwarePipeline(vmDirectory: root, variant: .jb, verbose: false, preset: preset)
+            pipeline.guestKernel = guest
+            let plan = try #require(try pipeline.resolvePlan(iOSBase: version, cloudOS: VPhoneVersion("26.4")))
+            let kernel = try #require(pipeline.buildComponentList(
+                restoreDir: root, iOSBase: version, plan: plan, gate: VPhonePatchGate(plan: plan),
+            ).first { $0.name == "kernelcache" })
+            return try kernel.patcherFactories.lazy.compactMap { try $0(Data(), false) as? KernelCustomFirmwarePatcher }.first
         }
-        for standard in [true, false] {
-            #expect(try flag("26.6.2", standard: standard))
-            #expect(try flag("18.6.2", standard: standard))
-            #expect(try !flag("27.0", standard: standard))
-            #expect(try !flag(nil, standard: standard))
+        let given = try #require(try patcher(of: FirmwarePatchSetCatalog.standardPreset, guest: .iOS27))
+        #expect(given.guest == .iOS27)
+        let refusal = #expect(throws: PatcherError.self) {
+            _ = try patcher(of: FirmwarePatchSetCatalog.standardPreset, guest: nil)
         }
+        #expect("\(try #require(refusal))".contains("fw prepare"))
     }
 
     @Test func `standard turns ProMotion on unless the VM blocks it`() throws {
@@ -791,6 +752,7 @@ struct FirmwarePipelineTests {
                 preset: standard ? FirmwarePatchSetCatalog.standardPreset : nil,
                 blockedPatches: blocked,
             )
+            pipeline.guestKernel = .beforeIOS27
             let plan = try pipeline.resolvePlan(iOSBase: version, cloudOS: VPhoneVersion("26.4"))
             let components = try pipeline.buildComponentList(
                 restoreDir: root,
@@ -854,18 +816,5 @@ struct FirmwarePipelineTests {
         // realpath `/private/var/...`. Comparing them raw made this test red on
         // every macOS that symlinks /var, which is all of them.
         #expect(found.resolvingSymlinksInPath() == target.resolvingSymlinksInPath())
-    }
-}
-
-struct FridaGatingTests {
-    @Test func `cloud OS version gate`() {
-        // Frida kernel patches apply on cloudOS 26.4+ only.
-        #expect(FirmwarePipeline.productVersionAtLeast("26.4", 26, 4))
-        #expect(FirmwarePipeline.productVersionAtLeast("26.5", 26, 4))
-        #expect(FirmwarePipeline.productVersionAtLeast("26.10", 26, 4))
-        #expect(FirmwarePipeline.productVersionAtLeast("27.0", 26, 4))
-        #expect(!FirmwarePipeline.productVersionAtLeast("26.3", 26, 4))
-        #expect(!FirmwarePipeline.productVersionAtLeast("18.5", 26, 4))
-        #expect(!FirmwarePipeline.productVersionAtLeast(nil, 26, 4))
     }
 }

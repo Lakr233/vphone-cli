@@ -9,7 +9,7 @@
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset
-but `experimental`, gated to cloudOS 26.4+. Port of `syscall-filter-off` from
+but `experimental`. It is written on every kernel that has the sites. Port of `syscall-filter-off` from
 [mowisec/frida_patches_srd](https://github.com/mowisec/frida_patches_srd)
 (Apache-2.0).
 
@@ -89,7 +89,7 @@ tbnz wT, #0, allow
 ## 26.4 Static Validation
 
 Kernel: `kernelcache.research.vphone600` from cloudOS 26.4 (`c0ecdb4b…`).
-`patch-component --component kernel-cfw --target-os 26.5 --frida` emits six
+`patch-component --component kernel-cfw --frida` emits six
 records:
 
 ```text

@@ -104,7 +104,7 @@ struct FirmwarePipelineUnplacedPatchesTests {
     @Test(arguments: [("26.4", false), ("27.0", true), ("27.2", true)])
     func `the region size counts on a kernel that has it`(cloudOS: String, counts: Bool) throws {
         let (pipeline, plan, error) = try patched(
-            cloudOS: cloudOS, missed: [Self.regionSize], untried: counts ? KernelCustomFirmwarePatcher.legacyKernelPatches : [],
+            cloudOS: cloudOS, missed: [Self.regionSize], inPlace: counts ? [Self.regionSize] : [],
         )
         #expect(pipeline.unplacedPatches == (counts ? [] : [Self.regionSize]))
         #expect((error == nil) == counts)
@@ -126,12 +126,11 @@ struct FirmwarePipelineUnplacedPatchesTests {
 
     /// The comparison that kept the patcher from looking is no fault of a finder.
     @Test func `a patch a version keeps out is not missed`() throws {
-        let legacy = KernelCustomFirmwarePatcher.legacyKernelPatches
-            .subtracting([FirmwareKernelCustomFirmwarePatchSet.image4Cryptex1VMA2])
+        let legacy: Set = ["kernel-boot-di2", "kernel-boot-iomfb_swapend"]
         let (pipeline, plan, error) = try patched(missed: legacy, untried: legacy)
         #expect(error == nil)
         #expect(pipeline.unplacedPatches.isEmpty)
-        #expect(pipeline.notApplicablePatches.isSuperset(of: legacy.intersection(plan.enabled).subtracting([Self.regionSize])))
+        #expect(pipeline.notApplicablePatches.isSuperset(of: legacy.intersection(plan.enabled)))
     }
 
     @Test func `the plan keeps the patch enabled for releases that do not know the list`() throws {

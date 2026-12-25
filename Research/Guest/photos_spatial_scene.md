@@ -69,8 +69,7 @@ failed only on iOS/iPadOS 27 userlands paired with a pre-27 kernel:
   what iOS 27's `libimg4` passes into `image4_environment_generate_nonce_proposal()`.
 
 `kernel-cfw-image4_cryptex1_vma2` (`KernelCustomFirmwarePatchImage4Cryptex1.swift`,
-gated on `iOSBase: .major(27), cloudOS: .release(26, 4)` and `applyIOS27 &&
-applyIOS27LegacyKernel`) locates both descriptors by exact NUL-bounded name
+applied when this kernel says `c1av` and the guest's own `c1ma`) locates both descriptors by exact NUL-bounded name
 strings, `ARM64E_KERNEL` plain non-auth chained rebase decoding at `+0x08`,
 version `1` at `+0x10`, and the `+0x50` peer link, then rewrites `'c1av' → 'c1ma'`
 and `'c1dv' → 'c1md'`. On `cloudOS 27.2` (`27.2_24B119`), the descriptors already
@@ -113,7 +112,7 @@ offsets would read empty bytes from the upper half of `genericFileName` instead
 of `csIdentity` and `overWriteFileName`.
 
 `kernel-cfw-virtio_ane_chunking` (`KernelCustomFirmwarePatchVirtioANEChunking.swift`,
-gated on `iOSBase: .major(27)` and `applyIOS27` so both `26.4` and `27.2_24B119`
+applied to a guest of the generation that sends the wider frame, so both `26.4` and `27.2_24B119`
 receive it) atomically updates:
 
 1. `sMethods[22].checkStructureInputSize` in `__DATA_CONST`: `0x1c8 → 0x2c8`.

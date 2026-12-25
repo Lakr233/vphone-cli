@@ -33,8 +33,7 @@ extension KernelCustomFirmwarePatcher {
 
         // Row by row the hook and its C parameters, which the pointer in the row is
         // signed with. Entries 201..316 are the base JB sandbox bypass and apply on
-        // every JB base; the iOS-27-only syscall-unix entry (124) is appended below,
-        // gated on applyIOS27.
+        // every JB base; two more depend on the guest and are appended below.
         var hooks: [KernelPolicyHook] = [
             KernelPolicyHook("201", 201, "PPi"),
             KernelPolicyHook("system_check_acct", 202, "PPP"),
@@ -74,26 +73,20 @@ extension KernelCustomFirmwarePatcher {
             KernelPolicyHook("vnode_check_fsgetpath", 316, "PPP"),
         ]
 
-        // iOS-27-only: mpo_proc_check_syscall_unix[124] → allow lets the mount_apfs that
-        // MobileStorageMounter spawns make the mount(2) syscall (unix 167) for the iOS-27
-        // personalized DDI (/System/Developer). Gated so a 26.x base keeps its syscall-unix
-        // MAC filter intact (else kernel Sandbox: "Protobox: mount_apfs deny(1) syscall-unix
-        // 167"). Index 124 is calibrated against this kernel's mac_policy_ops layout: the
-        // vnode_check_open==267 / vnode_check_fsgetpath==316 entries above match the
-        // reference XNU struct order exactly, so mpo_proc_check_syscall_unix==124 holds.
-        // Only on the 26.4 kernel: it pairs with the DiskImages2 ABI shims, which a
-        // 27 kernel does not need, and leaving the filter intact keeps the stock
-        // syscall-unix MAC check a 27 kernel already agrees with.
-        if applyIOS27LegacyKernel {
+        // Two hooks depend on whether the guest's userland is newer than this kernel.
+        //
+        // proc_check_syscall_unix, allowed only then: MobileStorageMounter's mount_apfs
+        // makes the mount(2) call (unix 167) for the personalized developer disk image,
+        // and this Sandbox denies it ("Protobox: mount_apfs deny(1) syscall-unix 167").
+        // It pairs with `kernel-boot-di2`. Elsewhere the filter stays as it is.
+        //
+        // vnode_check_open, left to the FileProvider trampoline then
+        // (`kernel-boot-fpfs_scoped_open`), which ends in the stock check; without it
+        // ResolverService balloons and the guest resprings. Elsewhere it is allowed
+        // like the rest, so the entry is never left half-handled.
+        if needs?.kernelIsOlder == true {
             hooks.append(KernelPolicyHook("proc_check_syscall_unix", 124, "Pi"))
-        }
-
-        // Left real only where the fpfs trampoline retargets it (a 27 userland on the
-        // 26.4 kernel): that walk needs the stock check as its terminus, else
-        // ResolverService balloons → respring. Everywhere else — including a 27
-        // kernel, where the trampoline is not installed — it is neutered as usual,
-        // so the entry is never left half-handled.
-        if !applyIOS27LegacyKernel {
+        } else {
             hooks.append(KernelPolicyHook("vnode_check_open", 267, "PPPi"))
         }
 

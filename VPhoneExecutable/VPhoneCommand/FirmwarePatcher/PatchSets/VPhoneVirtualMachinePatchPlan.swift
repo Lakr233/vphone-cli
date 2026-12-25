@@ -14,6 +14,11 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
     public var unplacedPatches: [String]
     public var iOSBaseVersion: String?
     public var cloudOSVersion: String?
+    /// What the kernel the guest's userland was built for offers it
+    /// (`FirmwarePipeline.guestKernel`). `cfw update-kernel` patches by it, when the
+    /// restore tree with that kernel is long gone. Nil for a guest whose kernel
+    /// needs no patch that depends on it.
+    public var guestKernel: KernelUserlandInterface?
     /// The preset's knobs, carried through so `cfw install` reads the same values
     /// the boot chain was built with rather than resolving the preset again.
     public var parameters: [String: String]
@@ -24,6 +29,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         cloudOS: VPhoneVersion?,
         notApplicablePatches: Set<String> = [],
         unplacedPatches: Set<String> = [],
+        guestKernel: KernelUserlandInterface? = nil,
     ) {
         presetIdentifier = plan.presetIdentifier
         patchSets = plan.patchSets.map(\.identifier)
@@ -33,6 +39,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         self.unplacedPatches = unplacedPatches.intersection(enabledPatches).sorted()
         iOSBaseVersion = iOSBase?.description
         cloudOSVersion = cloudOS?.description
+        self.guestKernel = guestKernel
         parameters = plan.parameters
     }
 
@@ -58,6 +65,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         case unplacedPatches = "UnplacedPatches"
         case iOSBaseVersion = "IOSBaseVersion"
         case cloudOSVersion = "CloudOSVersion"
+        case guestKernel = "GuestKernel"
         case parameters = "Parameters"
     }
 
@@ -78,7 +86,32 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         )
         iOSBaseVersion = try container.decodeIfPresent(String.self, forKey: .iOSBaseVersion)
         cloudOSVersion = try container.decodeIfPresent(String.self, forKey: .cloudOSVersion)
+        guestKernel = try container.decodeIfPresent(KernelUserlandInterface.self, forKey: .guestKernel)
         parameters = try container.decodeIfPresent([String: String].self, forKey: .parameters) ?? [:]
+        if guestKernel == nil {
+            readChoicesByVersion()
+        }
+    }
+
+    /// A release that recorded no `GuestKernel` chose kernel patches by the version of
+    /// the guest. Which generation of userland the guest has shows in the patches it
+    /// chose.
+    private mutating func readChoicesByVersion() {
+        let selected = selectedPatches
+        if !selected.isDisjoint(with: ["kernel-boot-iouc_sandbox_gate", "kernel-boot-di2", "kernel-boot-iomfb_swapend"]) {
+            guestKernel = .iOS27
+        } else if !selected.isDisjoint(with: [
+            FirmwarePatchSetCatalog.paravirtUserClientsPatch, FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers,
+        ]) {
+            guestKernel = .beforeIOS27
+            guestKernel?.isPlainARM64 = selected.contains(FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers)
+        }
+        // It was left out before iOS 27, where no guest has an ARM64E_X1 userland. Now
+        // the device decides, and says the same about these guests.
+        let x1 = "kernel-boot-arm64e_x1"
+        if let iOSBase = VPhoneVersion(iOSBaseVersion), iOSBase.major < 27, !selected.contains(x1) {
+            notApplicablePatches = (notApplicablePatches + [x1]).sorted()
+        }
     }
 
     public static let fileName = "PatchPlan.plist"

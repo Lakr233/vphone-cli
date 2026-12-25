@@ -112,12 +112,18 @@ struct OTAArchiveTests {
         boards: [String] = ["j255ap"],
         build: String = "23L773",
         version: String = "26.6",
+        kernelcache: String? = nil,
     ) throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: [
             "ProductVersion": version,
             "ProductBuildVersion": build,
             "SupportedProductTypes": productTypes,
-            "BuildIdentities": boards.map { ["Info": ["DeviceClass": $0, "RestoreBehavior": "Update"]] },
+            "BuildIdentities": boards.map {
+                [
+                    "Info": ["DeviceClass": $0, "RestoreBehavior": "Update"],
+                    "Manifest": kernelcache.map { ["KernelCache": ["Info": ["Path": $0]]] } ?? [:],
+                ] as [String: Any]
+            },
         ] as [String: Any], format: .xml, options: 0)
     }
 
@@ -133,6 +139,7 @@ struct OTAArchiveTests {
         chunks: Int = 3,
         list: String? = nil,
         deviceTree: Bool = true,
+        kernelcache: String? = nil,
     ) -> [Entry] {
         let listed = list ?? (0 ..< chunks).map { "\($0): \(1000 + $0)" }.joined(separator: "\n") + "\n"
         let payload = (0 ..< chunks).flatMap { index -> [Entry] in
@@ -147,6 +154,9 @@ struct OTAArchiveTests {
         ]
         if deviceTree {
             firmware.append(.file("AssetData/boot/Firmware/all_flash/DeviceTree.j255ap.im4p", Data("tree j255ap".utf8)))
+        }
+        if let kernelcache {
+            firmware.append(.file("AssetData/boot/\(kernelcache)", Data("the guest's own kernel".utf8)))
         }
         return [
             .segment("M", [.directory("")]),
@@ -189,7 +199,9 @@ struct OTAArchiveTests {
         return file
     }
 
-    private func stage(_ ota: URL, in root: URL, key: String?, build: String = "23L773") throws -> VPhoneOTAArchive.StagedUserland {
+    private func stage(
+        _ ota: URL, in root: URL, key: String?, build: String = "23L773", kernelcache: URL? = nil,
+    ) throws -> VPhoneOTAArchive.StagedUserland {
         let flash = root.appendingPathComponent("restore/Firmware/all_flash", isDirectory: true)
         try FileManager.default.createDirectory(at: flash, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("vm"), withIntermediateDirectories: true)
@@ -200,6 +212,7 @@ struct OTAArchiveTests {
             build: build,
             deviceTreeDirectory: flash,
             userlandDirectory: root.appendingPathComponent("vm/OTAUserland", isDirectory: true),
+            kernelcache: kernelcache,
         )
     }
 
@@ -210,6 +223,41 @@ struct OTAArchiveTests {
     }
 
     // MARK: - Staging
+
+    /// `fw patch` reads from it what this userland expects of a kernel.
+    @Test func `the kernelcache the manifest names is staged`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let name = "kernelcache.release.j255", kernelcache = root.appendingPathComponent("OTA-kernelcache.im4p")
+        let ota = try makeOTA(in: root, otaEntries(manifest: manifest(kernelcache: name), kernelcache: name))
+        _ = try stage(ota, in: root, key: keyText, kernelcache: kernelcache)
+        #expect(try Data(contentsOf: kernelcache) == Data("the guest's own kernel".utf8))
+    }
+
+    @Test func `a kernelcache the manifest names must be there`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kernelcache = root.appendingPathComponent("OTA-kernelcache.im4p")
+        let ota = try makeOTA(in: root, otaEntries(manifest: manifest(kernelcache: "kernelcache.release.j255")))
+        let error = try #require(throws: VPhoneOTAArchive.Error.self) {
+            _ = try stage(ota, in: root, key: keyText, kernelcache: kernelcache)
+        }
+        guard case .missingMember("AssetData/boot/kernelcache.release.j255", _) = error else {
+            Issue.record("\(error)")
+            return
+        }
+        #expect(try vmFolder(root).isEmpty)
+    }
+
+    @Test(arguments: [nil, "kernelcache.research.j255"])
+    func `without a release kernelcache in the manifest none is staged`(named: String?) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kernelcache = root.appendingPathComponent("OTA-kernelcache.im4p")
+        let ota = try makeOTA(in: root, otaEntries(manifest: manifest(kernelcache: named), kernelcache: "kernelcache.release.j255"))
+        _ = try stage(ota, in: root, key: keyText, kernelcache: kernelcache)
+        #expect(!FileManager.default.fileExists(atPath: kernelcache.path))
+    }
 
     @Test func `HomePod ZIP staging reads late metadata before payload and ignores unrelated paths`() throws {
         let root = try makeRoot()

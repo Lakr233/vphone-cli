@@ -147,6 +147,11 @@ public final class FirmwarePipeline {
     /// The cloudOS `ProductVersion` `patchAll()` read, if it found one.
     public private(set) var cloudOSProductVersion: VPhoneVersion?
 
+    /// What the kernel the guest's userland was built for offers it, for the kernel
+    /// patches that follow from the difference to the kernel it boots. Nil when
+    /// neither the restore tree nor the recorded plan says.
+    public internal(set) var guestKernel: KernelUserlandInterface?
+
     public private(set) var notApplicablePatches: Set<String> = []
 
     /// Component names whose pristine IM4Ps are kept in `FirmwareOriginals`
@@ -223,9 +228,6 @@ public final class FirmwarePipeline {
         baseProductVersion = baseVersion
         log("[*] iPhone base iOS:   \(baseVersion?.description ?? "unknown")")
 
-        // Frida Stalker kernel patches only apply on cloudOS 26.4+ (where the shapes
-        // were validated); older kernels are left untouched. The Frida deb install is
-        // separate and version-independent.
         let cloudOSVersion = VPhoneVersion(Self.readCloudOSProductVersion(restoreDir))
         cloudOSProductVersion = cloudOSVersion
         log("[*] cloudOS kernel:    \(cloudOSVersion?.description ?? "unknown")")
@@ -237,17 +239,14 @@ public final class FirmwarePipeline {
         // two ProductVersions that were just read, and a conflict or a misnamed
         // patch must stop the run before a single byte is written.
         let plan = try resolvePlan(iOSBase: baseVersion, cloudOS: cloudOSVersion)
+        try resolveGuestKernel(restoreDir: restoreDir)
         // fw prepare refuses the pairing too; this catches a preset changed since.
         if let plan {
             let guest = readGuestDevice(restoreDir)
             if let refusal = FirmwareRestoreImagePatchSet.hostRefusal(plan: plan, device: guest) {
                 throw PatcherError.patchVerificationFailed(refusal)
             }
-            if let family = VPhoneGuestDevice.Family(rawValue: Self.guestFamily(restoreDir: restoreDir)),
-               let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
-                   plan: plan, family: family, iOSBase: baseVersion, cloudOS: cloudOSVersion, device: guest,
-               )
-            {
+            if let refusal = try restoreImageRefusal(plan: plan, restoreDir: restoreDir) {
                 throw PatcherError.patchVerificationFailed(refusal)
             }
         }
@@ -288,6 +287,65 @@ public final class FirmwarePipeline {
     /// `FirmwareManifest` takes when the cloudOS has no vphone600ap.
     public static func researchBoardStandsIn(restoreDir: URL) -> Bool {
         (try? manifestComponentPath("RestoreDeviceTree", in: restoreDir))?.contains(".vresearch101") ?? false
+    }
+
+    // MARK: - The Guest's Own Kernel
+
+    /// Read ``guestKernel``: from the kernelcache of the guest's own firmware when the
+    /// restore tree has it, else from the plan the last `fw patch` recorded.
+    func resolveGuestKernel(restoreDir: URL?, device: VPhoneGuestDevice? = nil) throws {
+        if let restoreDir,
+           let kernelcache = Self.guestKernelcache(in: restoreDir, for: device ?? readGuestDevice(restoreDir))
+        {
+            do {
+                guestKernel = try .read(from: Data(contentsOf: kernelcache, options: .mappedIfSafe))
+            } catch {
+                throw PatcherError.invalidFormat("Could not read the guest's own kernelcache \(kernelcache.lastPathComponent): \(error)")
+            }
+        } else {
+            let plan = try? VPhoneConfinedDirectory(root: vmDirectory.path).readData(VPhoneVirtualMachinePatchPlan.fileName)
+            guestKernel = plan
+                .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchPlan.self, from: $0) }?
+                .guestKernel
+        }
+        log("[*] Guest's own kernel: \(guestKernel?.description ?? "not available")")
+    }
+
+    /// ``guestKernel`` for a kernel patcher whose plan has patches that depend on it.
+    func requiredGuestKernel() throws -> KernelUserlandInterface {
+        guard let guestKernel else {
+            throw PatcherError.invalidFormat(
+                "Which kernel patches this guest needs is read from the kernelcache of its own firmware, and the VM folder "
+                    + "has neither that file nor a patch plan. Run `fw prepare` with the IPSWs the VM was made from, then `fw patch`.",
+            )
+        }
+        return guestKernel
+    }
+
+    /// Why this restore tree cannot run as a restore image, whose kernel stays as
+    /// Apple ships it, or nil when it can.
+    ///
+    /// - Parameter device: the guest, for `fw prepare`, which records it at its end.
+    public func restoreImageRefusal(
+        plan: VPhonePatchPlan, restoreDir: URL, device: VPhoneGuestDevice? = nil,
+    ) throws -> String? {
+        guard plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge) else { return nil }
+        let device = device ?? readGuestDevice(restoreDir)
+        if guestKernel == nil {
+            try resolveGuestKernel(restoreDir: restoreDir, device: device)
+        }
+        guard let guestKernel else { return nil }
+        let file = try restoreDir.appending(path: Self.manifestComponentPath("RestoreKernelCache", in: restoreDir))
+        let stock = originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        return try FirmwareRestoreImagePatchSet.kernelRefusal(
+            plan: plan,
+            device: device,
+            needs: KernelGuestNeeds(
+                kernel: .read(from: Data(contentsOf: stock ?? file, options: .mappedIfSafe)), guest: guestKernel,
+            ),
+            iOSBase: VPhoneVersion(Self.readBaseProductVersion(restoreDir)),
+            cloudOS: VPhoneVersion(Self.readCloudOSProductVersion(restoreDir)),
+        )
     }
 
     func resolveFirmwareApplicability(
@@ -334,9 +392,7 @@ public final class FirmwarePipeline {
             notApplicablePatches.insert(TXMDevPatcher.executableRemapID)
         }
         let sealPatch = RestoreRamDiskSealPatcher.patchIdentifier
-        let sealSelected = plan?.isEnabled(sealPatch)
-            ?? (iOSBase?.major == 27 && cloudOS?.major == 26 && cloudOS?.minor == 4)
-        guard sealSelected else { return }
+        guard plan?.isEnabled(sealPatch) == true else { return }
         let hashType = try RestoreRamDiskSealPatcher.systemVolumeHashType(in: restoreDir)
         if hashType == RestoreRamDiskSealPatcher.sha256Type {
             notApplicablePatches.insert(sealPatch)
@@ -398,6 +454,7 @@ public final class FirmwarePipeline {
         cloudOSProductVersion = cloudOS
         let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
         resolvedPlan = plan
+        try resolveGuestKernel(restoreDir: nil)
         notApplicablePatches = []
         if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
            !readGuestDevice(vmDirectory).hasArm64eX1Userland
@@ -759,11 +816,6 @@ public final class FirmwarePipeline {
     /// Settle every selected patch of `components`: applied, in place, not
     /// needed, or missed. Names each miss even in a quiet run, and throws when
     /// the guest cannot boot without one of them.
-    ///
-    /// `kernel-boot-shared_region_size` is not looked for on a cloudOS 27 kernel,
-    /// which has the wider region itself. It still counts as placed there: by its
-    /// name in the receipt `cfw install` knows that the kernel maps a cache over
-    /// 6 GiB, and so do 3.3.0 to 3.3.2.
     func judgePatches(
         of components: Set<VPhoneFirmwareComponent>,
         records: [PatchRecord],
@@ -780,9 +832,7 @@ public final class FirmwarePipeline {
                 notApplicablePatches.insert(identifier)
             } else if outcomes.untriedByVersion.contains(identifier) {
                 untried.append(identifier)
-                if identifier != FirmwareKernelCustomFirmwarePatchSet.sharedRegionSize {
-                    notApplicablePatches.insert(identifier)
-                }
+                notApplicablePatches.insert(identifier)
             } else {
                 misses.append(FirmwarePatchMiss(declaration))
             }

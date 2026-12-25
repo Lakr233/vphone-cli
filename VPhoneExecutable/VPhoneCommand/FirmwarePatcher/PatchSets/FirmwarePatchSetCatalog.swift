@@ -52,7 +52,7 @@ public enum FirmwarePatchSetCatalog {
     ///
     /// The Frida relaxations widen what any process in the guest may do and
     /// nothing needs them to boot, so `standard` leaves them off. They stay in the
-    /// catalogue, version-gated like everything else, and a VM can check them on.
+    /// catalogue, and a VM can check them on.
     ///
     /// The hypervisor concealment pair is off for a harder reason: it stops a
     /// freshly restored 26.4 guest booting at all. See

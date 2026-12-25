@@ -245,7 +245,7 @@ struct TXMPrecheckAdmissionTests {
     // MARK: - Applicability & Pipeline Plan Superseding
 
     @Test
-    func `Applicability gates pre-check admission to iOS 18 and 27 only`() throws {
+    func `A machine can allow pre-check admission on every release`() throws {
         let id = TXMDevPatcher.precheckAdmissionID
         func resolve(iOS: String?, cloud: String?) throws -> VPhonePatchPlan {
             try VPhonePatchPlan.resolve(
@@ -258,21 +258,11 @@ struct TXMPrecheckAdmissionTests {
             )
         }
 
-        let plan18 = try resolve(iOS: "18.6", cloud: "18.6")
-        #expect(plan18.isEnabled(id))
-        #expect(!plan18.skippedByVersion.contains(id))
-
-        let plan27 = try resolve(iOS: "27.0.1", cloud: "26.4")
-        #expect(plan27.isEnabled(id))
-        #expect(!plan27.skippedByVersion.contains(id))
-
-        let plan26 = try resolve(iOS: "26.4", cloud: "26.4")
-        #expect(!plan26.isEnabled(id))
-        #expect(plan26.skippedByVersion.contains(id))
-
-        let planNil = try resolve(iOS: nil, cloud: nil)
-        #expect(!planNil.isEnabled(id))
-        #expect(planNil.skippedByVersion.contains(id))
+        for (iOS, cloud) in [("18.6", "18.6"), ("26.4", "26.4"), ("27.0.1", "26.4"), (nil, nil)] {
+            let plan = try resolve(iOS: iOS, cloud: cloud)
+            #expect(plan.isEnabled(id))
+            #expect(!plan.skippedByVersion.contains(id))
+        }
     }
 
     @Test
@@ -286,6 +276,7 @@ struct TXMPrecheckAdmissionTests {
         defer { try? FileManager.default.removeItem(at: vmDir) }
         try VPhoneVirtualMachineManifest.newVM()
             .write(to: vmDir.appendingPathComponent("config.plist"))
+        try RestoreTreeFixture.write(to: vmDir)
 
         let base = VPhoneVersion("18.6")
         let cloud = VPhoneVersion("18.6")

@@ -10,15 +10,19 @@ import VPhonePatchKit
 final class RestoreRamDiskSealPatchContext {
     var originalCDHash: Data?
     var patchedCDHash: Data?
+    /// The tool seals such an image with its own hash, so neither file changes.
+    var isInPlace = false
 }
 
 // MARK: - Restore Ramdisk
 
-final class RestoreRamDiskSealPatcher: BufferedPatcher {
+final class RestoreRamDiskSealPatcher: BufferedPatcher, PatchOutcomeReporting {
     static let patchIdentifier = "restoreramdisk-boot-apfs_sha3_hash"
     static let sealVolumePath = "System/Library/Filesystems/apfs.fs/apfs_sealvolume"
     static let sha256Type: UInt32 = 1
     static let sha3_256_4KType: UInt32 = 0x106
+    /// No default: the tool takes the type from the image's digest database.
+    static let typeOfImage: UInt32 = 0
 
     /// isys payload: hash type at +8, digest length at +12.
     static func systemVolumeHashType(in restoreDir: URL) throws -> UInt32 {
@@ -44,6 +48,7 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
     let component = VPhoneFirmwareComponent.restoreRamDisk.rawValue
     let verbose: Bool
     var gate: VPhonePatchGate = .unrestricted
+    private(set) var patchesInPlace: Set<String> = []
 
     private let originalData: Data
     private let context: RestoreRamDiskSealPatchContext
@@ -91,6 +96,12 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         var binary = try Data(contentsOf: executable, options: .mappedIfSafe)
         let fieldOffset = try Self.locateHashTypeField(in: binary)
         let oldValue = binary.loadLE(UInt32.self, at: fieldOffset)
+        if oldValue == Self.sha3_256_4KType || oldValue == Self.typeOfImage {
+            context.isInPlace = true
+            patchesInPlace.insert(Self.patchIdentifier)
+            records = []
+            return []
+        }
         guard oldValue == Self.sha256Type else {
             throw PatcherError.patchVerificationFailed(
                 "apfs_sealvolume hash type at 0x\(String(fieldOffset, radix: 16)) is "
@@ -157,6 +168,10 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
 
     // MARK: Mach-O Discovery
 
+    /// The hash type in the template of default options the tool copies onto its stack
+    /// before it reads its arguments. cloudOS 26 tools have sha256 there. From 27.2 on
+    /// it is ``typeOfImage``, which counts only with the code that reads the type from
+    /// the image.
     static func locateHashTypeField(in binary: Data) throws -> Int {
         let sections = MachOParser.parseSections(from: binary)
         let segments = MachOParser.parseSegments(from: binary)
@@ -193,14 +208,16 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         while offset + 32 <= optionsReference {
             let address = text.address + UInt64(offset - Int(text.fileOffset))
             let instructions = disassembler.disassemble(in: binary, at: offset, count: 8, address: address)
-            if let targetVMA = copiedTemplateTarget(instructions),
+            if let (targetVMA, stackOffset) = copiedTemplate(instructions),
                targetVMA >= constants.address,
                targetVMA + 96 <= constants.address + constants.size,
                let targetOffset = MachOParser.vaToFileOffset(targetVMA, segments: segments),
                targetOffset + 28 <= binary.count
             {
                 let value = binary.loadLE(UInt32.self, at: targetOffset + 24)
-                if value == sha256Type || value == sha3_256_4KType {
+                if value == sha256Type || value == sha3_256_4KType || value == typeOfImage && takesTypeOfImage(
+                    binary, text: text, template: offset, options: optionsReference, stackOffset: stackOffset + 24,
+                ) {
                     candidates.append(targetOffset + 24)
                 }
             }
@@ -216,7 +233,8 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         return field
     }
 
-    private static func copiedTemplateTarget(_ instructions: [ARM64Instruction]) -> UInt64? {
+    /// The template of 96 bytes the instructions copy, and where to from x20.
+    private static func copiedTemplate(_ instructions: [ARM64Instruction]) -> (target: UInt64, stackOffset: Int32)? {
         guard instructions.count == 8,
               instructions[0].mnemonic == "adrp",
               instructions[1].mnemonic == "add",
@@ -231,18 +249,55 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
               add[2].type == .immediate, add[2].imm >= 0
         else { return nil }
 
+        var stackOffsets = Set<Int32>()
         for pair in 0 ..< 3 {
             let load = instructions[2 + pair * 2]
             let store = instructions[3 + pair * 2]
             guard load.mnemonic == "ldp",
                   store.mnemonic == "stp",
-                  load.detail?.operands.last?.type == .memory,
-                  load.detail?.operands.last?.mem.base == .x(8),
-                  store.detail?.operands.last?.type == .memory,
-                  store.detail?.operands.last?.mem.base == .x(20)
+                  let source = load.detail?.operands.last, source.type == .memory, source.mem.base == .x(8),
+                  let target = store.detail?.operands.last, target.type == .memory, target.mem.base == .x(20)
             else { return nil }
+            stackOffsets.insert(target.mem.disp - source.mem.disp)
         }
-        return UInt64(adrp[1].imm) + UInt64(add[2].imm)
+        guard stackOffsets.count == 1, let stackOffset = stackOffsets.first else { return nil }
+        return (UInt64(adrp[1].imm) + UInt64(add[2].imm), stackOffset)
+    }
+
+    /// Whether the tool, once its arguments are read, fills a type that is still zero
+    /// from another value on its stack, the one it read from the digest database:
+    /// `ldr wA, [sp', #type] ; cbnz wA, on ; ldr wB, [sp', #read] ; str wB, [sp', #type]`.
+    private static func takesTypeOfImage(
+        _ binary: Data, text: MachOSectionInfo, template: Int, options: Int, stackOffset: Int32,
+    ) -> Bool {
+        let disassembler = ARM64Disassembler()
+        func operands(_ offset: Int, _ mnemonic: String) -> [ARM64Operand]? {
+            guard let instruction = disassembler.disassembleOne(in: binary, at: offset), instruction.mnemonic == mnemonic else { return nil }
+            return instruction.detail?.operands
+        }
+        // x20 is another register of the frame plus an offset.
+        let frame = stride(from: template - 4, through: max(Int(text.fileOffset), template - 0x100), by: -4).lazy
+            .compactMap { offset -> (register: ARM64Register, offset: Int32)? in
+                guard let add = operands(offset, "add"), add.count == 3, add[0].reg == .x(20),
+                      add[1].type == .register, add[2].type == .immediate
+                else { return nil }
+                return (add[1].reg, Int32(clamping: add[2].imm))
+            }.first
+        guard let frame else { return false }
+        let type = frame.offset + stackOffset
+        func isLoad(_ memory: ARM64Operand) -> Bool { memory.type == .memory && memory.mem.base == frame.register && memory.mem.index == .invalid }
+
+        let end = min(options + 0x800, Int(text.fileOffset) + Int(text.size)) - 16
+        return stride(from: options, to: end, by: 4).contains { offset in
+            guard let load = operands(offset, "ldr"), load.count == 2, isLoad(load[1]), load[1].mem.disp == type,
+                  let test = operands(offset + 4, "cbnz"), test.count == 2, test[0].reg == load[0].reg,
+                  test[1].type == .immediate, test[1].imm == Int64(offset + 16),
+                  let read = operands(offset + 8, "ldr"), read.count == 2, isLoad(read[1]), read[1].mem.disp != type,
+                  let store = operands(offset + 12, "str"), store.count == 2, store[0].reg == read[0].reg,
+                  isLoad(store[1]), store[1].mem.disp == type
+            else { return false }
+            return true
+        }
     }
 
     private static func findADRPADDReferences(
@@ -408,6 +463,10 @@ final class RestoreTrustCacheSealPatcher: BufferedPatcher {
         if let records { return records }
         let patchID = RestoreRamDiskSealPatcher.patchIdentifier + ".trustcache"
         guard gateAllows(patchID) else {
+            records = []
+            return []
+        }
+        guard !context.isInPlace else {
             records = []
             return []
         }

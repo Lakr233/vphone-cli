@@ -10,7 +10,7 @@
 // actually covers a record. That is what the `[!] declared by no patch set` warning
 // is for: it fires during a real `fw patch`, and the golden runs are checked for it.
 
-import FirmwarePatcher
+@testable import FirmwarePatcher
 import Foundation
 import Testing
 import VPhoneCoreKit
@@ -395,8 +395,11 @@ struct FirmwarePatchSetCatalogTests {
             cloudOS: VPhoneVersion("18.5"),
         )
         #expect(cloudOS18.enabled.intersection(allBootChain) == FirmwarePatchSetCatalog.minimalBootChainPatches.union(nvram))
+        // The one kernel patch it selects is for ARM64E_X1 guests; for others the
+        // pipeline marks it not applicable and the kernel stays stock.
         #expect(plan.enabled == restoreImage.subtracting([FirmwareRestoreImagePatchSet.launchdCacheLoader])
-            .union(FirmwarePatchSetCatalog.minimalDeviceTreePatches).union(bootChain).union(nvram).union(researchBoard))
+            .union(FirmwarePatchSetCatalog.minimalDeviceTreePatches).union(FirmwarePatchSetCatalog.minimalKernelPatches)
+            .union(bootChain).union(nvram).union(researchBoard))
         // A stock LLB does not reach the kernel on an OpenAVB machine: iBEC and
         // LLB stay patched, AVPBooter and iBSS stay stock.
         #expect(plan.enabled.intersection(allBootChain) == bootChain.union(nvram))
@@ -420,25 +423,17 @@ struct FirmwarePatchSetCatalogTests {
     @Test(arguments: [
         // iPhone17,3 27.2 on the cloudOS 26.4 beta, 2026-11-24: its cache spans
         // 0x18FC94000, over the stock kernel's 6 GiB shared region.
-        ("27.2", "26.4", VPhoneGuestDevice.Family.iPhone, "cloudOS 27.2 (24B115)" as String?),
+        ("27.2", "26.4", VPhoneGuestDevice.iPhone17_3, "cloudOS 27.2 (24B115)" as String?),
         // iPad16,1 27.0.1: the cache maps, then launchd aborts. No cloudOS 27.0.
-        ("27.0.1", "26.4", .iPad, "standard preset"),
-        ("27.2", "27.2", .iPhone, nil),
-        ("26.5", "26.4", .iPhone, nil),
-        ("27.2", "26.4", .watch, nil),
+        ("27.0.1", "26.4", .iPad16_1, "standard preset"),
+        ("27.2", "27.2", .iPhone17_3, nil),
+        ("26.5", "26.4", .iPhone17_3, nil),
+        ("27.2", "26.4", .watch7_18, nil),
     ])
-    func `minimal refuses an iOS 27 userland on a stock cloudOS 26 kernel`(
-        iOSBase: String, cloudOS: String, family: VPhoneGuestDevice.Family, names: String?,
+    func `minimal refuses a userland made for a larger shared region than its stock kernel has`(
+        iOSBase: String, cloudOS: String, device: VPhoneGuestDevice, names: String?,
     ) throws {
-        let minimal = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.minimalPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion(iOSBase),
-            cloudOS: VPhoneVersion(cloudOS),
-        )
-        let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
-            plan: minimal, family: family, iOSBase: VPhoneVersion(iOSBase), cloudOS: VPhoneVersion(cloudOS),
-        )
+        let refusal = try Self.kernelRefusal(FirmwarePatchSetCatalog.minimalPreset, device, iOSBase, cloudOS)
         if let names {
             let refusal = try #require(refusal)
             #expect(refusal.contains(names))
@@ -447,17 +442,36 @@ struct FirmwarePatchSetCatalogTests {
         }
     }
 
+    /// The versions name the pairing in the text; what decides is in the two kernels.
+    @Test func `the refusal goes by the kernels, not by the versions`() throws {
+        func refusal(kernel: KernelUserlandInterface, guest: KernelUserlandInterface) throws -> String? {
+            try Self.kernelRefusal(FirmwarePatchSetCatalog.minimalPreset, .iPhone17_3, "28.0", "28.0", kernel: kernel, guest: guest)
+        }
+        #expect(try refusal(kernel: .iOS27, guest: .iOS27) == nil)
+        #expect(try refusal(kernel: .beforeIOS27, guest: .iOS27) != nil)
+        #expect(try refusal(kernel: .iOS27, guest: .beforeIOS27) == nil)
+    }
+
     @Test
     func `standard patches the kernel, so it is never refused the cloudOS 26 pairing`() throws {
-        let standard = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.standardPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.2"),
-            cloudOS: VPhoneVersion("26.4"),
+        #expect(try Self.kernelRefusal(FirmwarePatchSetCatalog.standardPreset, .iPhone17_3, "27.2", "26.4") == nil)
+    }
+
+    private static func kernelRefusal(
+        _ preset: VPhonePatchPreset, _ device: VPhoneGuestDevice, _ iOSBase: String, _ cloudOS: String,
+        kernel: KernelUserlandInterface? = nil, guest: KernelUserlandInterface? = nil,
+    ) throws -> String? {
+        let interface = { (version: String) -> KernelUserlandInterface in version.hasPrefix("27") ? .iOS27 : .beforeIOS27 }
+        return try FirmwareRestoreImagePatchSet.kernelRefusal(
+            plan: .resolve(
+                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion(iOSBase), cloudOS: VPhoneVersion(cloudOS),
+            ),
+            device: device,
+            needs: KernelGuestNeeds(kernel: kernel ?? interface(cloudOS), guest: guest ?? interface(iOSBase)),
+            iOSBase: VPhoneVersion(iOSBase),
+            cloudOS: VPhoneVersion(cloudOS),
         )
-        #expect(FirmwareRestoreImagePatchSet.cloudOSRefusal(
-            plan: standard, family: .iPhone, iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4"),
-        ) == nil)
     }
 
     @Test
@@ -493,9 +507,7 @@ struct FirmwarePatchSetCatalogTests {
         ))
         #expect(blockedRefusal.contains("EBADARCH"))
 
-        let duo26Refusal = try #require(FirmwareRestoreImagePatchSet.cloudOSRefusal(
-            plan: minimal27, family: .iPhone, iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4"), device: .iPhone19_4,
-        ))
+        let duo26Refusal = try #require(try Self.kernelRefusal(FirmwarePatchSetCatalog.minimalPreset, .iPhone19_4, "27.2", "26.4"))
         #expect(!duo26Refusal.contains("needs no patch"))
     }
 
@@ -582,9 +594,11 @@ struct FirmwarePatchSetCatalogTests {
                     cloudOS: VPhoneVersion("26.4"),
                     allowed: patches,
                 )
-                // The plain preset keeps a stock kernel; the feature adds only its own.
+                // The plain preset selects no kernel patch but the one for ARM64E_X1
+                // guests; the feature adds only its own.
                 let kernelSets = [FirmwareKernelBasePatchSet.manifest, FirmwareKernelCustomFirmwarePatchSet.manifest]
                     .flatMap { $0.patches.map(\.identifier) }
+                    .filter { !FirmwarePatchSetCatalog.minimalKernelPatches.contains($0) }
                 #expect(plain.enabled.isDisjoint(with: kernelSets), "\(preset.identifier) \(base)")
                 #expect(debugging.enabled.subtracting(plain.enabled).isSubset(of: patches), "\(preset.identifier) \(base)")
                 #expect(debugging.enabled.union(debugging.skippedByVersion).isSuperset(of: patches), "\(preset.identifier) \(base)")
@@ -709,9 +723,10 @@ struct FirmwarePatchSetCatalogTests {
     @Test
     func `Standard opens the paravirtual user clients on every base`() throws {
         // A daemon has to reach the paravirtual GPU: cameracaptured prewarms its
-        // shaders at boot and crash-loops without it. Before 27 that is the narrow
-        // allowlist; on 27 the broad gate is boot-essential and opens everything, so
-        // the narrow patch skips by version there rather than being blocked.
+        // shaders at boot and crash-loops without it. For most guests that is the
+        // narrow allowlist; for one whose clients need the broad gate, that gate is
+        // boot-essential and opens everything. The plan has both, and the kernel
+        // patcher takes the one the guest needs (KernelGuestNeeds).
         let narrow = FirmwarePatchSetCatalog.paravirtUserClientsPatch
         let broad = "kernel-boot-iouc_sandbox_gate"
         #expect(!FirmwarePatchSetCatalog.manualOnlyPatches.contains(narrow))
@@ -724,10 +739,8 @@ struct FirmwarePatchSetCatalogTests {
                     iOSBase: VPhoneVersion(base),
                     cloudOS: VPhoneVersion(cloud),
                 )
-                let is27 = base.hasPrefix("27.")
-                #expect(plan.isEnabled(narrow) == !is27, "\(narrow) on \(base)/\(cloud)")
-                #expect(plan.skippedByVersion.contains(narrow) == is27, "\(narrow) on \(base)/\(cloud)")
-                #expect(plan.isEnabled(broad) == is27, "\(broad) on \(base)/\(cloud)")
+                #expect(plan.isEnabled(narrow), "\(narrow) on \(base)/\(cloud)")
+                #expect(plan.isEnabled(broad), "\(broad) on \(base)/\(cloud)")
             }
         }
     }
@@ -782,15 +795,14 @@ struct FirmwarePatchSetCatalogTests {
             blocked: Set(FirmwarePatchSetCatalog.currentIdentifiers(["kernel-exp-paravirt_gpu_task3"])),
         )
         #expect(!blocked.isEnabled(patch))
-        // The kernel anchors exist only in cloudOS 26.4; earlier kernels must
-        // not select a patch whose discovery would abort the kernel install.
+        // The driver has the same functions on the earlier cloudOS 26 kernels.
         for (iOS, cloudOS) in [("18.6.2", "26.1"), ("26.2", "26.2"), ("26.3.1", "26.3")] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(iOS), cloudOS: VPhoneVersion(cloudOS),
             )
-            #expect(!plan.isEnabled(patch))
+            #expect(plan.isEnabled(patch))
         }
         for preset in [FirmwarePatchSetCatalog.tvOSPreset, FirmwarePatchSetCatalog.tvOS4KPreset, FirmwarePatchSetCatalog.homePodMiniPreset] {
             let plan = try VPhonePatchPlan.resolve(
@@ -1111,27 +1123,20 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
-    func `Frida gates retain the measured cloudOS 26.1 syscall filter exception`() throws {
-        for cloud in ["26.1", "26.4"] {
+    func `Two Frida patches are offered on a cloudOS 18 kernel and all from cloudOS 26`() throws {
+        for cloud in ["18.6", "26.1", "26.4", "27.2"] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.experimentalPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion("26.4"),
                 cloudOS: VPhoneVersion(cloud),
             )
-            // The patches 26.4 can carry that this preset still selects, which is
-            // the comparison both halves of this test are about: everything applies
-            // on 26.4 and only the syscall filter on 26.1. The thread_set_state
-            // chain relaxations are blocked here like everywhere else, and the MACF
-            // one is declared for cloudOS 27, so neither is in either set.
+            // The thread_set_state clauses are blocked here like everywhere else.
             let experimentalBlocks: Set<String> =
                 if case let .block(blocked) = FirmwarePatchSetCatalog.experimentalPreset.selection { blocked } else { [] }
-            let on = FirmwareKernelFridaPatchSet.manifest.patches
-                .filter { $0.applicability.matches(iOSBase: VPhoneVersion("26.4"), cloudOS: VPhoneVersion("26.4")) }
-                .filter { !experimentalBlocks.contains($0.identifier) }
-                .allSatisfy { plan.isEnabled($0.identifier) }
-            #expect(on == (cloud == "26.4"))
-            #expect(plan.isEnabled("kernel-exp-frida_syscall_filter_off"))
+            let offered = Set(FirmwareKernelFridaPatchSet.manifest.patches.map(\.identifier)).subtracting(experimentalBlocks)
+            let onEveryKernel = ["kernel-exp-frida_syscall_filter_off", "kernel-exp-frida_thread_set_state_entitlement_flag"]
+            #expect(plan.enabled.intersection(offered) == (cloud == "18.6" ? Set(onEveryKernel) : offered), "\(cloud)")
             let standard = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion("16.6.1"), cloudOS: VPhoneVersion(cloud)

@@ -106,6 +106,39 @@ extension FirmwarePipeline {
         ) ?? recorded?.guestDevice ?? .default
     }
 
+    /// The kernelcache of the OTA a device without an IPSW takes its userland from,
+    /// as `fw prepare` puts it into the restore tree.
+    public static let otaKernelcacheFileName = "OTA-kernelcache.im4p"
+
+    /// The kernelcache Apple built for the guest's userland. No guest boots it, but it
+    /// says what the userland expects of a kernel (`KernelUserlandInterface`). The
+    /// iPhone IPSW leaves it in the restore tree; with an OTA userland the one there
+    /// is of the release it is restored over, so only the OTA's own counts.
+    static func guestKernelcache(in restoreDir: URL, for guest: VPhoneGuestDevice) -> URL? {
+        func existing(_ path: String) -> URL? {
+            let url = restoreDir.appending(path: path)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        if existing(otaVersionFileName) != nil {
+            return existing(otaKernelcacheFileName)
+        }
+        guard let data = try? Data(contentsOf: restoreDir.appending(path: "iPhone-BuildManifest.plist"), options: .mappedIfSafe),
+              let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let identities = root["BuildIdentities"] as? [[String: Any]]
+        else { return nil }
+        let paths = Set(identities.compactMap { identity -> String? in
+            guard let info = identity["Info"] as? [String: Any], info["DeviceClass"] as? String == guest.deviceClass,
+                  let manifest = identity["Manifest"] as? [String: Any],
+                  let kernel = manifest["KernelCache"] as? [String: Any],
+                  let path = (kernel["Info"] as? [String: Any])?["Path"] as? String,
+                  CustomFirmwareDaemons.isPlainRelativePath(path), path.contains(".release.")
+            else { return nil }
+            return path
+        })
+        guard paths.count == 1, let path = paths.first else { return nil }
+        return existing(path)
+    }
+
     /// cloudOS/kernel version (the live `BuildManifest.plist`).
     static func readCloudOSProductVersion(_ restoreDir: URL) -> String? {
         readProductVersion(restoreDir, manifest: "BuildManifest.plist")
@@ -135,13 +168,6 @@ extension FirmwarePipeline {
             throw PatcherError.invalidFormat("BuildManifest.plist has unsafe \(component) path: \(path)")
         }
         return path
-    }
-
-    /// Dotted `ProductVersion` >= major.minor, compared numerically. nil is false.
-    static func productVersionAtLeast(_ version: String?, _ major: Int, _ minor: Int) -> Bool {
-        guard let parts = version?.split(separator: ".").compactMap({ Int($0) }),
-              let vMajor = parts.first else { return false }
-        return vMajor != major ? vMajor > major : (parts.count > 1 ? parts[1] : 0) >= minor
     }
 
     private func compareRestoreDirectories(_ lhs: URL, _ rhs: URL) -> Bool {

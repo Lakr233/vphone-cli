@@ -160,33 +160,31 @@ struct KernelVirtioANEChunkingTests {
         )
     }
 
-    // MARK: - Plan & Applicability
+    // MARK: - Whether a guest needs it
 
-    @Test func `gate targets an iOS 27 userland on both cloudOS 26 point 4 and 27 point 2`() throws {
-        let id = FirmwareKernelCustomFirmwarePatchSet.virtioANEChunking
-        for (base, cloud, expected) in [
-            ("27.0.1", "26.4", true),
-            ("27.2", "27.2", true),
-            ("26.6.2", "26.4", false),
-            ("18.6.2", "26.1", false),
-        ] {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: FirmwarePatchSetCatalog.standardPreset,
-                patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion(base),
-                cloudOS: VPhoneVersion(cloud),
-            )
-            #expect(plan.isEnabled(id) == expected, "\(base)/\(cloud)")
+    /// The driver of the synthetic kernel beside a guest that sends one frame size or
+    /// the other. The request grew in the release that grew the frame.
+    @Test(arguments: [
+        (KernelUserlandInterface.iOS27, true, 4), (.beforeIOS27, true, 0), (.iOS27, false, 0),
+    ])
+    func `is written for a newer client of a kernel with the driver`(
+        guest: KernelUserlandInterface, hasDriver: Bool, records: Int,
+    ) throws {
+        var data = try Self.syntheticKernel().data
+        if !hasDriver {
+            let name = try #require(data.range(of: Data("chunkSequence".utf8)))
+            data.replaceSubrange(name, with: Data(count: name.count))
         }
-
-        let blocked = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.standardPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.2"),
-            cloudOS: VPhoneVersion("27.2"),
-            blocked: [id],
-        )
-        #expect(!blocked.isEnabled(id))
+        let id = FirmwareKernelCustomFirmwarePatchSet.virtioANEChunking
+        let patcher = KernelCustomFirmwarePatcher(data: data, verbose: false)
+        patcher.gate = VPhonePatchGate(declared: KernelCustomFirmwarePatcher.patchesForGuest, enabled: [id])
+        patcher.parseMachO()
+        patcher.buildADRPIndex()
+        patcher.guest = guest
+        patcher.compareWithGuest()
+        patcher.patchForGuestAfterGroupC()
+        #expect(patcher.patches.count == records)
+        #expect((patcher.patchesNotNeeded[id] == nil) == (records > 0))
     }
 
     // MARK: - Synthetic Patch Tests

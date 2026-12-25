@@ -157,15 +157,6 @@ enum VPhoneFirmwarePreparer {
         ) {
             throw ValidationError(refusal)
         }
-        if let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
-            plan: plan,
-            family: device.family,
-            iOSBase: VPhoneVersion(ota?.version ?? phone.version),
-            cloudOS: VPhoneVersion(cloud.version),
-            device: device,
-        ) {
-            throw ValidationError(refusal)
-        }
 
         let name = restored.restoreTreeName(version: phone.version, build: phone.build)
         let destination = bundle.url.appendingPathComponent(name)
@@ -216,6 +207,10 @@ enum VPhoneFirmwarePreparer {
             let version: [String: String] = ["ProductVersion": ota.version, "ProductBuildVersion": ota.build]
             try PropertyListSerialization.data(fromPropertyList: version, format: .xml, options: 0)
                 .write(to: phoneTree.appendingPathComponent(FirmwarePipeline.otaVersionFileName))
+        }
+        // Read from the two kernels, so not before both are unpacked.
+        if let refusal = try pipeline.restoreImageRefusal(plan: plan, restoreDir: phoneTree, device: device) {
+            throw ValidationError(refusal)
         }
         let wantsCryptexctl = plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge)
             && (device.family == .iPhone || device.family == .iPad)
@@ -463,6 +458,7 @@ enum VPhoneFirmwarePreparer {
             build: ota.build,
             deviceTreeDirectory: flash,
             userlandDirectory: userland,
+            kernelcache: restoreTree.appendingPathComponent(FirmwarePipeline.otaKernelcacheFileName),
             requireFullUpdate: device.family == .homePod,
         ) { name in
             if VPhoneOTAArchive.isChunkName(name) {
