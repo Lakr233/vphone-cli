@@ -40,22 +40,25 @@ vphone-cli fw catalog
 | iOS 26.3 | 26.3 |
 | iOS 26.4 及更高版本，以及大多数其他客户机 | 26.4 beta（`26.4-23E5207q`） |
 | 运行 iOS 27.0 及更高版本的 iPhone17,3，27.0 的 beta 和 RC 除外 | 27.2（`27.2-24B115`） |
-| 运行 visionOS 27.2 的 Apple Vision Pro | 27.2（`27.2-24B115`） |
-| iPhone11,6、Apple Watch 和 HomePod 软件 26.5 | 各自版本的 cloudOS |
+| 运行 27.2 及更高版本的 Apple Vision Pro 和 Apple Watch | 27.2（`27.2-24B115`） |
+| 运行 watchOS 26（26.4 及更高版本）的 Apple Watch | 26.4（`26.4-23E244`） |
+| HomePod 软件 26.5 | 26.5（`26.5-23F75`） |
+| iPhone11,6 | 其自身版本的 cloudOS |
 
-26.4 beta 是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。有两种客户机需要改用 27.2：
+26.4 beta 是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。有三种客户机需要改用 27.2：
 
 - iOS 27 会写入 decmpfs `type 16`（LZ4）文件（例如 SplashBoard 快照），而 26.4 内核无法打开它们（`EIO`）。在 26.4 内核上创建的 iPhone17,3 必须重建才能读取这些文件。
 - 运行 visionOS 27.2 的 Apple Vision Pro 在 cloudOS 26.4 上窗口没有画面。
+- Apple Watch 只能启动用 watchOS kext 重新构建的内核，目前有 cloudOS 26.4（23E244）和 27.2 内核的配方。更高版本的 watchOS 使用同一主版本中最新的配方。
 
 之后的所有 cloudOS 都只列出 PCC 主板和 `vresearch101ap`：`SupportedProductTypes` 中已没有 `iPhone99,11`，也没有 `kernelcache.*.vphone600`、`sep-firmware.vphone600` 或 `DeviceTree.vphone600ap`。在这类 cloudOS 上由研究主板代替（Research Board 补丁集）：
 
 - `fw patch` 把研究主板的设备树和 SEP 转换为 vphone600 的版本，并按照该 kernelcache 的配方，用 vphone600 的虚拟化 kext 重新构建它的 kernelcache。
 - KDK 提取和链接都以你的身份运行（`vphone-cli fw kernelcache`），链接使用构建该 kernelcache 时所用的 kmutil。见[kernelcache 配方](../../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md)和[固件准备](firmware-preparation.md)。
 - 没有配方覆盖的 cloudOS 会被 `fw prepare` 拒绝。
-- `fw catalog` 会在推荐的 cloudOS 旁列出 iPhone 版本自己的 cloudOS，Launchpad 在 **Firmware**（固件）下提供它。
+- `fw catalog` 会在推荐的 cloudOS 旁列出 iPhone 版本自己的 cloudOS，即不高于该版本且有配方的最新 cloudOS，Launchpad 在 **Firmware**（固件）下提供它。
 
-iOS 或 iPadOS 27 及更高版本的 Minimal 预设不能在 cloudOS 26 内核上使用：`fw prepare` 和 `fw patch` 会拒绝它。目录中有该版本自己的 cloudOS 时（iPhone，iOS 27.2），Launchpad 会使用它；没有时，New Machine 会提示只能使用 standard 预设。`vphone-cli vm create` 仍使用推荐的 cloudOS，有该版本自己的 cloudOS 时，拒绝信息会给出它。
+iOS 或 iPadOS 27 及更高版本的 Minimal 预设不能在 cloudOS 26 内核上使用：`fw prepare` 和 `fw patch` 会拒绝它。目录中有该版本自己的 cloudOS 时（iPhone，iOS 27.2 及更高版本），Launchpad 会使用它；没有时，New Machine 会提示只能使用 standard 预设。`vphone-cli vm create` 仍使用推荐的 cloudOS，有该版本自己的 cloudOS 时，拒绝信息会给出它。
 
 | cloudOS | `vresearch101ap` | `vphone600ap` | kernelcache 配方 |
 | --- | --- | --- | --- |
@@ -133,9 +136,9 @@ iPad 客户机见 [iPadOS 客户机](ipados.md)。iPadOS 27.0.1 已在 3.4.0 上
 
 ## Apple TV、HomePod 与 HomeView
 
-tvOS 27.0（24J361）、tvOS 27.2 beta（24K120）、HomePod 软件 27.2（24K120）和 HomeView 软件 27.2（24V514）的 OTA 使用 LZRAVEN 压缩负载，只有 macOS 27 能够解压。在较旧的 Mac 上，`fw catalog` 不会列出它们；如果指定其中任何一个，会在下载任何内容之前被拒绝。那里的默认版本是 tvOS 26.6 和 HomePod 软件 27.0。
+tvOS 27.0（24J361）、tvOS 27.2 beta（24K120）、tvOS 27.3.1（24K330）和 HomeView 软件 27.2（24V514）的 OTA 使用 LZRAVEN 压缩负载，只有 macOS 27 能够解压。在较旧的 Mac 上，`fw catalog` 不会列出它们；如果指定其中任何一个，会在下载任何内容之前被拒绝。`AppleTV14,1` 在那里的默认版本是 tvOS 26.6。HomePod 软件以及 27.3 及更高版本的 HomeView 软件以 IPSW 提供，没有这项限制。
 
-Apple TV 4K（第 4 代），即 `AppleTV18,1` / `J265AP`，目前仅供早期适配，使用 tvOS 27.2 beta。它需要 macOS 27 和 `tvos-4k` 预设。上次检查时使用的是 2.x，当时启动到了语言屏幕，设置没有完成。见[适配记录](../../../Research/Firmware/tvos_support/apple-tv-4k.md)。
+Apple TV 4K（第 4 代），即 `AppleTV18,1` / `J265AP`，目前仅供早期适配，使用 tvOS 27.2 beta 和 tvOS 27.3.1。它需要 macOS 27 和 `tvos-4k` 预设。上次检查时使用的是 2.x，当时启动到了语言屏幕，设置没有完成。见[适配记录](../../../Research/Firmware/tvos_support/apple-tv-4k.md)。
 
 运行 tvOS 26.6 的 Apple TV HD（AppleTV5,3）、运行 27.0 的 HomePod mini 和运行 watchOS 26.4 的 Watch7,18，上次检查时同样[使用的是 2.x](../legacy/firmware-results.md#macos-2662-宿主机)。
 

@@ -41,24 +41,6 @@ enum GuestSnapshotPolicy {
                 return .prefix(deletablePrefix)
             }
         }
-
-        func matches(_ snapshot: String) -> Bool {
-            guard snapshot.hasPrefix(GuestSnapshotPolicy.deletablePrefix) else { return false }
-            switch self {
-            case let .name(name): return snapshot == name
-            case let .prefix(prefix): return snapshot.hasPrefix(prefix)
-            }
-        }
-
-        /// The listed snapshots this selection deletes. A name that is not
-        /// listed is still tried, so a stale listing cannot hide it; ENOENT
-        /// then counts as already deleted.
-        func targets(in snapshots: [String]) -> [String] {
-            switch self {
-            case let .name(name): matches(name) ? [name] : []
-            case .prefix: snapshots.filter(matches)
-            }
-        }
     }
 
     /// A mount point is an absolute path without `.` or `..` components.

@@ -99,7 +99,7 @@ enum CoreMethod: String, GuestMethod {
                                           .required("unverified", .array)])
         case .appsLaunch: MethodSpec(.required("bundle_id", .string, "Bundle id of the app to launch"),
                                      .optional("url", .string, "URL to open in the app instead of a plain launch"),
-                                     .optional("approve", .boolean, "Needs bundle_id and url. Stores a per-scheme approval; unapproved, the user must tap Open on the phone.", default: false),
+                                     .optional("approve", .boolean, "Ignored, and accepted only for older clients: iOS does not ask before it opens a URL in the app of bundle_id.", default: false),
                                      summary: "Launch an app by bundle id, optionally opening a URL, and verify it is frontmost.", result: [
                                          .required("frontmost_verified", .boolean),
                                          .required("pid", .integer),
@@ -123,8 +123,8 @@ enum CoreMethod: String, GuestMethod {
                 .required("source", .string),
                 .required("verified", .boolean)])
         case .appsOpenUrl: MethodSpec(.required("url", .string, "URL or URL scheme to open"),
-                                       .optional("bundle_id", .string, "Bundle id of the app that should handle the URL; the default handler when omitted"),
-                                      .optional("approve", .boolean, "Needs bundle_id. Stores a per-scheme approval so the open does not prompt; nothing is written for Apple apps.", default: false),
+                                       .optional("bundle_id", .string, "Bundle id of the app to open the URL in; when omitted, the default handler, for which iOS may ask on the screen first."),
+                                      .optional("approve", .boolean, "Ignored, and accepted only for older clients: iOS does not ask before it opens a URL in the app of bundle_id.", default: false),
                                        summary: "Open a URL, optionally in a specific app.", result: [.optional("bundle_id", .string).nullable(), .optional("msg", .string), .required("url", .string)])
         case .appsInstall:
             MethodSpec(.required("path", .string, "Guest path of the IPA file; it is deleted after install"),
@@ -320,7 +320,7 @@ enum CoreMethod: String, GuestMethod {
                                           .optional("key", .string),
                                           .optional("type", .string),
                                           .required("user", .string),
-                                          .optional("value", .any).open(),
+                                          .optional("value", .any).open().nullable(),
                                           .optional("values", .object).open()])
         case .settingsSet:
             MethodSpec(.required("domain", .string, "Preferences domain, for example com.apple.springboard"),
@@ -335,7 +335,7 @@ enum CoreMethod: String, GuestMethod {
                            .optional("notified", .string),
                            .optional("type", .string),
                            .required("user", .string),
-                           .optional("value", .any).open(),
+                           .optional("value", .any).open().nullable(),
                            .optional("values", .object).open()])
         case .settingsDelete: MethodSpec(.required("domain", .string, "Preferences domain"),
                                          .required("key", .string, "Preference key to delete"),

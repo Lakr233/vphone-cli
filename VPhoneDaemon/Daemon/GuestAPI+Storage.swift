@@ -1,7 +1,6 @@
-import Darwin
 import Foundation
+import IcliKit
 import IcliSystem
-import VphonedNative
 
 // MARK: - APFS Snapshots
 
@@ -18,10 +17,15 @@ extension GuestAPI {
         switch m {
         case .apfsSnapshots:
             let mount = try snapshotMount(params)
-            return try ["mount": mount, "snapshots": snapshotNames(mount)]
+            return try snapshotOperation { try IcliKit.apfsSnapshots(mount: mount) }
         case .apfsSnapshotDelete:
             let (mount, selection) = try snapshotDeletion(params)
-            return try deleteSnapshots(mount: mount, selection: selection)
+            return try snapshotOperation {
+                switch selection {
+                case let .name(name): try deleteAPFSSnapshots(mount: mount, name: name)
+                case let .prefix(prefix): try deleteAPFSSnapshots(mount: mount, prefix: prefix)
+                }
+            }
         }
     }
 
@@ -52,67 +56,27 @@ extension GuestAPI {
         }
     }
 
-    static func snapshotNames(_ mount: String) throws -> [String] {
-        var names: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
-        var count: Int32 = 0
-        let status = vp_apfs_snapshot_list(mount, &names, &count)
-        guard status == 0 else {
-            throw snapshotError(status, operation: "fs_snapshot_list(\(mount))", details: ["mount": mount])
+    /// Runs an IcliKit snapshot call and answers a refusal of the kernel in
+    /// vphoned's own words: an invalid request is an ordinary invalid request;
+    /// any other carries `reason`, `retryable` and `errno` beside the listings.
+    private static func snapshotOperation(_ body: () throws -> [String: Any]) throws -> [String: Any] {
+        do {
+            return try body()
+        } catch let IcliError.commandFailed(refusal) {
+            guard let mount = refusal["mount"] as? String, let status = refusal["errno"] as? Int else { throw IcliError.commandFailed(refusal) }
+            let operation = (refusal["snapshot"] as? String).map { "fs_snapshot_delete(\($0))" } ?? "fs_snapshot_list(\(mount))"
+            let failure = GuestSnapshotPolicy.Failure(errno: Int32(status))
+            let message = GuestSnapshotPolicy.message(failure, errno: Int32(status), operation: operation)
+            if failure == .invalidRequest { throw GuestAPIError.invalidRequest(message) }
+            throw IcliError.commandFailed(
+                refusal.filter { ["mount", "snapshot", "before", "deleted", "after"].contains($0.key) }.merging([
+                    "error": "snapshot_operation_failed",
+                    "message": message,
+                    "reason": failure.rawValue,
+                    "retryable": failure.retryable,
+                    "errno": status,
+                ]) { $1 },
+            )
         }
-        defer { vp_apfs_snapshot_names_free(names, count) }
-        return (0 ..< Int(count)).compactMap { index in names?[index].map { String(cString: $0) } }.sorted()
-    }
-
-    /// Deletes the selected snapshots one by one and stops at the first the
-    /// kernel refuses. A snapshot already gone counts as deleted, and a
-    /// selection that matches nothing succeeds with nothing deleted.
-    private static func deleteSnapshots(mount: String, selection: GuestSnapshotPolicy.Selection) throws -> [String: Any] {
-        let before = try snapshotNames(mount)
-        var deleted: [String] = []
-        var alreadyDeleted: [String] = []
-        for name in selection.targets(in: before) {
-            let status = vp_apfs_snapshot_delete(mount, name)
-            if status == 0 {
-                deleted.append(name)
-                continue
-            }
-            if GuestSnapshotPolicy.Failure(errno: status) == .alreadyDeleted {
-                alreadyDeleted.append(name)
-                continue
-            }
-            throw snapshotError(status, operation: "fs_snapshot_delete(\(name))", details: [
-                "mount": mount,
-                "snapshot": name,
-                "before": before,
-                "deleted": deleted,
-                "after": (try? snapshotNames(mount)) ?? NSNull(),
-            ])
-        }
-        let after = try snapshotNames(mount)
-        return [
-            "mount": mount,
-            "before": before,
-            "deleted": deleted,
-            "already_deleted": alreadyDeleted,
-            "after": after,
-            "remaining": after.filter(selection.matches),
-        ]
-    }
-
-    /// An invalid request is an ordinary invalid request; any other refusal
-    /// carries `reason`, `retryable` and `errno` beside the listings.
-    private static func snapshotError(_ status: Int32, operation: String, details: [String: Any]) -> Error {
-        let failure = GuestSnapshotPolicy.Failure(errno: status)
-        let message = GuestSnapshotPolicy.message(failure, errno: status, operation: operation)
-        if failure == .invalidRequest {
-            return GuestAPIError.invalidRequest(message)
-        }
-        return IcliError.commandFailed(details.merging([
-            "error": "snapshot_operation_failed",
-            "message": message,
-            "reason": failure.rawValue,
-            "retryable": failure.retryable,
-            "errno": Int(status),
-        ]) { $1 })
     }
 }

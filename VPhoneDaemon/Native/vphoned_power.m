@@ -6,7 +6,8 @@
  * `launchctl reboot halt` passes: a full reboot with RB_HALT set. The host
  * sees the halt as the virtual machine stopping.
  *
- * icli's `requestReboot` covers the restart kinds; it has no halt.
+ * icli's `requestShutdown` makes the same call but reports a refusal as text
+ * alone; system.shutdown answers with a code that depends on the errno value.
  */
 
 #import "Include/VphonedNative.h"

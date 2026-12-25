@@ -40,22 +40,25 @@ vphone-cli fw catalog
 | iOS 26.3 | 26.3 |
 | iOS 26.4 以降と、ほかのほとんどのゲスト | 26.4 ベータ（`26.4-23E5207q`） |
 | iPhone17,3 の iOS 27.0 以降（27.0 のベータと RC を除く） | 27.2（`27.2-24B115`） |
-| visionOS 27.2 の Apple Vision Pro | 27.2（`27.2-24B115`） |
-| iPhone11,6、Apple Watch、HomePod ソフトウェア 26.5 | それぞれのリリース自身の cloudOS |
+| 27.2 以降の Apple Vision Pro と Apple Watch | 27.2（`27.2-24B115`） |
+| watchOS 26（26.4 以降）の Apple Watch | 26.4（`26.4-23E244`） |
+| HomePod ソフトウェア 26.5 | 26.5（`26.5-23F75`） |
+| iPhone11,6 | そのリリース自身の cloudOS |
 
-26.4 ベータは `vphone600ap` を含む最新の cloudOS です。`vphone600ap` は、ゲストのカーネル、SEP、デバイスツリーの元になるアイデンティティです。`vphone-cli` 以外に何も必要としません。次の 2 つのゲストでは、代わりに 27.2 が必要です。
+26.4 ベータは `vphone600ap` を含む最新の cloudOS です。`vphone600ap` は、ゲストのカーネル、SEP、デバイスツリーの元になるアイデンティティです。`vphone-cli` 以外に何も必要としません。次の 3 つのゲストでは、代わりに 27.2 が必要です。
 
 - iOS 27 は、SplashBoard スナップショットなどの decmpfs `type 16`（LZ4）ファイルを書き込みますが、26.4 カーネルではこれらを開けません（`EIO`）。26.4 カーネル上で構築した iPhone17,3 でこれらを読み取るには、作り直す必要があります。
 - visionOS 27.2 の Apple Vision Pro は、cloudOS 26.4 ではウインドウに何も表示されません。
+- Apple Watch は watchOS の kext で作り直したカーネルでしか起動しません。レシピがあるのは cloudOS 26.4（23E244）と 27.2 のカーネルです。それ以降の watchOS は、同じメジャーバージョンで最新のものを使います。
 
 それ以降の cloudOS には PCC のボードと `vresearch101ap` しかありません。`SupportedProductTypes` から `iPhone99,11` がなくなり、`kernelcache.*.vphone600`、`sep-firmware.vphone600`、`DeviceTree.vphone600ap` もありません。このような cloudOS では、研究用ボード（Research Board パッチセット）が代わりを務めます。
 
 - `fw patch` は、研究用ボードのデバイスツリーと SEP を vphone600 のものに変換し、その kernelcache 用のレシピに従って、vphone600 の仮想化 kext を加えて kernelcache を作り直します。
 - KDK の展開とリンクはどちらもあなたのユーザ権限で実行され、リンクにはその kernelcache のビルドに使われた kmutil を使います（`vphone-cli fw kernelcache`）。[kernelcache のレシピ](../../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md)と[ファームウェアの準備](firmware-preparation.md)をご覧ください。
 - `fw prepare` は、どのレシピにも該当しない cloudOS を拒否します。
-- `fw catalog` は iPhone のリリース自身の cloudOS を推奨の cloudOS と並べて表示し、Launchpad では **Firmware** でそれを選べます。
+- `fw catalog` は iPhone のリリース自身の cloudOS（そのリリースより新しくなく、レシピがある最新のもの）を推奨の cloudOS と並べて表示し、Launchpad では **Firmware** でそれを選べます。
 
-iOS / iPadOS 27 以降の Minimal プリセットは、cloudOS 26 のカーネルでは動作しません。`fw prepare` と `fw patch` はこの組み合わせを拒否します。カタログにリリース自身の cloudOS がある場合（iPhone、iOS 27.2）は Launchpad がそれを使い、ない場合は standard プリセットしか使えないことを New Machine が警告します。`vphone-cli vm create` は推奨の cloudOS のままで、リリース自身の cloudOS がある場合は拒否メッセージがそれを示します。
+iOS / iPadOS 27 以降の Minimal プリセットは、cloudOS 26 のカーネルでは動作しません。`fw prepare` と `fw patch` はこの組み合わせを拒否します。カタログにリリース自身の cloudOS がある場合（iPhone、iOS 27.2 以降）は Launchpad がそれを使い、ない場合は standard プリセットしか使えないことを New Machine が警告します。`vphone-cli vm create` は推奨の cloudOS のままで、リリース自身の cloudOS がある場合は拒否メッセージがそれを示します。
 
 | cloudOS | `vresearch101ap` | `vphone600ap` | kernelcache のレシピ |
 | --- | --- | --- | --- |
@@ -133,9 +136,9 @@ iPad ゲストについては [iPadOS ゲスト](ipados.md)をご覧ください
 
 ## Apple TV、HomePod、HomeView
 
-tvOS 27.0（24J361）、tvOS 27.2 ベータ（24K120）、HomePod ソフトウェア 27.2（24K120）、HomeView ソフトウェア 27.2（24V514）の OTA はペイロードを LZRAVEN で圧縮しており、これを展開できるのは macOS 27 だけです。古い Mac では `fw catalog` がこれらを除外し、指定しても何もダウンロードされないうちに拒否されます。その場合の標準は tvOS 26.6 と HomePod ソフトウェア 27.0 です。
+tvOS 27.0（24J361）、tvOS 27.2 ベータ（24K120）、tvOS 27.3.1（24K330）、HomeView ソフトウェア 27.2（24V514）の OTA はペイロードを LZRAVEN で圧縮しており、これを展開できるのは macOS 27 だけです。古い Mac では `fw catalog` がこれらを除外し、指定しても何もダウンロードされないうちに拒否されます。その場合の `AppleTV14,1` の標準は tvOS 26.6 です。HomePod ソフトウェアと 27.3 以降の HomeView ソフトウェアは IPSW で提供されるため、この制限はありません。
 
-Apple TV 4K（第 4 世代）、`AppleTV18,1` / `J265AP` は、立ち上げ作業用としてのみ、tvOS 27.2 ベータで利用できます。macOS 27 と `tvos-4k` プリセットが必要です。最後に確認したのは 2.x で、言語選択画面まで起動しましたが、セットアップは完了していません。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください。
+Apple TV 4K（第 4 世代）、`AppleTV18,1` / `J265AP` は、立ち上げ作業用としてのみ、tvOS 27.2 ベータと tvOS 27.3.1 で利用できます。macOS 27 と `tvos-4k` プリセットが必要です。最後に確認したのは 2.x で、言語選択画面まで起動しましたが、セットアップは完了していません。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください。
 
 tvOS 26.6 の Apple TV HD（AppleTV5,3）、27.0 の HomePod mini、watchOS 26.4 の Watch7,18 も、最後に確認したのは [2.x](../legacy/firmware-results.md#macos-2662-のホスト) です。
 

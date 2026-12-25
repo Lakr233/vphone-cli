@@ -177,8 +177,8 @@ extension NativeExtractor {
 }
 
 /// Calls whose block argument produces the result: the keys are those of the block's returns.
-private let blockWrappers: Set<String> = ["icli_archive_with_utf8_names"]
-private let wrappers: Set<String> = ["icli_json_or_empty", "icli_json", "icli_system_json", "strndup", "strdup","decodeBridgeJSON", "takeCString", "launchJSON"]
+private let blockWrappers: Set<String> = ["icli_archive_with_utf8_names", "runAXQuery"]
+private let wrappers: Set<String> = ["icli_json_or_empty", "icli_json", "icli_system_json", "strndup", "strdup","decodeBridgeJSON", "takeCString", "takeJSON", "launchJSON"]
 private let dictClasses: Set<String> = ["NSDictionary", "NSMutableDictionary"]
 let reserved: Set<String> = [
     "return", "else", "case", "goto", "sizeof", "new", "in", "typeof", "if", "while", "for", "do", "switch",
@@ -227,6 +227,10 @@ private struct Assign {
     let key: String
     let value: Range<Int>
     let pos: Int
+    /// The key as another dictionary has it, for one that `addEntriesFromDictionary:` copies.
+    var copied: ExtractedKey?
+    /// One of the keys a loop over a whole table writes.
+    var wholeTable = false
 }
 
 private final class Engine {
@@ -333,6 +337,12 @@ private final class Engine {
             k += 1
         }
         return limit
+    }
+
+    /// End of the value at `from`: the next declarator (`*a = f(), *b = nil;`) or the end of the statement.
+    func endOfValue(_ src: Src, _ from: Int, limit: Int) -> Int {
+        let end = endOfStatement(src, from, limit: limit)
+        return topLevel(src, ",", from, end) ?? end
     }
 
     func insideBlockLiteral(_ src: Src, _ i: Int) -> Bool {
@@ -554,6 +564,17 @@ private final class Engine {
             var s = a + 1
             while s < b - 1 {
                 let e = topLevel(src, ",", s, b - 1) ?? (b - 1)
+                if let choice = keyChoice(src, s, e) {
+                    // `c ? @"a" : @"b": x ?: y`: one of the two keys, `x` under `a` and `y` under `b`.
+                    let elvis = topLevel(src, "?", choice.value, e).flatMap { t[$0 + 1].text == ":" ? $0 : nil }
+                    let sides = elvis.map { [(choice.value, $0), ($0 + 2, e)] } ?? [(choice.value, e), (choice.value, e)]
+                    for (key, side) in zip(choice.keys, sides) {
+                        let value = inferType(fn, side.0, side.1)
+                        KeyMerge.merge(&result, name: key, type: value.type, presence: .optional, nullable: value.nullable)
+                    }
+                    s = e + 1
+                    continue
+                }
                 guard t[s].kind == .objcString, s + 1 < e, t[s + 1].text == ":" else { throw fail(fn, s) }
                 let value = inferType(fn, s + 2, e)
                 KeyMerge.merge(&result, name: t[s].text, type: value.type, presence: .required, nullable: value.nullable)
@@ -561,6 +582,9 @@ private final class Engine {
             }
             return result
         }
+
+        // `NSMutableDictionary.new`.
+        if b - a == 3, dictClasses.contains(t[a].text), t[a + 1].text == ".", t[a + 2].text == "new" { return [:] }
 
         // Message send.
         if t[a].text == "[", src.match[a] == b - 1 { return try messageKeys(fn, a, b, use: use) }
@@ -598,6 +622,14 @@ private final class Engine {
             return try run(callee, .produce)
         }
         throw fail(fn, a)
+    }
+
+    /// The keys and the value start of the literal entry `c ? @"a" : @"b": value` in a..<b.
+    private func keyChoice(_ src: Src, _ a: Int, _ b: Int) -> (keys: [String], value: Int)? {
+        let t = src.toks
+        guard let q = topLevel(src, "?", a, b), q + 5 < b, t[q + 1].kind == .objcString, t[q + 2].text == ":",
+              t[q + 3].kind == .objcString, t[q + 4].text == ":" else { return nil }
+        return ([t[q + 1].text, t[q + 3].text], q + 5)
     }
 
     /// The receiver start and selector index of the message send `[recv selector ...]` in a..<b.
@@ -716,34 +748,60 @@ private final class Engine {
             binds = binds.filter { $0 >= last }
         }
         guard let d = binds.first else { throw fail(fn, idx) }
+        // Several bindings (`= nil`, then assigned in @try/@catch or branches): union of the values.
+        let live = binds.filter { !isNil(src, $0 + 2, endOfValue(src, $0 + 2, limit: fn.close)) }
+        if live.isEmpty, let written = try outArgumentKeys(fn, name, before: use) { return written }
         if binds.count == 1 {
-            let initEnd = endOfStatement(src, d + 2, limit: fn.close)
+            let initEnd = endOfValue(src, d + 2, limit: fn.close)
             var result = try keys(fn, d + 2, initEnd, use: d)
             let assigns = try assignments(fn, name, from: d, to: use)
             let definite = definiteKeys(fn, declaration: d, use: use, assigns)
             for assign in assigns {
-                let value = inferType(fn, assign.value.lowerBound, assign.value.upperBound)
+                let value = assignedType(fn, assign)
                 KeyMerge.merge(&result, name: assign.key, type: value.type,
                                presence: definite.contains(assign.key) ? .required : .optional, nullable: value.nullable)
             }
             return result
         }
-        // Several bindings (`= nil`, then assigned in @try/@catch or branches): union of the values.
-        let live = binds.filter { !isNil(src, $0 + 2, endOfStatement(src, $0 + 2, limit: fn.close)) }
         guard !live.isEmpty else { throw fail(fn, idx) }
         var sets: [KeyMap] = []
         for p in live {
-            sets.append(try keys(fn, p + 2, endOfStatement(src, p + 2, limit: fn.close), use: p))
+            sets.append(try keys(fn, p + 2, endOfValue(src, p + 2, limit: fn.close), use: p))
         }
         var result = KeyMerge.union(sets)
         for assign in try assignments(fn, name, from: d, to: use) {
-            let value = inferType(fn, assign.value.lowerBound, assign.value.upperBound)
+            let value = assignedType(fn, assign)
             KeyMerge.merge(&result, name: assign.key, type: value.type, presence: .optional, nullable: value.nullable)
         }
         return result
     }
 
-    /// `v[@"k"] = e` and `[v setObject:e forKey:@"k"]` between the declaration and the use.
+    /// `char *reply = NULL; f(a, &reply);`: what `f` stores with `*parameter = e;`.
+    private func outArgumentKeys(_ fn: Fn, _ name: String, before use: Int) throws -> KeyMap? {
+        let t = fn.src.toks
+        guard let at = ((fn.open + 1)..<use).first(where: { t[$0].text == "&" && t[$0 + 1].text == name }),
+              case let open = fn.src.enclosing[at], open > fn.open, t[open].text == "(", t[open - 1].kind == .ident,
+              let callee = tryResolve(t[open - 1].text, from: fn)
+        else { return nil }
+        let position = ((open + 1)..<at).filter { fn.src.enclosing[$0] == open && t[$0].text == "," }.count
+        let src = callee.src
+        let list = callee.nameIdx + 1
+        guard src.toks[list].text == "(", src.match[list] > list else { return nil }
+        let ends = ((list + 1)..<src.match[list]).filter { src.enclosing[$0] == list && src.toks[$0].text == "," } + [src.match[list]]
+        guard position < ends.count else { return nil }
+        let parameter = src.toks[ends[position] - 1].text
+        let sets = try ((callee.open + 1)..<callee.close).filter {
+            src.toks[$0].text == "*" && src.toks[$0 + 1].text == parameter && src.toks[$0 + 2].text == "="
+                && [";", "{", "}", ")"].contains(src.toks[$0 - 1].text)
+        }.map { try keys(callee, $0 + 3, endOfStatement(src, $0 + 3, limit: callee.close), use: $0) }
+        return sets.isEmpty ? nil : KeyMerge.union(sets)
+    }
+
+    private func assignedType(_ fn: Fn, _ assign: Assign) -> Inferred {
+        assign.copied.map { ($0.type, $0.nullable) } ?? inferType(fn, assign.value.lowerBound, assign.value.upperBound)
+    }
+
+    /// `v[@"k"] = e`, `[v setObject:e forKey:@"k"]` and `[v addEntriesFromDictionary:d]` between the declaration and the use.
     private func assignments(_ fn: Fn, _ name: String, from d: Int, to use: Int) throws -> [Assign] {
         let src = fn.src
         let t = src.toks
@@ -754,8 +812,14 @@ private final class Engine {
             if i + 1 < fn.close, t[i + 1].text == "[", src.match[i + 1] > 0, src.match[i + 1] + 1 < fn.close,
                t[src.match[i + 1] + 1].text == "=" {
                 let close = src.match[i + 1]
-                guard close == i + 3, t[i + 2].kind == .objcString else { throw fail(fn, i) }
                 let vlo = close + 2
+                if let names = tableColumn(fn, i + 2, close) {
+                    let value = vlo..<endOfStatement(src, vlo, limit: fn.close)
+                    let whole = loops(over: names.count, fn, i)
+                    result += names.map { Assign(key: $0, value: value, pos: i, wholeTable: whole) }
+                    continue
+                }
+                guard close == i + 3, t[i + 2].kind == .objcString else { throw fail(fn, i) }
                 let vhi = endOfStatement(src, vlo, limit: fn.close)
                 if !isNil(src, vlo, vhi) {
                     result.append(Assign(key: t[i + 2].text, value: vlo..<vhi, pos: i))
@@ -772,6 +836,10 @@ private final class Engine {
                     if !isNil(src, vlo, f) {
                         result.append(Assign(key: t[f + 2].text, value: vlo..<f, pos: i))
                     }
+                case "addEntriesFromDictionary" where src.match[s] > i + 3:
+                    result += try keys(fn, i + 3, src.match[s], use: i).values.map {
+                        Assign(key: $0.name, value: i..<i, pos: i, copied: $0)
+                    }
                 case "removeObjectForKey", "removeAllObjects", "addEntriesFromDictionary", "setDictionary",
                      "setValuesForKeysWithDictionary", "removeObjectsForKeys":
                     throw fail(fn, i)
@@ -781,6 +849,37 @@ private final class Engine {
             }
         }
         return result
+    }
+
+    /// The statement at `i` is the body of `for (...; i < rows; ...)`.
+    private func loops(over rows: Int, _ fn: Fn, _ i: Int) -> Bool {
+        let t = fn.src.toks
+        guard t[i - 1].text == ")", let open = ((fn.open + 1)..<i).first(where: { fn.src.match[$0] == i - 1 }),
+              t[open - 1].text == "for" else { return false }
+        return ((open + 1)..<(i - 1)).contains { t[$0].text == "<" && t[$0 + 1].text == String(rows) }
+    }
+
+    /// `d[table[i].column] = v`: the strings the rows of `struct { ... } table[] = { {@"a", ...}, ... };` have in that column.
+    private func tableColumn(_ fn: Fn, _ a: Int, _ b: Int) -> [String]? {
+        let src = fn.src
+        let t = src.toks
+        guard a + 1 < b, t[a].kind == .ident, t[a + 1].text == "[", src.match[a + 1] == b - 3, t[b - 2].text == ".",
+              let open = ((fn.open + 1)..<a).first(where: {
+                  t[$0].text == "{" && t[$0 - 1].text == "struct" && src.match[$0] > $0 && t[src.match[$0] + 1].text == t[a].text
+              }),
+              case let name = src.match[open] + 1,
+              let rows = (name..<a).first(where: { t[$0].text == "{" }), src.match[rows] > rows
+        else { return nil }
+        let fields = ((open + 1)..<(name - 1)).filter { t[$0 + 1].text == "," || t[$0 + 1].text == ";" }.map { t[$0].text }
+        guard let column = fields.firstIndex(of: t[b - 1].text) else { return nil }
+        var names: [String] = []
+        for row in (rows + 1)..<src.match[rows] where t[row].text == "{" && src.enclosing[row] == rows {
+            var start = row + 1
+            for _ in 0..<column { start = (topLevel(src, ",", start, src.match[row]) ?? src.match[row]) + 1 }
+            guard start < src.match[row], t[start].kind == .objcString else { return nil }
+            names.append(t[start].text)
+        }
+        return names.isEmpty ? nil : names
     }
 
     /// Keys assigned on every path from the declaration to the use (design rule 8).
@@ -812,7 +911,11 @@ private final class Engine {
     private func nodeDefs(_ fn: Fn, _ node: Node, _ use: Int, _ assigns: [Assign]) -> Set<String> {
         switch node.kind {
         case .simple:
-            return Set(assigns.filter { node.range.contains($0.pos) && !nestedBrace(fn.src, $0.pos, node.range.lowerBound) }.map(\.key))
+            return Set(assigns.filter {
+                node.range.contains($0.pos) && $0.copied?.presence != .optional && !nestedBrace(fn.src, $0.pos, node.range.lowerBound)
+            }.map(\.key))
+        case .loop:
+            return Set(assigns.filter { $0.wholeTable && node.range.contains($0.pos) }.map(\.key))
         case .block:
             return sequenceDefs(fn, node.children, use, assigns)
         case .ifelse where node.children.count == 2:
@@ -856,6 +959,8 @@ private final class Engine {
             let elvis = q + 1 < b && t[q + 1].text == ":"
             if elvis { return KeyMerge.unify(inferType(fn, a, q), inferType(fn, q + 2, b), integersAreNumbers: true) }
             if let colon = topLevel(src, ":", q + 1, b) {
+                // `c ? x : nil`: nil is no value.
+                if isNil(src, colon + 1, b) { return inferType(fn, q + 1, colon) }
                 // `[v isKindOfClass:C.class] ? v : w`: the condition types the value.
                 let whenTrue = classGuard(src, a, q, value: text(src, q + 1, colon)).map { ($0, false) }
                     ?? inferType(fn, q + 1, colon)
@@ -928,6 +1033,7 @@ private final class Engine {
         }
         if b - a == 3, first.kind == .ident, t[a + 1].text == "." || t[a + 1].text == "->", t[a + 2].kind == .ident {
             let member = t[a + 2].text
+            if member == "copy" || member == "mutableCopy" { return inferName(fn, first.text) }
             let declared = declarations(src, member, in: 0..<t.count, outside: functions(of: src)).map { typeFor($0.words, pointer: $0.pointer) }
             if let known = declared.first, declared.allSatisfy({ $0 == known }) { return (known, false) }
             if let words = declarations(src, first.text, in: (fn.nameIdx + 1)..<fn.close).first?.words, words.count == 1,
@@ -1197,8 +1303,31 @@ private final class Engine {
         return sets.isEmpty ? nil : sets
     }
 
+    /// `CFGetTypeID(v) == CFBooleanGetTypeID()` in a..<b, not under `||`.
+    private func checksCFBoolean(_ src: Src, _ a: Int, _ b: Int) -> Bool {
+        guard a < b, topLevel(src, "||", a, b) == nil else { return false }
+        let cond = (a..<b).map { src.toks[$0].text }
+        guard let g = cond.firstIndex(of: "CFGetTypeID"), g + 4 < cond.count, cond[g + 1] == "(",
+              let close = cond[(g + 1)...].firstIndex(of: ")"), close + 2 < cond.count else { return false }
+        return cond[close + 1] == "==" && cond[close + 2] == "CFBooleanGetTypeID"
+    }
+
+    /// Every value a function returns is a CFBoolean: `if (CFGetTypeID(v) == CFBooleanGetTypeID()) return x;` or such a local.
+    private func returnsCFBoolean(_ callee: Fn, depth: Int) -> Bool {
+        let src = callee.src
+        let returns = ((callee.open + 1)..<callee.close).filter { i in
+            src.toks[i].text == "return" && !isNil(src, i + 1, endOfStatement(src, i + 1, limit: callee.close))
+        }
+        return !returns.isEmpty && returns.allSatisfy { i in
+            if src.toks[i - 1].text == ")", let open = ((callee.open + 1)..<i).first(where: { src.match[$0] == i - 1 }),
+               src.toks[open - 1].text == "if" { return checksCFBoolean(src, open + 1, i - 1) }
+            return i + 2 < callee.close && src.toks[i + 2].text == ";" && src.toks[i + 1].kind == .ident
+                && isCFBoolean(callee, src.toks[i + 1].text, depth: depth + 1)
+        }
+    }
+
     /// An `NSNumber` local that only ever holds a CFBoolean: each binding is `CFGetTypeID(v) == CFBooleanGetTypeID() ? x : nil`
-    /// (the other branch nil, the check not under `||`) or a call to a function returning such a local.
+    /// (the other branch nil) or a call to a function returning such a value.
     private func isCFBoolean(_ fn: Fn, _ name: String, depth: Int) -> Bool {
         guard depth < 3 else { return false }
         let src = fn.src
@@ -1213,20 +1342,11 @@ private final class Engine {
             if isNil(src, a, end) { continue }
             if t[a].kind == .ident, a + 1 < end, t[a + 1].text == "(", src.match[a + 1] == end - 1,
                let callee = tryResolve(t[a].text, from: fn) {
-                let names = (callee.open + 1..<callee.close).compactMap { r -> String? in
-                    guard callee.src.toks[r].text == "return", r + 2 < callee.close,
-                          callee.src.toks[r + 2].text == ";", callee.src.toks[r + 1].kind == .ident else { return nil }
-                    return callee.src.toks[r + 1].text
-                }
-                guard !names.isEmpty, names.allSatisfy({ isCFBoolean(callee, $0, depth: depth + 1) }) else { return false }
+                guard returnsCFBoolean(callee, depth: depth) else { return false }
                 continue
             }
             guard let q = topLevel(src, "?", a, end), let colon = topLevel(src, ":", q + 1, end),
-                  topLevel(src, "||", a, q) == nil, isNil(src, colon + 1, end) else { return false }
-            let cond = (a..<q).map { t[$0].text }
-            guard let g = cond.firstIndex(of: "CFGetTypeID"), g + 4 < cond.count, cond[g + 1] == "(",
-                  let close = cond[(g + 1)...].firstIndex(of: ")"), close + 3 < cond.count, cond[close + 1] == "==",
-                  cond[close + 2] == "CFBooleanGetTypeID" else { return false }
+                  isNil(src, colon + 1, end), checksCFBoolean(src, a, q) else { return false }
         }
         return bindings > 0
     }

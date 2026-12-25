@@ -68,9 +68,12 @@ needs routing over the USB link.
    the Mac at after every connect (the shared NAT host address, the tunnel
    gateway, or the Mac's address on the bridged interface), and an empty list
    without a NIC. vphoned registers it as a known-unique LocalOnly A record
-   (`GuestStaticNames.swift`), saves it, and registers it again as it starts,
-   so it is in place before apps run after a reboot. IPv6 lookups still go to
-   mDNS and get the Mac's link-local addresses, which are scoped and work.
+   (`GuestStaticNames.swift`, IcliKit's `StaticHostNames`), saves it, and
+   registers it again as it starts, so it is in place before apps run after a
+   reboot. mDNSResponder drops the record when it restarts; vphoned hears of
+   that and registers it again, trying every two seconds for two minutes. IPv6
+   lookups still go to mDNS and get the Mac's link-local addresses, which are
+   scoped and work.
 2. In tunnel mode the name points at the gateway, and connections to the
    gateway (other than DNS) are carried to the Mac's `127.0.0.1`. A refused
    connection now resets the guest with the acknowledgment number its

@@ -33,7 +33,7 @@ public enum VPhoneOTAArchive {
         case missingMember(String, URL)
         case wrongDevice(URL, productTypes: [String], expected: String)
         case wrongBuild(URL, build: String, expected: String)
-        case unsupportedVersion(URL, productType: String, version: String)
+        case wrongBoard(URL, boards: [String], expected: String)
         case inconsistentChunks(URL, String)
         case unexpectedSize(URL, expected: Int64, actual: Int64)
         case existingUserland(URL)
@@ -61,8 +61,8 @@ public enum VPhoneOTAArchive {
                 "\(file.lastPathComponent) is for \(productTypes.isEmpty ? "no listed device" : productTypes.joined(separator: ", ")), not \(expected). Choose the \(expected) OTA."
             case let .wrongBuild(file, build, expected):
                 "\(file.lastPathComponent) is build \(build), but the IPSW is \(expected). The OTA and the IPSW must be the same build."
-            case let .unsupportedVersion(file, productType, version):
-                "\(file.lastPathComponent) contains tvOS \(version) for \(productType). Apple TV 4K (4th generation) requires tvOS 27.2."
+            case let .wrongBoard(file, boards, expected):
+                "\(file.lastPathComponent) has firmware for \(boards.isEmpty ? "no listed board" : boards.joined(separator: ", ")), not for the device's board \(expected). Choose the device's full OTA."
             case let .inconsistentChunks(file, reason):
                 "\(file.lastPathComponent) has an inconsistent payload: \(reason). Download the OTA again."
             case let .unexpectedSize(file, expected, actual):
@@ -756,10 +756,11 @@ public enum VPhoneOTAArchive {
         guard types.contains(device.productType) else {
             throw Error.wrongDevice(ota, productTypes: types, expected: device.productType)
         }
-        // Check the archive's manifest, including renamed local sources.
-        // The new board is admitted only for the 27.2 userland.
-        if device == .appleTV18_1, version != "27.2", version != "27.2.0" {
-            throw Error.unsupportedVersion(ota, productType: device.productType, version: version)
+        // The device tree staged from the OTA is the board's own.
+        let identities = manifest["BuildIdentities"] as? [[String: Any]] ?? []
+        let boards = Set(identities.compactMap { ($0["Info"] as? [String: Any])?["DeviceClass"] as? String })
+        guard boards.contains(device.deviceClass) else {
+            throw Error.wrongBoard(ota, boards: boards.sorted(), expected: device.deviceClass)
         }
         if let expected, build != expected { throw Error.wrongBuild(ota, build: build, expected: expected) }
         return (version, build)

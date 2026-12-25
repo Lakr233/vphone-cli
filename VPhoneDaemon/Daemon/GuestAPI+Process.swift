@@ -236,6 +236,11 @@ extension GuestAPI {
         "STOP": SIGSTOP, "CONT": SIGCONT, "USR1": SIGUSR1, "USR2": SIGUSR2,
     ]
 
+    /// What icli's rows say about a process beside its pid, name and executable.
+    private static let icliUsage: Set = [
+        "ppid", "uid", "cpu_seconds", "age_seconds", "footprint_bytes", "resident_bytes",
+    ]
+
     /// The kernel's process list joined with resource usage, jetsam bands and
     /// the bundle identifier RunningBoard reports for app processes.
     private static func processList(filter: String?) throws -> [String: Any] {
@@ -264,7 +269,8 @@ extension GuestAPI {
             // Skip rows renamed between the list and per-PID sysctl snapshots.
             let name = String(data: comm, encoding: .utf8) ?? String(data: comm, encoding: .isoLatin1)
             guard let listed = row["name"] as? String, let name, listed.utf8.elementsEqual(name.utf8) else { return nil }
-            var process = row
+            // Usage comes from vphoned's own reading of the process, not icli's.
+            var process = row.filter { !icliUsage.contains($0.key) }
             process["p_comm_base64"] = comm.base64EncodedString()
             process["ppid"] = Int(usage.ppid)
             process["uid"] = Int(usage.uid)

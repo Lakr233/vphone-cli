@@ -73,24 +73,18 @@ public func pressKey(_ name: String) throws -> [String: Any] { unscoped() }
 public func typeText(_ text: String, delayMS: Double) throws -> [String: Any] { unscoped() }
 public func pasteText(_ text: String) throws -> [String: Any] { unscoped() }
 func requirePointInput() throws {}
-public func uiElements(maxElements: Int = 2000, visibleOnly: Bool = true, clickableOnly: Bool = false,
-                       limit: Int? = nil) throws -> [String: Any] {
+/// The app's accessibility query: like icli's, it calls an element visible by the geometry in use.
+public func appElementsJSON() -> String {
     let geometry = PointInputWitness.metrics()
     SemanticInputWitness.queriedWidths.append(geometry.width)
-    let elements = SemanticInputWitness.elements.filter { element in
+    let elements = SemanticInputWitness.elements.map { element in
         let x = element["x"] as? Double ?? 0, y = element["y"] as? Double ?? 0
-        return (!visibleOnly || (x >= 0 && y >= 0 && x < geometry.width && y < geometry.height))
-            && (!clickableOnly || element["clickable"] as? Bool == true)
+        return element.merging(["visible": x >= 0 && y >= 0 && x < geometry.width && y < geometry.height]) { $1 }
     }
-    let result: [String: Any] = ["source": "ax", "pid": SemanticInputWitness.axPID,
-                               "elements": Array(elements.prefix(limit ?? maxElements)),
-                               "truncated": SemanticInputWitness.truncated]
+    let result: [String: Any] = ["source": "ax", "pid": SemanticInputWitness.axPID, "elements": elements,
+                                 "app_elements": elements.count, "truncated": SemanticInputWitness.truncated]
     SemanticInputWitness.afterQuery?()
-    return result
-}
-public func elementAt(x: Double, y: Double) throws -> [String: Any] {
-    let result = try uiElements()
-    return ["source": "ax", "element": (result["elements"] as? [[String: Any]])?.first ?? [:], "x": x, "y": y]
+    return String(decoding: try! JSONSerialization.data(withJSONObject: result), as: UTF8.self)
 }
 public func recognizeScreen(languages: [String], minConfidence: Float) throws -> [String: Any] { unscoped() }
-public func describeScreen() throws -> [String: Any] { unscoped() }
+public func describeScreen() throws -> [String: Any] { unscoped().merging(SemanticInputWitness.description) { $1 } }

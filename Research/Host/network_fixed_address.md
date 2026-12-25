@@ -61,7 +61,7 @@ checked against `/var/db/dhcpd_leases` on 2026-10-04.
 ## Fixed address in nat mode: the shared network only
 
 vphoned writes a manual IPv4 configuration into the guest's network
-preferences (`network.ipv4.set`, `VPhoneDaemon/Native/vphoned_network.m`).
+preferences (`network.ipv4.set`, `VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift`).
 With `--ip 192.168.64.210`:
 
 - `network.ipv4.get` reported `method: manual`, `managed: true`, router
