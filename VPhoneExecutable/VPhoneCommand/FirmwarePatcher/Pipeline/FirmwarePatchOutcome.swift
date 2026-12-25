@@ -167,7 +167,7 @@ public struct FirmwarePatchMiss: Hashable, Sendable {
         guard !misses.isEmpty else { return nil }
         return "[!] \(misses.count) selected patch(es) MISSED: "
             + misses.map(\.identifier).sorted().joined(separator: ", ")
-            + ". They are not in effect"
+            + ". They are not in effect as this version writes them"
             + (misses.allSatisfy(\.isLeftOut) ? ": no known change fits this firmware." : "; the finder needs a repair for this firmware.")
     }
 

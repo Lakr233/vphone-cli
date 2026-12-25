@@ -681,6 +681,7 @@ struct VPhoneCustomFirmwareInstaller {
         var liveGuest = Set<String>()
         var notApplicableGuest = Set<String>()
         var guestMissReasons: [String: String] = [:]
+        var guestFailures = Set<String>()
         // Patches no known change exists for, by facts their finder read.
         var guestLeftOut: [String: FirmwarePatchLeftOut] = [:]
         if nativeHomeView { notApplicableGuest.insert(tvOTA) }
@@ -757,6 +758,7 @@ struct VPhoneCustomFirmwareInstaller {
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    failed: &guestFailures,
                     leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: false,
@@ -786,6 +788,7 @@ struct VPhoneCustomFirmwareInstaller {
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    failed: &guestFailures,
                     leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: true,
@@ -858,6 +861,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let guestMisses = FirmwareGuestPatchResolution.missedPatches(
             enabled: expectedGuest, live: liveGuest, notApplicable: notApplicableGuest, reasons: guestMissReasons,
+            failed: guestFailures,
             leftOut: guestLeftOut,
         )
         let guestFirmware = FirmwarePatchMiss.firmware(iOS: plan?.iOSBaseVersion, cloudOS: plan?.cloudOSVersion)
@@ -865,8 +869,11 @@ struct VPhoneCustomFirmwareInstaller {
             print(miss.line(firmware: guestFirmware))
         }
         // Before the clone replaces the VM's disk, so the guest stays as it was.
+        // One that is still live keeps the guest booting and does not end the run.
         do {
-            try FirmwarePatchMiss.requireBootEssentials(guestMisses, firmware: guestFirmware)
+            try FirmwarePatchMiss.requireBootEssentials(
+                guestMisses.filter { !liveGuest.contains($0.identifier) }, firmware: guestFirmware,
+            )
         } catch where !cloned {
             throw ValidationError("\(error). This volume has no APFS clones, so the disk image was changed in place: restore the VM.")
         }
@@ -2303,6 +2310,7 @@ struct VPhoneCustomFirmwareInstaller {
         priorGuest: Set<String>,
         notApplicable: inout Set<String>,
         missReasons: inout [String: String],
+        failed: inout Set<String>,
         leftOut: inout [String: FirmwarePatchLeftOut],
         kernelPatches: Set<String>?,
         environmentOnly: Bool,
@@ -2313,7 +2321,10 @@ struct VPhoneCustomFirmwareInstaller {
         var live = Set<String>()
         // Each patch whose step failed, with the reason.
         var failures: [String: String] = [:]
-        defer { missReasons.merge(failures) { first, _ in first } }
+        defer {
+            missReasons.merge(failures) { first, _ in first }
+            failed.formUnion(failures.keys)
+        }
         var skippedGLES = Set<String>()
         var preservedGLES = Set<String>()
         let nativeX1 = CustomFirmwareArm64eX1.hostSupportsNativeExecution()

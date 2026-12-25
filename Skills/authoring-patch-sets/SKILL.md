@@ -107,7 +107,9 @@ Every selected patch ends each run in one of four ways:
 A miss prints `[!] MISSED <id> in <component>, iOS X on cloudOS Y: the finder did
 not match`, is repeated at the end of the command, and stays visible in
 `fw patches`. A missed boot-essential patch ends the run before the guest is
-written. The rule is `FirmwarePatchOutcome.swift`.
+written. The rule is `FirmwarePatchOutcome.swift`. A guest step that throws is a
+miss too when the guest keeps the patch of an earlier install; the line says so,
+and that alone does not end the run.
 
 - Program absent, other device model, a Mac that runs X1 itself: facts. A version
   number is not one, and neither is "the finder found nothing".

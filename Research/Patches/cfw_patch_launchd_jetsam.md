@@ -59,6 +59,7 @@ Offline runs on the launchd of each release, on copies.
 | Apple Vision Pro 27.3.1 | `0xF7B0` | `0xF7E8` `cbz w0` | `0xF814` `tbz w9, #2` | `0xF854` | `0xF83C` |
 | HomePod, HomeView and Apple TV 4K 27.3.1 | `0xF3EC` | `0xF424` `cbz w0` | `0xF450` `tbz w9, #2` | `0xF490` | `0xF478` |
 | Apple Watch 27.3.1 | `0xF32C` | `0xF364` `cbz w0` | `0xF390` `tbz w9, #2` | `0xF3D0` | `0xF3B8` |
+| iPhone17,3 26.6.2 (arm64e) | `0xE1AC` | `0xE1E0` `tbnz w0, #0` | `0xE20C` `tbz w9, #2` | `0xE254` | `0xE23C` |
 | iOS 18.4 (22E252) | `0xD5C0` | `0xD5F4` `tbnz w0, #0` | `0xD620` `tbz w9, #2` | `0xD668` | `0xD650` |
 | Apple TV HD 26.6.1 (arm64) | `0xCFEC` | `0xD01C` `tbnz w0, #0` | `0xD048` `tbz w9, #2` | `0xD090` | `0xD078` |
 
