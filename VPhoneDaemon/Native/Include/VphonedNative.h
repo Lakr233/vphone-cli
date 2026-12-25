@@ -348,26 +348,7 @@ NSDictionary * _Null_unspecified vp_ax_element(int pid, NSDictionary * _Null_uns
 NSDictionary * _Null_unspecified vp_ax_settings_get(NSString * _Null_unspecified feature);
 NSDictionary * _Null_unspecified vp_ax_settings_set(NSString * _Null_unspecified feature, id _Null_unspecified value);
 
-/// `interface`'s IPv4 settings in configd's network preferences: `method`
-/// (dhcp or manual), `address`, `subnet_mask`, `router`, `dns`, and `managed`
-/// when vphoned wrote them. Nil with `*error` set when there is no such service.
-NSDictionary * _Null_unspecified vp_network_ipv4_get(NSString * _Null_unspecified interface, NSString * _Null_unspecified * _Null_unspecified error);
-
-/// Set `interface` to `params` (`method` dhcp, or manual with `address`,
-/// `subnet_mask`, `router` and `dns`), commit and apply. DHCP only undoes a
-/// manual setting vphoned made. Returns the result of `vp_network_ipv4_get`
-/// plus `changed`.
-NSDictionary * _Null_unspecified vp_network_ipv4_set(NSString * _Null_unspecified interface, NSDictionary * _Null_unspecified params, NSString * _Null_unspecified * _Null_unspecified error);
-
-/// The guest's mDNS name (`local_host_name`, null when unset) and whether
-/// vphoned set it (`managed`).
-NSDictionary * _Null_unspecified vp_network_hostname_get(NSString * _Null_unspecified * _Null_unspecified error);
-
-/// Set the mDNS name, or with nil put back the one vphoned replaced. Only a
-/// name vphoned set is ever undone. Returns the get result plus `changed`.
-NSDictionary * _Null_unspecified vp_network_hostname_set(NSString * _Null_unspecified name, NSString * _Null_unspecified * _Null_unspecified error);
-
-/// Apply the preferences as they are, changing nothing: every process
+/// Apply configd's network preferences as they are, changing nothing: every process
 /// watching them, configd's preferences monitor first, reads them again and
 /// publishes what it derives from them.
 BOOL vp_preferences_apply(NSString * _Null_unspecified * _Null_unspecified error);
