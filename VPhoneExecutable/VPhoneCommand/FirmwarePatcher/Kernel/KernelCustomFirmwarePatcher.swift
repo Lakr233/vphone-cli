@@ -197,13 +197,15 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         return false
     }
 
+    static let wideUserClientGate = "kernel-boot-iouc_sandbox_gate"
+
     /// One sandbox gate, two ways through it. The display clients that send the wider
     /// frame were denied their display, surface and HID user clients there, and the
     /// display stayed black. Which of the denials it was is not known, so the gate is
     /// open for them. The others need no more than the paravirtual devices.
     func patchIoucSandboxForGuest() {
         guard let needs else { return }
-        let wide = "kernel-boot-iouc_sandbox_gate"
+        let wide = Self.wideUserClientGate
         let narrow = FirmwarePatchSetCatalog.paravirtUserClientsPatch
         guard let wider = needs.clientsSendWiderFrame else {
             for identifier in [wide, narrow] {

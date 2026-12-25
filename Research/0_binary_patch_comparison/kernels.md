@@ -115,7 +115,7 @@ the kernel being patched with the same code, and `KernelGuestNeeds` compares the
 | `kernel-cfw-virtio_ane_chunking` | the guest sends the wider frame, and the kernel has the driver. Also a stand-in: the request size is in no device kernel |
 | `kernel-boot-arm64e_x1` | the device has an ARM64E_X1 userland |
 | `kernel-boot-x1_exception_port` | the kernel enforces the rule (mode 3). It has no such rule on 26.1 to 26.3 and only counts violations on 26.4 beta to 26.7 |
-| `kernel-cfw-aks_unlock_bag`, `kernel-boot-cssc`, `kernel-boot-exec_security_policy_kill`, the Frida patches, `kernel-cfw-paravirt_gpu_task3` | the site is there. A kernel that has the change itself is reported as in place |
+| `kernel-cfw-aks_unlock_bag`, `kernel-boot-cssc_emulation`, `kernel-boot-exec_security_policy_kill`, the Frida patches, `kernel-cfw-paravirt_gpu_task3` | the site is there. A kernel that has the change itself is reported as in place |
 
 **Where the guest's kernel comes from.** `fw patch` reads the kernelcache that the
 restore tree's manifest names for the device; for a guest made from an OTA,
@@ -124,9 +124,15 @@ so `cfw update-kernel` needs no restore tree. A plan of an older release has no 
 key. Which generation it was for shows in the patches it selected, and it is read as
 that. With neither file nor plan, `fw patch` says so and stops.
 
+**When the mix cannot be built.** `cfw update-kernel` then takes the kernelcache of
+the last `fw patch` from the restore tree, unless the owner switched a kernel patch
+since. Only kernel patches are compared, and those 3.4.5 left out by version do not
+count. The finders of the patches the recorded plan lacks then look into that
+kernelcache. One that is neither in place nor unneeded is reported as MISSED.
+
 **Read, not run.** The table comes from the kernelcaches. In a guest, a pairing that
 gained a patch is still to be tested: iOS 27 on cloudOS 26.1 to 26.3, and an iOS 26
-guest with `cssc`, `exec_security_policy_kill` and `aks_unlock_bag`.
+guest with `cssc_emulation`, `exec_security_policy_kill` and `aks_unlock_bag`.
 
 ## `standard` on a cloudOS 27.2 kernel (2026-11-16)
 

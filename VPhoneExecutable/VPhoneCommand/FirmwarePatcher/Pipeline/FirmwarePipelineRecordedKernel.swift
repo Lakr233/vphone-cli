@@ -1,0 +1,92 @@
+// FirmwarePipelineRecordedKernel.swift — The kernelcache the last `fw patch` wrote,
+// as a stand-in for one patched anew.
+//
+// `cfw update-kernel` takes it when the kernelcache mix cannot be built. It holds what
+// the release and the selection of that run asked for, so two questions come first:
+// did the owner change the selection since, and what does this release want besides.
+
+import Foundation
+import VPhonePatchKit
+
+/// What a kernelcache patched for a recorded plan says about the kernel patches that
+/// plan does not know and this release selects.
+public struct RecordedKernelcacheReview: Sendable {
+    public var inPlace: Set<String> = []
+    public var notNeeded: Set<String> = []
+    public var misses: [FirmwarePatchMiss] = []
+}
+
+public extension FirmwarePipeline {
+    /// The kernel patches this VM's owner switched on or off since `recorded`.
+    ///
+    /// Only the kernel's: no other patch changes the kernelcache, and releases rename and
+    /// add those of the guest. A patch the older release left out by version was not the
+    /// owner's choice either.
+    func kernelPatchesSwitched(since recorded: VPhoneVirtualMachinePatchPlan) throws -> Set<String> {
+        let (_, added, removed) = try kernelSelection(comparedWith: recorded)
+        return removed.union(added.subtracting(recorded.leftOutByVersion))
+    }
+
+    /// Looks for the patches `recorded` lacks in the `kernelcache` patched for it, with
+    /// their own finders. What they would still write there, or do not find, it misses.
+    func reviewRecordedKernelcache(
+        _ kernelcache: Data, recorded: VPhoneVirtualMachinePatchPlan,
+    ) throws -> RecordedKernelcacheReview {
+        let (plan, added, _) = try kernelSelection(comparedWith: recorded)
+        var review = RecordedKernelcacheReview(notNeeded: added.intersection(notApplicablePatches))
+        let wanted = added.subtracting(review.notNeeded)
+        guard !wanted.isEmpty else { return review }
+
+        // A run of its own that has only these patches on. Its result is thrown away: the
+        // code caves of a patched kernel are no place to patch a second time. The narrow
+        // user client gate is not needed beside the wide one, so that one stays on.
+        let on = wanted.union([KernelCustomFirmwarePatcher.wideUserClientGate])
+        let trial = FirmwarePipeline(
+            vmDirectory: vmDirectory,
+            variant: variant,
+            verbose: false,
+            preset: preset,
+            patchSets: patchSets,
+            blockedPatches: blockedPatches.union(plan.enabled.subtracting(on)),
+            allowedPatches: allowedPatches,
+        )
+        let payload = try KernelCacheMixer.payload(of: kernelcache)
+        do {
+            _ = try trial.patchKernelcache(payload, iOSBase: recorded.iOSBase, cloudOS: recorded.cloudOS)
+        } catch {
+            // What a patcher that finished said still counts.
+            log("  [-] the recorded kernelcache could not be read to the end: \(error)")
+        }
+        review.inPlace = wanted.intersection(trial.outcomes.inPlace)
+        review.notNeeded.formUnion(wanted.intersection(trial.outcomes.notNeeded.keys))
+        review.misses = plan.declarations
+            .filter { wanted.subtracting(review.inPlace).subtracting(review.notNeeded).contains($0.identifier) }
+            .map { FirmwarePatchMiss($0, reason: "the last `fw patch` left it out") }
+        return review
+    }
+
+    /// This release's plan, with the kernel patches it has on and `recorded` does not, and
+    /// the reverse.
+    private func kernelSelection(
+        comparedWith recorded: VPhoneVirtualMachinePatchPlan,
+    ) throws -> (plan: VPhonePatchPlan, added: Set<String>, removed: Set<String>) {
+        guard let plan = try resolveKernelPlan(iOSBase: recorded.iOSBase, cloudOS: recorded.cloudOS) else {
+            throw PatcherError.invalidFormat("this VM has no patch preset to compare its recorded plan with")
+        }
+        // Of every set: the preset now may no longer have the one a recorded patch is in.
+        let kernel = Set(FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }.map(\.identifier))
+        let now = plan.enabled.intersection(kernel)
+        let before = recorded.selectedPatches.intersection(kernel)
+        return (plan, now.subtracting(before), before.subtracting(now))
+    }
+}
+
+private extension VPhoneVirtualMachinePatchPlan {
+    var iOSBase: VPhoneVersion? {
+        VPhoneVersion(iOSBaseVersion)
+    }
+
+    var cloudOS: VPhoneVersion? {
+        VPhoneVersion(cloudOSVersion)
+    }
+}

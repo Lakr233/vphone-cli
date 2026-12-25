@@ -416,6 +416,21 @@ public final class FirmwarePipeline {
     /// cloudOS version, not the iOS base. Returns whether any patch applied.
     @discardableResult
     public func patchKernelcacheFile(at url: URL, iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> Bool {
+        guard let (patched, records) = try patchKernelcache(loader.load(from: url), iOSBase: iOSBase, cloudOS: cloudOS) else {
+            return false
+        }
+        try judgePatches(of: [.kernelcache], records: records, plan: resolvedPlan)
+        guard !records.isEmpty else { return false }
+        try loader.save(patched, to: url)
+        return true
+    }
+
+    /// Runs the kernelcache's patchers over `payload` and leaves what they say about
+    /// patches without a record in ``outcomes``. Nil when the preset turns every kernel
+    /// patch off: the kernelcache is already the wanted one then.
+    func patchKernelcache(
+        _ payload: Data, iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?,
+    ) throws -> (patched: Data, records: [PatchRecord])? {
         resetOutcomes()
         let plan = try resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
         // The mix is the kernelcache itself, not a change in it.
@@ -433,22 +448,13 @@ public final class FirmwarePipeline {
         guard let kernel = components.first(where: { $0.name == "kernelcache" }) else {
             throw PatcherError.invalidFormat("this build has no kernelcache component to patch")
         }
-        guard !kernel.patcherFactories.isEmpty else {
-            // The preset turns every kernel patch off: the pristine kernelcache
-            // is already the wanted one.
-            return false
-        }
-        let payload = try loader.load(from: url)
-        let (patched, records) = try patchData(
+        guard !kernel.patcherFactories.isEmpty else { return nil }
+        return try patchData(
             payload,
             componentName: "kernelcache",
             patcherFactories: kernel.patcherFactories,
             expectsPatches: plan == nil,
         )
-        try judgePatches(of: [.kernelcache], records: records, plan: plan)
-        guard !records.isEmpty else { return false }
-        try loader.save(patched, to: url)
-        return true
     }
 
     /// The plan ``patchKernelcacheFile(at:iOSBase:cloudOS:)`` patches by, with

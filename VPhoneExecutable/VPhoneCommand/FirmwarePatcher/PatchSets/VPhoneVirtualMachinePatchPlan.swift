@@ -22,6 +22,9 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
     /// The preset's knobs, carried through so `cfw install` reads the same values
     /// the boot chain was built with rather than resolving the preset again.
     public var parameters: [String: String]
+    /// Kernel patches a release up to 3.4.5 left out by the version of the guest or of
+    /// cloudOS, whatever the selection said. Not in the file: it follows from the versions.
+    public private(set) var leftOutByVersion: Set<String> = []
 
     public init(
         plan: VPhonePatchPlan,
@@ -98,6 +101,8 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
     /// chose.
     private mutating func readChoicesByVersion() {
         let selected = selectedPatches
+        let iOSBase = VPhoneVersion(iOSBaseVersion), cloudOS = VPhoneVersion(cloudOSVersion)
+        leftOutByVersion = Set(Self.kernelGatesUpTo345.filter { !$0.value.matches(iOSBase: iOSBase, cloudOS: cloudOS) }.keys)
         if !selected.isDisjoint(with: ["kernel-boot-iouc_sandbox_gate", "kernel-boot-di2", "kernel-boot-iomfb_swapend"]) {
             guestKernel = .iOS27
         } else if !selected.isDisjoint(with: [
@@ -109,10 +114,48 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         // It was left out before iOS 27, where no guest has an ARM64E_X1 userland. Now
         // the device decides, and says the same about these guests.
         let x1 = "kernel-boot-arm64e_x1"
-        if let iOSBase = VPhoneVersion(iOSBaseVersion), iOSBase.major < 27, !selected.contains(x1) {
+        if let iOSBase, iOSBase.major < 27, !selected.contains(x1) {
             notApplicablePatches = (notApplicablePatches + [x1]).sorted()
         }
     }
+
+    /// The version gates of 3.4.5 for kernel patches. They are history: they tell what a
+    /// plan of that time lacks from what its owner turned off, and gate nothing.
+    private static let kernelGatesUpTo345: [String: VPhonePatchApplicability] = {
+        let iOS27 = VPhonePatchApplicability(iOSBase: .major(27))
+        let beta264 = VPhoneVersionRequirement.release(major: 26, minor: 4)
+        let frida = VPhonePatchApplicability(cloudOS: .atLeast(major: 26, minor: 4))
+        let fridaOnIOS18 = VPhonePatchApplicability(cloudOS: .oneOf([.atLeast(major: 26, minor: 4), .major(18)]))
+        let set = FirmwareKernelCustomFirmwarePatchSet.self
+        return [
+            "kernel-boot-arm64e_x1": iOS27,
+            "kernel-boot-container_manager_upcall_force_success": iOS27,
+            "kernel-boot-di2": iOS27,
+            "kernel-boot-exec_security_policy_kill": iOS27,
+            "kernel-boot-fpfs_scoped_open": iOS27,
+            "kernel-boot-iomfb_swapend": iOS27,
+            "kernel-boot-iouc_sandbox_gate": iOS27,
+            set.sharedRegionSize: iOS27,
+            set.virtioANEChunking: iOS27,
+            set.cssc: .init(iOSBase: .major(27), cloudOS: .oneOf([beta264, .major(27)])),
+            set.x1ExceptionPort: .init(iOSBase: .major(27), cloudOS: .major(27)),
+            set.image4Cryptex1VMA2: .init(iOSBase: .major(27), cloudOS: beta264),
+            set.tvTPROPagers: .init(iOSBase: .major(26), cloudOS: beta264),
+            "kernel-cfw-aks_unlock_bag": .init(iOSBase: .atLeast(major: 26, minor: 6)),
+            FirmwarePatchSetCatalog.paravirtUserClientsPatch: .init(iOSBase: .oneOf([.major(26), .major(18), .major(17), .major(16)])),
+            FirmwarePatchSetCatalog.paravirtTask3Patch: .init(cloudOS: beta264),
+            "kernel-exp-frida_thread_set_state_entitlement_flag": fridaOnIOS18,
+            "kernel-exp-frida_tss_clause_exception": frida,
+            "kernel-exp-frida_tss_clause_audit": .init(cloudOS: .atLeast(major: 26, minor: 6)),
+            "kernel-exp-frida_tss_clause_debug_flavors": frida,
+            "kernel-exp-frida_vm_map_delete_immutable_code": frida,
+            "kernel-exp-frida_tpro_off": frida,
+            "kernel-exp-frida_syscall_filter_off": .init(
+                cloudOS: .oneOf([.release(major: 26, minor: 1), .atLeast(major: 26, minor: 4), .major(18)]),
+            ),
+            "kernel-exp-frida_fork_inherit_invalid_code": frida,
+        ]
+    }()
 
     public static let fileName = "PatchPlan.plist"
 
