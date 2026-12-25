@@ -298,7 +298,7 @@ public final class FirmwarePipeline {
            let kernelcache = Self.guestKernelcache(in: restoreDir, for: device ?? readGuestDevice(restoreDir))
         {
             do {
-                guestKernel = try .read(from: Data(contentsOf: kernelcache, options: .mappedIfSafe))
+                guestKernel = try .read(from: Data(contentsOf: asShipped(kernelcache), options: .mappedIfSafe))
             } catch {
                 throw PatcherError.invalidFormat("Could not read the guest's own kernelcache \(kernelcache.lastPathComponent): \(error)")
             }
@@ -309,6 +309,12 @@ public final class FirmwarePipeline {
                 .guestKernel
         }
         log("[*] Guest's own kernel: \(guestKernel?.description ?? "not available")")
+    }
+
+    /// The kept original of `file`, or `file` when no run put one aside. The mixed kernel
+    /// of a research board takes the place of the guest's own in the restore tree.
+    private func asShipped(_ file: URL) -> URL {
+        originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? file
     }
 
     /// ``guestKernel`` for a kernel patcher whose plan has patches that depend on it.
@@ -335,13 +341,12 @@ public final class FirmwarePipeline {
             try resolveGuestKernel(restoreDir: restoreDir, device: device)
         }
         guard let guestKernel else { return nil }
-        let file = try restoreDir.appending(path: Self.manifestComponentPath("RestoreKernelCache", in: restoreDir))
-        let stock = originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let stock = try asShipped(restoreDir.appending(path: Self.manifestComponentPath("RestoreKernelCache", in: restoreDir)))
         return try FirmwareRestoreImagePatchSet.kernelRefusal(
             plan: plan,
             device: device,
             needs: KernelGuestNeeds(
-                kernel: .read(from: Data(contentsOf: stock ?? file, options: .mappedIfSafe)), guest: guestKernel,
+                kernel: .read(from: Data(contentsOf: stock, options: .mappedIfSafe)), guest: guestKernel,
             ),
             iOSBase: VPhoneVersion(Self.readBaseProductVersion(restoreDir)),
             cloudOS: VPhoneVersion(Self.readCloudOSProductVersion(restoreDir)),

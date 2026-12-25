@@ -76,6 +76,19 @@ struct FirmwarePipelineGuestKernelTests {
         }
     }
 
+    /// On a research board the mix is written to the file the guest's own kernelcache was.
+    @Test func `a second run reads the kept original, not the kernel that took its place`() throws {
+        try withTree { folder, tree in
+            let file = tree.appendingPathComponent(Self.path)
+            try write(.iOS27, to: file)
+            let pipeline = pipeline(folder)
+            _ = try pipeline.pristineInput(for: file)
+            try write(.beforeIOS27, to: file)
+            try pipeline.resolveGuestKernel(restoreDir: tree, device: .iPhone17_3)
+            #expect(pipeline.guestKernel == .iOS27)
+        }
+    }
+
     @Test func `a kernelcache that is none is an error, not a missing one`() throws {
         try withTree { folder, tree in
             try Data(count: 0x100).write(to: tree.appendingPathComponent(Self.path))
