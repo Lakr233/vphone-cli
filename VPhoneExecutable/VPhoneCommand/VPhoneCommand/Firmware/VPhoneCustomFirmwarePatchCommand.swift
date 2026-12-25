@@ -566,13 +566,16 @@ struct VPhoneCustomFirmwarePatchBoardAudioCommand: ParsableCommand {
 struct VPhoneCustomFirmwarePatchVisionOSVirtualProductCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-dt-visionos-virtual-product",
-        abstract: "Select visionOS's native V201 virtual display product",
+        abstract: "Present a virtual product that visionOS shows on a plain display",
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var deviceTree: URL
+    @Option(help: "The product to present, in Base64. cfw install reads it from the guest.")
+    var product: String
     @Flag(name: .customLong("dry-run")) var dryRun = false
 
     func run() throws {
-        try CustomFirmwarePostRestoreDeviceTree.presentVisionOSVirtualProduct(at: deviceTree, dryRun: dryRun)
+        guard let product = Data(base64Encoded: product) else { throw ValidationError("--product is not Base64.") }
+        try CustomFirmwarePostRestoreDeviceTree.presentVisionOSVirtualProduct(product, at: deviceTree, dryRun: dryRun)
     }
 }
 

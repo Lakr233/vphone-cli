@@ -2,13 +2,23 @@ import CoreFoundation
 import Foundation
 import VPhonePatchKit
 
-/// Select the native TVSetup app retained in tvOS 27.2. The new Setup Hello
-/// scene does not respond to the virtual keyboard/consumer remote. This does
-/// not mark setup complete or change any setup choices.
+/// Select the native TVSetup app that tvOS keeps beside its new Setup, whose
+/// Hello scene does not respond to the virtual keyboard/consumer remote. This
+/// does not mark setup complete or change any setup choices.
 public enum CustomFirmwareTVSetup {
     public static let relativePath = "System/Library/FeatureFlags/Domain/CompanionServices.plist"
     public static let features = ["TVSetupV2", "TVSetupV2HW"]
     public static let homeViewPath = "System/Library/FeatureFlags/Domain/BreadBoard.plist"
+
+    /// The window class `libvphonetvsetupfocus.dylib` looks for in Setup.
+    public static let focusWindow = "_TtC5Setup19EventDroppingWindow"
+
+    /// Refuse a Setup without the window the focus library acts on.
+    public static func requireFocusWindow(in setup: Data) throws {
+        guard setup.range(of: Data(focusWindow.utf8) + [0]) != nil else {
+            throw PatcherError.patchSiteNotFound("Setup has no Setup.EventDroppingWindow class")
+        }
+    }
 
     /// Preserve unrelated flags, per-feature metadata and the plist encoding.
     /// Require both known dictionaries before writing either change.

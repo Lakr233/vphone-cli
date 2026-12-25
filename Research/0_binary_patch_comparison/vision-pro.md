@@ -2,6 +2,42 @@
 
 # Apple Vision Pro
 
+## The guest's own programs decide (2026-12-25)
+
+Every visionOS patch was tied to visionOS 26.4 and 27.2, some also to cloudOS 26.4
+and 27.2, so a 27.3 guest got none of them. No declaration names a release now. The
+installer still refuses them on other devices, the presets are the same, and the
+26.4-only experiments stay off until they are chosen.
+
+| Patch | What decides now |
+| --- | --- |
+| `preboot-exp-visionos_virtual_product` | MobileGestalt's product table, found around the virtual machine's own record (`{identifier[20], flags, type, 0}`, flag 1 is virtual), and the product types that `wakeboardd` compares the answer of `MGGetProductType` with for equality. The product is a virtual one of the table that `wakeboardd` has a display for; between several, the one Home was seen on. If `wakeboardd` has a display for the machine's own product, nothing is needed. An update of the boot images keeps the product the installed tree has |
+| `system-datamigrator-exp-visionos_windowless_progress` | The digest of `24N124` is gone. The migrator logs "No plugins. Not showing the migration progress window." on one path and "Showing migration progress window" on the other. The branch is the one `cbz x0` to the first path, the skipped code must store its incident in the stack slot that path clears, and both logs must be there once. Found in the migrator of `24N340` too |
+| `system-wakeboard-exp-visionos_frame_pacing` | The conversion as before. `wakeboardd` of 27.3.1 has no such function: `_rt_v201_vsync_queue_dequeue` subtracts the display's start from the current time and divides by the period with `sdiv`, which never rounds up. That form is recognised and needs nothing |
+| `system-launchdaemons-exp-visionos_nonfatal_services` | The four jobs in launchd's cache. Jobs without a panic policy need nothing; a cache with none of the jobs is a miss |
+| The UXM adapter and its lookups | polarisd is known by its signing identity `com.apple.polarisd` anywhere on the System volume: 27.3.1 has it in `/usr/libexec`, not in Polaris.framework, and the adapter refused its lookup there. Each optional rule is written only when a launchd job publishes its service and the caller it names is in the guest |
+| `system-preferences-exp-visionos_skip_buddy`, `system-featureflags-exp-visionos_environments`, `system-featureflags-exp-visionos_legacy_uxm` | The device alone; the two feature-flag edits still check the fields they own |
+
+`wakeboardd` of 27.3.1 `24N340` knows four product types: two real headsets, and two
+virtual ones (`0x90532c43`, `0xb540cd8f`) that share the framebuffer display.
+
+A 27.3.1 machine made without this change showed what the gate cost: it installed
+without a complaint and panicked at its first start, "realitycamerad … fatal signal 6",
+on a camera processor a VM does not have. The four jobs in launchd's cache of `24N340`:
+
+| Job | Policy in 27.3.1 | Result |
+| --- | --- | --- |
+| `com.apple.polarisd` | `_PanicOnCrash`, `com.apple.private.spawn-panic-crash-behavior` | removed |
+| `com.apple.realitycamerad` | both | removed |
+| `com.apple.realitycoprocessorloaderd` | `_PanicOnCrash` | removed |
+| `com.apple.arkitd` | `_PanicOnCrash`, for repeated crashes and behind the feature flag `ARKitCore/arkitd_panic_on_crash`; off without it | removed |
+
+No other job of that cache panics on its first crash. backboardd, containermanagerd,
+logd, usermanagerd and watchdogd do on repeated ones, and lockdownd, remoted, trustd
+and remotepairingdeviced only under automation; a VM has what these need, so they
+keep their policy. A job that is absent or has neither key needs nothing, and the
+install names it. A cache that cannot be read, or has none of the four jobs, is a miss.
+
 ## visionOS preset: nonfatal headset services (2026-11-09)
 
 The `visionos` preset now turns on
@@ -28,9 +64,8 @@ certification. See [the recipe, evidence and limitations](../Firmware/visionos_b
 
 - `preboot-exp-visionos_virtual_product` changes only the known generic VM product
   token to native V201. The board identity remains RealityDevice14,1. The
-  existing Preboot composition backup provides reversal. The selection is also
-  available for visionOS 27.2 with the 26.4 donor after the 27.2.1 stock
-  virtual-product boot aborted in wakeboardd's HMD product lookup.
+  existing Preboot composition backup provides reversal. Without it wakeboardd
+  of 27.2.1 aborts in its HMD product lookup, on the 26.4 donor as well.
   The cloudOS 27.2 research-board mix also starts wakeboardd with the V201 token.
 - An environment-only update applies the visionOS Mach-O platform to the staged
   GPU compiler plugin, as a full install already does. Without that step the
@@ -38,14 +73,14 @@ certification. See [the recipe, evidence and limitations](../Firmware/visionos_b
   refuses to load the plugin during composite pipeline creation.
 - `system-datamigrator-exp-visionos_windowless_progress` selects the native path
   that continues without a migration progress window. It preserves the gathered
-  plugin count and skips only window construction. The patch checks the pristine
-  24N124 executable digest and re-attests the changed code page. On an untrimmed
+  plugin count and skips only window construction. The patch finds the branch by the
+  migrator's two log messages and re-attests the changed code page. On an untrimmed
   24N124 guest, native data migration finished after the update and the progress
   window no longer crashed. The desktop was still black during that check.
 - `system-launchdaemons-exp-visionos_nonfatal_services` journals only panic-on-crash
   policy fields for polarisd, realitycamerad, realitycoprocessorloaderd and arkitd.
-  It retains the native jobs. The release gate also covers visionOS 27.2 after
-  the 27.2.1 restore reboot reached launchd and panicked on realitycamerad.
+  It retains the native jobs. The 27.2.1 restore reboot reached launchd and
+  panicked on realitycamerad without it.
 - `system-launchd-exp-visionos_uxm_ipc` injects a PID-1-only adapter for two exact
   UXM/Polaris lookups absent from the PCC sandbox. Each optional display rule
   has a separate selection and root-owned marker:
@@ -56,8 +91,8 @@ certification. See [the recipe, evidence and limitations](../Firmware/visionos_b
   Rules validate audit token/PID version, executable/signing identity, operation
   and filter type; other checks retain the native function's ABI and errno.
   The 27.2.1 test on the 26.4 donor observed UXM to Polaris and backboardd to
-  HMD properties, presentable-owner and system-setter lookup failures. Only those selections
-  gained applicability to this pair. The other display services retain their gates.
+  HMD properties, presentable-owner and system-setter lookup failures, and the
+  preset has only those three.
 - `system-launchd-exp-visionos_environment_ipc` adds a separate root-owned
   `/usr/lib/vphone-visionos-environment-ipc` marker for RealityEnvironment's
   lookup of `com.apple.surfboard.environmentservice`. The 2026-11-08 runtime
@@ -96,13 +131,13 @@ certification. See [the recipe, evidence and limitations](../Firmware/visionos_b
   PluginDenyList, durably journals each original value or absence first and
   reads the result back. When it changed one, it restarts userexperiencemanagerd
   and SurfBoard, which had read the old value already; opt-out restores only these
-  keys. Gated to visionOS 26.4 or 27.2 on cloudOS 26.4 or 27.2.
+  keys.
 - `system-featureflags-exp-visionos_legacy_uxm` journals two UXM feature fields
   for a diagnostic legacy trial. Keep it off for native ClientSession users.
 
 Since 3.3.2 the `visionos` preset turns on the virtual product, the UXM, HMD
 properties, presentable-owner and system-setter lookups, the windowless migration
-progress (27.2 only) and the desktop preferences, besides the nonfatal policy:
+progress and the desktop preferences, besides the nonfatal policy:
 without them a new machine shows a black window. The other choices are off in
 every shipped preset, and all are off in every other preset. GPU
 LC_BUILD_VERSION retargeting and the exact-pair OOL-port-array boot argument

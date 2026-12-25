@@ -102,15 +102,78 @@ private enum Fixture {
 
 @Suite("Watch audio power budget")
 struct CustomFirmwareWatchAudioBudgetTests {
-    @Test
-    func budgetVersionGate() {
-        for version in ["26.4", "26.4.1"] {
-            #expect(CustomFirmwareWatchAudioBudget.supports(VPhoneVersion(version)))
+    /// watchOS 27.2 and 27.3.1: `b.eq` to a block at the end of the function,
+    /// which calls an outlined store. Up to 3.4.5 the finder knew only the
+    /// layout of 26.4 and was not run on these releases.
+    @Test func discoversTheOutlinedLayout() throws {
+        let base = 0x10000, getter = 0x10060, outlined = 0x10180, flag: UInt64 = 0x14000
+        let blocks = [0x10030, 0x10038], gates = [0x10010, 0x10024]
+        let symbols: [String: UInt64] = [
+            "_CMSMDeviceState_UpdateDeviceClass": UInt64(base), "_CMSMDeviceState_IsAVirtualDevice": UInt64(getter),
+            "_cmsmSystemSoundNeedsMediaBudget": 0x10080, "_CMSUtility_DoesSessionNeedAudioBudget": 0x10100,
+        ]
+        func image(storedValue: UInt16 = 1, storedOffset: UInt32 = 0) throws -> Data {
+            var code = Data()
+            func append(_ instruction: Data?) throws { try code.append(#require(instruction)) }
+            func pad(to address: Int) throws {
+                try #require(base + code.count <= address)
+                while base + code.count < address { code.append(ARM64.nop) }
+            }
+            for (index, (low, high)) in [(0x9AD9, 0xFC31), (0x787B, 0x71C6)].enumerated() {
+                try append(ARM64Encoder.encodeBL(from: base + code.count, to: getter))
+                try append(ARM64Encoder.encodeMovzW(rd: 8, imm16: UInt16(low)))
+                try append(ARM64Encoder.encodeMovkW(rd: 8, imm16: UInt16(high), shift: 16))
+                try append(ARM64Encoder.encodeCmpX(rn: 0, rm: 8))
+                try append(ARM64Encoder.encodeBCond(from: base + code.count, to: blocks[index], condition: .eq))
+            }
+            code.append(ARM64.ret)
+            for (index, block) in blocks.enumerated() {
+                try pad(to: block)
+                try append(ARM64Encoder.encodeBL(from: block, to: outlined))
+                try append(ARM64Encoder.encodeB(from: block + 4, to: gates[index] + 4))
+            }
+            try pad(to: getter)
+            try append(ARM64Encoder.encodeADRP(rd: 8, pc: UInt64(getter), target: flag))
+            try append(ARM64Encoder.encodeLdrBUnsignedOffset(rt: 0, rn: 8, offset: 0))
+            code.append(ARM64.ret)
+            for consumer in [0x10080, 0x10100] {
+                try pad(to: consumer)
+                try append(ARM64Encoder.encodeBL(from: consumer, to: getter))
+                code.append(ARM64.ret)
+            }
+            try pad(to: outlined)
+            code.append(ARM64.pacibsp)
+            try append(ARM64Encoder.encodeADRP(rd: 8, pc: UInt64(outlined), target: flag))
+            try append(ARM64Encoder.encodeMovzW(rd: 9, imm16: storedValue))
+            try append(ARM64Encoder.encodeStrBUnsignedOffset(rt: 9, rn: 8, offset: storedOffset))
+            code.append(ARM64.retab)
+            try pad(to: outlined + 512)
+            return code
         }
-        for version in ["26.3", "26.5", "26.40", "27.0", "unknown"] {
-            #expect(!CustomFirmwareWatchAudioBudget.supports(VPhoneVersion(version)))
+        func discover(_ data: Data) throws -> CustomFirmwareWatchAudioBudget.Site {
+            try CustomFirmwareWatchAudioBudget.discover(symbols: symbols) { address, count in
+                let start = Int(address) - base
+                return try #require(start >= 0 && start + count <= data.count ? data.subdata(in: start ..< start + count) : nil)
+            }
         }
-        #expect(!CustomFirmwareWatchAudioBudget.supports(nil))
+
+        let stock = try image()
+        let site = try discover(stock)
+        #expect(site.address == UInt64(gates[0]) && !site.alreadyPatched)
+        #expect(site.replacement == ARM64Encoder.encodeB(from: gates[0], to: blocks[0]))
+
+        var patched = stock
+        patched.replaceSubrange(gates[0] - base ..< gates[0] - base + 4, with: site.replacement)
+        let again = try discover(patched)
+        #expect(again.address == site.address && again.alreadyPatched)
+
+        // The outlined function must set the byte the getter reads, to one.
+        #expect(throws: PatcherError.self) { try discover(image(storedValue: 0)) }
+        #expect(throws: PatcherError.self) { try discover(image(storedOffset: 1)) }
+        // Forcing the second comparison is nothing this patch does.
+        let second = try #require(ARM64Encoder.encodeB(from: gates[1], to: blocks[1]))
+        patched.replaceSubrange(gates[1] - base ..< gates[1] - base + 4, with: second)
+        #expect(throws: PatcherError.self) { try discover(patched) }
     }
 
     @Test func missingSymbolsRefuse() {

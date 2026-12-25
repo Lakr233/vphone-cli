@@ -3,8 +3,9 @@
 //
 // The watch speaker payload is gated by CryptexFilesystemPatcher.applies(_:),
 // which answers `guestFamily == .watch` for this step. This asserts that the
-// product gate records the payload only for a watch restore image and never for
-// an iPhone, an Apple TV, an unknown product, or a missing manifest. The
+// product gate asks for the payload only on a watch restore image and never on
+// an iPhone, an Apple TV, an unknown product, or a missing manifest, and that
+// its record comes from the merge, which alone knows whether it is complete. The
 // preset-to-plan side of selection lives in FirmwarePatchSetCatalogTests; the
 // VirtualAudio executable bypasses live in CustomFirmwareVirtualAudioTests.
 
@@ -26,12 +27,16 @@ struct CryptexFilesystemPatcherWatchAudioTests {
             try PropertyListSerialization.data(
                 fromPropertyList: ["SupportedProductTypes": [product]], format: .xml, options: 0,
             ).write(to: manifest)
-            let records = try makePatcher(root).findAll()
-            #expect(records.contains { $0.patchID == identifier } == (product == "Watch7,18"))
+            let patcher = makePatcher(root)
+            #expect((patcher.patchesNotNeeded[identifier] == nil) == (product == "Watch7,18"))
+            #expect(try !patcher.findAll().contains { $0.patchID == identifier })
+            #expect(patcher.recordsFromApply.isEmpty)
+            patcher.watchAudioComplete = true
+            #expect(patcher.recordsFromApply.map(\.patchID) == [identifier])
         }
 
         try FileManager.default.removeItem(at: manifest)
-        #expect(try !makePatcher(root).findAll().contains { $0.patchID == identifier })
+        #expect(makePatcher(root).patchesNotNeeded[identifier] != nil)
     }
 }
 

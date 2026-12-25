@@ -47,8 +47,9 @@ the current tick and the compositor still predicts the next one. All native
 display clocks, prediction, rendering, submission and presentation waits stay
 in place. This targets the existing 60 Hz clock; it does not advertise 90/120 Hz.
 
-The selection is independent, off in every shipped preset, and pinned to the
-26.4/26.4 pair. The installer runs it only for a visionOS guest. Opt-in uses the
+The selection is independent and off in every shipped preset. The installer runs
+it only for a visionOS guest. `wakeboardd` of 27.3.1 counts the periods with an
+integer division and is left alone; the patcher says so. Opt-in uses the
 normal pristine `.bak` mechanism; deselection restores the original executable.
 No rollback backup is silently replaced, and a recorded patch without a backup
 fails rather than claiming successful restoration.
@@ -98,7 +99,7 @@ Validation includes native fixture/candidate equivalence, relocated-symbol and
 dry-run behavior, exact byte scope, idempotence, changed-control-flow and duplicate
 refusal, malformed/stale signature refusal, the complete pacing model, and
 independently assembled encoder operands. The catalogue and selection suite
-also verifies shipped-preset parity, opt-in behavior and release gates.
+also verifies shipped-preset parity, and opt-in behavior.
 The Xcode selection/catalogue/encoder/patch run passed 74 tests in four suites;
 its optional environment-selected real-file test was skipped by that runner.
 The separate native-fixture run passed all six tests, and the finished bundle's

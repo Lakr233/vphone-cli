@@ -26,7 +26,8 @@ native environment path from the initial 30 fps checkpoint to about 60 fps.
 ## Installation and reversal
 
 Both new patches are independently selectable and off in every shipped preset.
-They are limited to the reviewed 26.4 userland/26.4 kernel pair.
+They were seen to work on the 26.4 userland/26.4 kernel pair only. The lookup is
+written when a launchd job publishes the service and the app is in the guest.
 
 - `system-launchd-exp-visionos_environment_ipc` requires the existing scoped
   UXM adapter. Its independent root-owned marker is

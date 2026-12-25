@@ -1,9 +1,19 @@
 @testable import FirmwarePatcher
 import Foundation
 import Testing
+import VPhonePatchKit
 
 @Suite("TV setup feature flags")
 struct CustomFirmwareTVSetupTests {
+    /// The release was asked for before; the class the library acts on is what counts.
+    @Test func `the focus library needs its window class in Setup`() throws {
+        let name = Data(CustomFirmwareTVSetup.focusWindow.utf8)
+        try CustomFirmwareTVSetup.requireFocusWindow(in: Data([0]) + name + [0])
+        for setup in [Data(), name, name + Data("2".utf8) + [0], Data("_TtC5Setup11OtherWindow".utf8) + [0]] {
+            #expect(throws: PatcherError.self) { try CustomFirmwareTVSetup.requireFocusWindow(in: setup) }
+        }
+    }
+
     @Test func homeViewSelectsSingleWidgetsWithoutConflictingSelectors() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
