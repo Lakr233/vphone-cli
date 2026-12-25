@@ -429,7 +429,8 @@ guest's own mDNSResponder (`VPhoneDaemon/Daemon/GuestStaticNames.swift`), the
 kind of record an `/etc/hosts` line becomes: an IPv4 lookup of the name returns
 that address alone, at once, without a query on the wire or cached answers. It
 saves them and registers them again when it starts and when mDNSResponder has
-restarted; `get` lists the ones in place.
+restarted; `get` lists the ones set, also while mDNSResponder has not
+registered them yet.
 `vphone-vm` sets this Mac's `<LocalHostName>.local` after every connect.
 
 `network.resolve` runs `getaddrinfo` in the guest (`family` `ipv4`, `ipv6` or

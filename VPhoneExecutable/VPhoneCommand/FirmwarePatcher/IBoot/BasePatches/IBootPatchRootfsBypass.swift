@@ -13,7 +13,7 @@ extension IBootPatcher {
     func patchRootfssBypass() {
         // 4a: cbz/cbnz before error code 0x3B7 → unconditional b
         let sigCheck = patchCbzBeforeError(errorCode: 0x3B7, description: "rootfs: skip sig check (0x3B7)")
-        // 4b: NOP b.hs after cmp x8, #0x400
+        // 4b: NOP the refusal of a field of 1024 or more
         patchBhsAfterCmp0x400()
         // 4c: cbz/cbnz before error code 0x3C2 → unconditional b
         let sigVerify = patchCbzBeforeError(errorCode: 0x3C2, description: "rootfs: skip sig verify (0x3C2)")
@@ -35,16 +35,14 @@ extension IBootPatcher {
 
     // MARK: - Shape fallback
 
-    /// The function holding the unique `cmp x8, #0x400 ; b.hs` size gate, as a
+    /// The function holding the unique size check of the rootfs field, as a
     /// file-offset range from its `pacibsp` to the next one.
     private func rootfsFunction() -> (start: Int, end: Int)? {
-        let sites = bhsAfterCmp0x400Sites()
+        let sites = rootfsBoundSites()
         if sites.count == 1 {
             return functionRange(containing: sites[0])
         }
-        // The 27 LLB no longer spells that size comparison, so fall back to the
-        // load the function opens with. Tried second so a boot chain that still
-        // has the `cmp x8, #0x400` gate resolves exactly as it always did.
+        // Without it, fall back to the load the function opens with.
         guard let load = rootfsImageLoadSite() else { return nil }
         return functionRange(containing: load)
     }
@@ -245,43 +243,50 @@ extension IBootPatcher {
         return true
     }
 
-    /// NOP the `b.hs` of the unique `cmp x8,#0x400 ; b.hs` rootfs size gate.
-    /// Anchoring on the cmp+b.hs pair disambiguates 26.4's three `cmp x8,#0x400`
-    /// (the other two are followed by `b.hi`); 26.1/26.3 have just the one.
-    /// Python: `_patch_bhs_after_cmp_0x400()`
+    /// NOP the branch that refuses a rootfs field of 1024 or more:
+    ///
+    ///     ldr  xR, [xN, #0x38]
+    ///     cmp  xR, #0x400 ; b.hs <refused>        up to cloudOS 26.7
+    ///     cmp  xR, #0x3ff ; b.hi <refused>        cloudOS 27
+    ///
+    /// The two comparisons are the same bound. The load tells it from the other
+    /// places that compare with 1024.
     private func patchBhsAfterCmp0x400() {
-        let bhsSites = bhsAfterCmp0x400Sites()
+        let sites = rootfsBoundSites()
 
-        guard bhsSites.count == 1 else {
+        guard sites.count == 1 else {
             if verbose {
-                print("  [-] rootfs b.hs: expected 1 'cmp x8,#0x400 ; b.hs' pair, found \(bhsSites.count)")
+                print("  [-] rootfs bound: expected 1 check of field +0x38 against 1024, found \(sites.count)")
             }
             return
         }
 
         emit(
-            bhsSites[0],
+            sites[0],
             ARM64.nop,
             id: "\(component)-boot-rootfs.bhs_0x400",
-            description: "rootfs: NOP b.hs size check (0x400)",
+            description: "rootfs: NOP the size check (1024)",
         )
     }
 
-    /// Every `b.hs` that follows a `cmp x8, #0x400`.
-    private func bhsAfterCmp0x400Sites() -> [Int] {
-        var bhsSites: [Int] = []
+    /// Every branch taken when the field at +0x38 is 1024 or more.
+    private func rootfsBoundSites() -> [Int] {
+        var sites: Set<Int> = []
         for insns in chunkedDisasm() {
-            for insn in insns where insn.mnemonic == "cmp" && insn.operandString == "x8, #0x400" {
-                let bhsOff = Int(insn.address) + 4
-                guard let next = disasm.disassembleOne(in: buffer.original, at: bhsOff),
-                      next.mnemonic == "b.hs" else { continue }
-                if !bhsSites.contains(bhsOff) {
-                    bhsSites.append(bhsOff)
-                }
+            for insn in insns where insn.mnemonic == "cmp" && insn.address >= 4 {
+                guard let ops = insn.detail?.operands, ops.count == 2, ops[0].type == .register, ops[1].type == .immediate,
+                      let refusal = [0x400: "b.hs", 0x3FF: "b.hi"][ops[1].imm],
+                      let load = disasm.disassembleOne(in: buffer.original, at: Int(insn.address) - 4),
+                      load.mnemonic == "ldr", let field = load.detail?.operands, field.count == 2,
+                      field[0].reg == ops[0].reg, field[0].reg.name?.hasPrefix("x") == true,
+                      field[1].type == .memory, field[1].mem.index == .invalid, field[1].mem.disp == 0x38,
+                      let next = disasm.disassembleOne(in: buffer.original, at: Int(insn.address) + 4),
+                      next.mnemonic == refusal
+                else { continue }
+                sites.insert(Int(insn.address) + 4)
             }
         }
-
-        return bhsSites
+        return sites.sorted()
     }
 
     /// Find `ldr xR, [xN, #0x78]; cbz xR` preceding the unique `mov w8, #0x110`

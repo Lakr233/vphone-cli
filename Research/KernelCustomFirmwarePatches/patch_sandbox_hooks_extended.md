@@ -1,5 +1,19 @@
 # A4 `patch_sandbox_hooks_extended`
 
+## Rows are checked since 3.4.6
+
+The rows of `mac_policy_ops` used to be plain numbers. The kernel signs each pointer in
+the table with a discriminator made from the C type of the hook, so a row can be checked
+against the type XNU declares for it (`KernelFunctionPointerType`, clang's
+`ptrauth_type_discriminator`). Both sandbox patches name each hook with its parameters
+now, and one row with another type means another layout: nothing is written. An empty row
+is no fault (row 270 is NULL on cloudOS 27.2). All rows match on every kernel from 26.1
+to 27.2, and the bytes are those of 3.4.4.
+
+The check also corrects the names below. Rows 202 to 210 are not IOKit hooks: they are
+`system_check_*` (acct, audit, auditctl, auditon, host_priv, nfsd, reboot, settime,
+swapoff and their neighbours by type), and row 252 is `vnode_check_access`.
+
 ## Patch Goal
 
 Bulk-stub extended sandbox MAC hooks to success-return stubs (`mov x0,#0 ; ret`).

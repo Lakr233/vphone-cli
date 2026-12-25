@@ -1,4 +1,4 @@
-// KernelCustomFirmwarePatchProcPidinfo.swift — CFW: NOP the two early pid-0 guards in proc_pidinfo.
+// KernelCustomFirmwarePatchProcPidinfo.swift — CFW: NOP the pid-0 guard in proc_pidinfo.
 //
 // Historical note: derived from the legacy Python firmware patcher during the Swift migration.
 //
@@ -7,24 +7,26 @@
 //   region-flavor permission guards sit immediately ahead of the proc_pidinfo
 //   `flavor` switch and form a globally-unique shape in __TEXT_EXEC:
 //       ldr  Xd, [Xn, #imm]    ; load proc field
-//       cbz  Xd, deny          ; guard A   (patched -> nop)
+//       cbz  Xd, kernproc      ; current_proc() of a kernel thread (kept)
 //       bl   <helper>
-//       cbz/cbnz wN, deny      ; guard B   (patched -> nop)
+//       cbz/cbnz wN, deny      ; the caller may not ask about pid 0 (patched -> nop)
 //       movz w0, #0x16         ; EINVAL default (anchors the proc_pidinfo switch)
 //       sub  wM, wK, #1        ; flavor switch zero-base
 //   The `mov w0,#0x16(EINVAL) ; sub _,_,#1` trailer makes the shape unique, so we
 //   scan kernel text directly rather than resolving the giant inlined function
-//   (its prologue is not recoverable by a single backward PACIBSP walk). NOPing the
-//   two guards lets kernel-task / restricted-pid flavors fall through to the switch.
+//   (its prologue is not recoverable by a single backward PACIBSP walk). Without
+//   the second guard, kernel-task / restricted-pid flavors fall through to the
+//   switch. The first one is the inlined current_proc(): where the thread has no
+//   process it goes on with kernproc. It is no permission check, so it stays.
 
 import Foundation
 import VPhonePatchKit
 
 extension KernelCustomFirmwarePatcher {
-    /// Bypass the two early pid-0 guards in the inlined proc_pidinfo path.
+    /// Bypass the pid-0 permission check in the inlined proc_pidinfo path.
     @discardableResult
     func patchProcPidinfo() -> Bool {
-        log("\n[CFW]_proc_pidinfo: NOP pid-0 guard (2 sites)")
+        log("\n[CFW]_proc_pidinfo: NOP pid-0 guard")
 
         guard let (ks, ke) = kernTextRange else {
             log("  [-] kernel __TEXT_EXEC range not found")
@@ -39,25 +41,17 @@ extension KernelCustomFirmwarePatcher {
         }
 
         guard matches.count == 1 else {
-            log("  [-] precise proc_pidinfo guard pair not found (\(matches.count) candidates)")
+            log("  [-] precise proc_pidinfo guard shape not found (\(matches.count) candidates)")
             return false
         }
 
-        let guardA = matches[0] + 4 // cbz Xd
         let guardB = matches[0] + 12 // cbz/cbnz wN
-        emit(
-            guardA,
-            ARM64.nop,
-            patchID: "kernel-cfw-proc_pidinfo.nop_guard_a",
-            virtualAddress: fileOffsetToVA(guardA),
-            description: "NOP [_proc_pidinfo pid-0 guard A]",
-        )
         emit(
             guardB,
             ARM64.nop,
             patchID: "kernel-cfw-proc_pidinfo.nop_guard_b",
             virtualAddress: fileOffsetToVA(guardB),
-            description: "NOP [_proc_pidinfo pid-0 guard B]",
+            description: "NOP [_proc_pidinfo pid-0 permission check]",
         )
         return true
     }

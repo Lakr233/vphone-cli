@@ -1,5 +1,16 @@
 # B13 `patch_bsd_init_auth`
 
+> **Merged in 3.4.6** into the base patch `kernel-boot-bsd_init_rootvp`
+> (`patchBsdInitRootvp`, `Kernel/BasePatches/Startup/KernelPatchBsdInit.swift`). Both
+> wrote the same `cbnz`, and the base patch came first on every kernel, so this one never
+> had a record. The base patch now finds the gate the way this page describes: the one
+> `cbnz w0` or `cbnz x0` into the panic block of `rootvp not authenticated after mounting`
+> that follows a call and is followed by the call of `imageboot_needed`. Two such gates
+> are refused. Sites: 26.1 `0xfffffe0007f71960`, 26.2 `0xfffffe0007f7a19c`, 26.3
+> `0xfffffe0007f7b98c`, 26.4 beta `0xfffffe000918691c`, 26.4 `0xfffffe000905bbbc`, 26.5
+> `0xfffffe00090629b4`, 26.6 `0xfffffe0009069ffc`, 26.7 `0xfffffe000906f954`, 27.2 (mix)
+> `0xfffffe0009220aa4`.
+
 ## Scope
 
 - Kernel analyzed: `kernelcache.research.vphone600`

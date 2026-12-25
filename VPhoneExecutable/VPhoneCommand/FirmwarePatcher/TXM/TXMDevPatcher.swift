@@ -496,12 +496,43 @@ public final class TXMDevPatcher: TXMPatcher {
             && ops[2].type == .memory && ops[2].mem.base == .sp
     }
 
+    static let selector24BypassID = "txm-boot-selector24_bypass"
+
+    /// With the selector24 bypass on, nothing between its branch and the epilogue runs.
+    override func returnsEarly(before site: Int) -> Bool {
+        guard gate.isEnabled(Self.selector24BypassID), let selector24 = findSelector24() else { return false }
+        return site >= selector24.body + 8 && site < selector24.epilogue
+    }
 
     /// Patch selector24 handler to return 0xA1 (PASS) immediately.
     ///
     /// Inserts `mov w0, #0xa1 ; b <epilogue>` right after the prologue,
     /// skipping validation while preserving the stack frame.
     func patchSelector24ForcePass() {
+        guard let (body, epilogue) = findSelector24() else {
+            log("  [-] TXM: selector24 handler not found")
+            return
+        }
+        guard let bInsn = ARM64Encoder.encodeB(from: body + 4, to: epilogue) else {
+            log("  [-] TXM: selector24 branch encoding failed")
+            return
+        }
+        emit(
+            body,
+            ARM64.movW0_0xA1,
+            patchID: Self.selector24BypassID + ".mov",
+            description: "selector24 bypass: mov w0, #0xa1 (PASS)",
+        )
+        emit(
+            body + 4,
+            bInsn,
+            patchID: Self.selector24BypassID + ".b",
+            description: "selector24 bypass: b epilogue",
+        )
+    }
+
+    /// The first instruction after selector24's prologue, and its epilogue.
+    private func findSelector24() -> (body: Int, epilogue: Int)? {
         let size = buffer.count
 
         // Scan for any `mov w0, #0xa1` in the binary
@@ -556,7 +587,7 @@ public final class TXMDevPatcher: TXMPatcher {
 
             guard let body = bodyStart else {
                 log("  [-] TXM: selector24 prologue end not found")
-                return
+                return nil
             }
 
             // Find epilogue: scan forward from `off` for retab/ret,
@@ -584,30 +615,11 @@ public final class TXMDevPatcher: TXMPatcher {
 
             guard let epilogueOff = epilogue else {
                 log("  [-] TXM: selector24 epilogue not found")
-                return
+                return nil
             }
-
-            emit(
-                body,
-                ARM64.movW0_0xA1,
-                patchID: "txm-boot-selector24_bypass.mov",
-                description: "selector24 bypass: mov w0, #0xa1 (PASS)",
-            )
-
-            guard let bInsn = ARM64Encoder.encodeB(from: body + 4, to: epilogueOff) else {
-                log("  [-] TXM: selector24 branch encoding failed")
-                return
-            }
-            emit(
-                body + 4,
-                bInsn,
-                patchID: "txm-boot-selector24_bypass.b",
-                description: "selector24 bypass: b epilogue",
-            )
-            return
+            return (body, epilogueOff)
         }
-
-        log("  [-] TXM: selector24 handler not found")
+        return nil
     }
 
     /// Force get-task-allow entitlement check to return true (BL → mov x0, #1).

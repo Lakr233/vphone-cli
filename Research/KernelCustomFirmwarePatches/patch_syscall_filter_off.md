@@ -1,5 +1,11 @@
 # `patchSyscallFilterOff` (`kernel-exp-frida_syscall_filter_off`)
 
+> **3.4.6:** the question left open below, why `kernel-boot-syscallmask` did not help these
+> processes, is answered: that patch never took effect, and at its place it panics the
+> guest. It is withdrawn ([page](patch_syscallmask_apply_to_proc.md)). This patch is not
+> affected: it changes what the dispatch path is told, while Sandbox compares the masks
+> through accessors of its own (`proc_get_syscall_filter_mask`).
+
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset
@@ -27,7 +33,7 @@ target's masks. On the vphone guest with `standard`:
   is empty and Stalker cannot follow anything; symbolication returns bare
   addresses (`syscall-mig 312`).
 
-`kernel-boot-syscallmask` (already in `standard`) replaces the mask Sandbox.kext
+`kernel-boot-syscallmask` (then in `standard`) was meant to replace the mask Sandbox.kext
 installs through the wrapper it hooks, yet these processes still hit their
 filters, so the masks reach them some other way (likely the Protobox/Autobox
 application at exec). Not investigated further here.

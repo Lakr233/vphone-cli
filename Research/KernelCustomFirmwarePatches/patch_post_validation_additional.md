@@ -1,5 +1,12 @@
 # B5 `patch_post_validation_additional` (re-derived with static analysis)
 
+> **Merged in 3.4.6** into the base patch `kernel-boot-post_validation`, whose
+> `.cmp_w0_w0` record is this same `cmp w0, #2`. It lands on every kernel from cloudOS
+> 26.1 to 26.7. cloudOS 27.2 has no such gate: the function there compares with 1 and
+> refuses only SHA-1 (`cmp w0, #1 ; b.ne` at `0xfffffe0007eca6ac`), which
+> `kernel-cfw-amfi_sha1_cdhash` deals with, so the base patch reports nothing to do.
+> The other half of the base patch, `.nop_tbnz`, lands on all of them.
+
 ## 1) Scope and result
 
 - This patch is not a generic "postValidation nop"; it removes a specific SHA256-only reject gate inside AMFI's vnode signature callback flow.

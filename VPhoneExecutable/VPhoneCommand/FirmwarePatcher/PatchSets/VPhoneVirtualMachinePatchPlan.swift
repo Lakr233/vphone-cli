@@ -70,10 +70,10 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         enabledPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
             container.decode([String].self, forKey: .enabledPatches),
         )
-        notApplicablePatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        notApplicablePatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .notApplicablePatches) ?? [],
         )
-        unplacedPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        unplacedPatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .unplacedPatches) ?? [],
         )
         iOSBaseVersion = try container.decodeIfPresent(String.self, forKey: .iOSBaseVersion)
