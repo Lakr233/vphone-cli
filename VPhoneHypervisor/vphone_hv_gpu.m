@@ -25,6 +25,7 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
 @interface PGDeviceDescriptor (VPhonePGPrivate)
 @property (nonatomic, retain, nullable) PGMemoryMapDescriptor *memoryMapDescriptor;
 @property (nonatomic) BOOL usingIOSurfaceMapper;
+@property (nonatomic, copy, nullable) NSString *cachePath;
 @end
 @interface PGIOSurfaceHostDeviceDescriptor : NSObject
 @property (nonatomic) uint64_t mmioLength;
@@ -198,6 +199,14 @@ bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framew
     return found;
 }
 
+bool vphone_pg_set_cache_path(PGDeviceDescriptor *descriptor, const char *cache_path) {
+    if (!descriptor || !cache_path || !cache_path[0]) return false;
+    NSString *path = [NSString stringWithUTF8String:cache_path];
+    if (!path.length || ![descriptor respondsToSelector:@selector(setCachePath:)]) return false;
+    descriptor.cachePath = path;
+    return true;
+}
+
 #if defined(__aarch64__)
 /* The guest kernel's graphics, and all of them without the service, run in-process: with
  * PGMemoryMapDescriptor, _PGDevice creates PGLocalTask instances. On macOS 26.x, PGLocalTask implements
@@ -257,6 +266,7 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
 static vphone_pg_bridge_t *vphone_pg_create_internal(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
     uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
+    const char *shader_cache_path,
     vphone_spi_fn spi_cb, void *spi_ctx,
     const char *pg_restore_path, const char *iosfc_restore_path) {
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
@@ -311,6 +321,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
         PGDeviceDescriptor *devDesc = [[PGDeviceDescriptor alloc] init];
         devDesc.device = mtl; devDesc.mmioLength = VPHONE_PG_MMIO_SIZE; devDesc.displayPortCount = 1;
         vphone_pg_use_task_service(devDesc, [NSBundle bundleForClass:PGDeviceDescriptor.class].bundlePath);
+        vphone_pg_set_cache_path(devDesc, shader_cache_path);
         if ([devDesc respondsToSelector:@selector(setMemoryMapDescriptor:)]) devDesc.memoryMapDescriptor = mmapDesc;
         if ([devDesc respondsToSelector:@selector(setUsingIOSurfaceMapper:)])
             devDesc.usingIOSurfaceMapper = (obj->_iosfcDevice != nil);
@@ -420,7 +431,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
 
 vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                      uint32_t width, uint32_t height, vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, 2U, 60U, spi_cb, spi_ctx);
+    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, 2U, 60U, NULL, spi_cb, spi_ctx);
 }
 
 void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
@@ -531,17 +542,21 @@ void *vphone_pg_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
 
 vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                         uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
+                                        const char *shader_cache_path,
                                         vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz, spi_cb, spi_ctx, NULL, NULL);
+    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz,
+                                     shader_cache_path, spi_cb, spi_ctx, NULL, NULL);
 }
 
 vphone_pg_bridge_t *vphone_pg_create_restore(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
     uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
+    const char *shader_cache_path,
     vphone_spi_fn spi_cb, void *spi_ctx,
     const char *pg_path, const char *iosfc_path) {
     return vphone_pg_create_internal(
-        ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz, spi_cb, spi_ctx, pg_path, iosfc_path
+        ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz,
+        shader_cache_path, spi_cb, spi_ctx, pg_path, iosfc_path
     );
 }
 

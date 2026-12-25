@@ -186,6 +186,7 @@ void vphone_hv_pg_unlock(void);
 struct vphone_pg_bridge *vphone_pg_create_restore(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
     uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
+    const char *shader_cache_path,
     void (*spi_cb)(uint32_t, bool, void *), void *spi_ctx,
     const char *pg_path, const char *iosfc_path);
 

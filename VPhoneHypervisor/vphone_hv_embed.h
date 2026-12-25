@@ -94,6 +94,7 @@ typedef struct vphone_hv_config {
      * disk.img clonefile/staging. */
     bool     external_disk_snapshot;
     uint32_t screen_refresh_hz; /* Rate of the display mode, which the guest draws at (0 = 60) */
+    const char *shader_cache_path; /* Optional host cache directory for ParavirtualizedGraphics (NULL = disabled) */
 } vphone_hv_config_t;
 
 /* Lifecycle */

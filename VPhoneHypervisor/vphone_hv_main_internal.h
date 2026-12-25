@@ -105,7 +105,8 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_vsock_sock, *vphone_hv_g_camera_sock, *vphone_hv_g_usb_sock, *vphone_hv_g_usbmuxd_sock,
                   *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
                   *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
-                  *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
+                  *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir,
+                  *vphone_hv_g_shader_cache_path;
 extern _Atomic int vphone_hv_g_fast_nopac_armed;
 extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
 extern _Atomic uint32_t vphone_hv_g_saved_q0_off; /* 0: not looked for yet, UINT32_MAX: not found */

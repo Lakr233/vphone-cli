@@ -356,32 +356,40 @@ extension VPhoneVirtualMachine {
         }
         unlinkControlSocket()
         unlinkGuestSockets()
-        finishShaderCache()
         if code == 0 {
             print("[vphone] Guest stopped\(reason.map { " (\($0))" } ?? "")")
         } else {
             print("[vphone] Stopped with error (code \(code))\(reason.map { ": \($0)" } ?? "")")
         }
         let status = code == 0 ? EXIT_SUCCESS : EXIT_FAILURE
-        guard hypervisorBackend.hasRemoteDisk else { exit(status) }
+        guard hypervisorBackend.hasRemoteDisk else {
+            finishShaderCache()
+            exit(status)
+        }
         // Exiting now would drop the writes the guest was told are done and
         // the server has not confirmed. Closing the disk sends them, and
         // happens on the main thread because this one is the guest's vCPU,
         // which the teardown joins.
         let backend = hypervisorBackend
+        let shaderCache = shaderCache
         DispatchQueue.main.async {
             print("[vphone] Writing back the remote disk")
             backend.destroy()
+            Self.finishShaderCache(shaderCache, releaseLock: true)
             exit(VPhoneHypervisorBackend.lostDiskWrites() ? VPhoneHypervisorBackend.lostDiskWritesExitCode : status)
         }
     }
 
     nonisolated func finishShaderCache(releaseLock: Bool = false) {
-        guard let shaderCache else { return }
-        do { try shaderCache.checkpoint() }
+        Self.finishShaderCache(shaderCache, releaseLock: releaseLock)
+    }
+
+    nonisolated static func finishShaderCache(_ session: VPhoneShaderCache.Session?, releaseLock: Bool = false) {
+        guard let session else { return }
+        do { try session.checkpoint() }
         catch { print("[vphone] Cannot save shader cache: \(error)") }
         if releaseLock {
-            shaderCache.close()
+            session.close()
         }
     }
 }

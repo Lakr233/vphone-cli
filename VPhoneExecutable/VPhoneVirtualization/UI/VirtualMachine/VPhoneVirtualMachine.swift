@@ -343,6 +343,7 @@ class VPhoneVirtualMachine: NSObject {
             usbmuxdSockPath: VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path,
             balloonEnabled: balloonActive,
             balloonFloorBytes: balloonFloorBytes,
+            shaderCachePath: shaderCache?.workingURL.path,
             headless: options.headless,
             onExit: { code, reason in
                 if let owner = forwarder.get() {
@@ -448,13 +449,15 @@ class VPhoneVirtualMachine: NSObject {
     /// Cancel host devices before another VM takes over or the process terminates.
     func stopHostDevices() {
         stopBalloonMonitoring()
-        finishShaderCache(releaseLock: true)
         userspaceNetwork?.stop()
         userspaceNetwork = nil
         exitForwarder.clear()
         hypervisorRebootHandler.withLock { $0 = nil }
         suppressExitCallback.withLock { $0 = true }
+        // Destroy the Hypervisor session (and PGDevice) before snapshotting
+        // and releasing the shader-cache lock so GPU tasks flush first.
         hypervisorBackend.destroy()
+        finishShaderCache(releaseLock: true)
     }
 
     /// Stops the session intentionally without triggering the process-exit
