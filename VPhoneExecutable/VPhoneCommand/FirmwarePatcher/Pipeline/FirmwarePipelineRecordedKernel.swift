@@ -6,13 +6,15 @@
 // selection since.
 
 import Foundation
+import VPhoneCoreKit
 import VPhonePatchKit
 
 public extension FirmwarePipeline {
-    /// The kernel patches this VM's owner switched on or off since `recorded`.
+    /// The kernel patches this VM's owner switched on or off since `recorded`, and the
+    /// external sets they removed.
     ///
     /// Only the kernel's: no other patch changes the kernelcache, and releases rename and
-    /// add those of the guest.
+    /// add those of the guest. What an external set changed is not known here.
     func kernelPatchesSwitched(since recorded: VPhoneVirtualMachinePatchPlan) throws -> Set<String> {
         let plan = try resolveKernelPlan(
             iOSBase: VPhoneVersion(recorded.iOSBaseVersion), cloudOS: VPhoneVersion(recorded.cloudOSVersion),
@@ -22,6 +24,25 @@ public extension FirmwarePipeline {
         }
         // Of every set: the preset now may no longer have the one a recorded patch is in.
         let kernel = FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }.map(\.identifier)
+        let sets = Set(FirmwarePatchSetCatalog.bundled.map(\.identifier)).union(plan.patchSets.map(\.identifier))
         return plan.enabled.symmetricDifference(recorded.selectedPatches).intersection(kernel)
+            .union(Set(recorded.patchSets).subtracting(sets))
+    }
+
+    /// Whether `fw patch` wrote the kernelcache at `path` of the restore tree `tree`. It
+    /// puts the original aside before it writes, and `fw prepare` removes the originals
+    /// with the tree they belong to, but not the plan of the last run.
+    static func hasPatchedKernelcache(_ path: String, tree: String, in machine: VPhoneConfinedDirectory) -> Bool {
+        (try? machine.isRegularFile("\(originalsDirectoryName)/\(tree)/\(path)")) == true
+    }
+}
+
+public extension VPhoneVirtualMachinePatchPlan {
+    /// The kernel patches the run of this plan did not write. Up to 3.4.5 these include
+    /// patches the kernel has no use for.
+    var unwrittenKernelPatches: [FirmwarePatchMiss] {
+        FirmwarePatchSetCatalog.allDeclarations
+            .filter { $0.target == .firmware(.kernelcache) && unplacedPatches.contains($0.identifier) }
+            .map { FirmwarePatchMiss($0, reason: FirmwarePatchMiss.notWrittenByLastRun) }
     }
 }

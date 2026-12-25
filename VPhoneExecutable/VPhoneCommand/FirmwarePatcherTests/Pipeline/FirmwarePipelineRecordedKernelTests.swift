@@ -1,11 +1,12 @@
 // FirmwarePipelineRecordedKernelTests.swift — When the kernelcache of the last `fw patch` may stand in.
 //
-// The plans are what 3.4.4 recorded for its `standard` preset, with names that were
-// merged or withdrawn since.
+// The plans are what 3.4.4 and 3.4.5 recorded for their `standard` preset, with names
+// that were merged or withdrawn since.
 
 @testable import FirmwarePatcher
 import Foundation
 import Testing
+import VPhoneCoreKit
 import VPhonePatchKit
 
 @Suite("The recorded kernelcache")
@@ -33,9 +34,22 @@ struct FirmwarePipelineRecordedKernelTests {
 
     private static let iOS26 = everyGuest.union([FirmwarePatchSetCatalog.paravirtUserClientsPatch])
 
-    private static func plan(_ enabled: Set<String>, iOS: String, cloudOS: String) throws -> VPhoneVirtualMachinePatchPlan {
+    /// What 3.4.5 could not place on cloudOS 27.2, most of it because that kernel has it.
+    private static let unplacedOn272 = names("kernel-boot-", """
+    amfi_execve container_manager_upcall_force_success di2 fpfs_scoped_open iomfb_swapend post_validation_unsigned
+    """).union(["kernel-cfw-aks_unlock_bag", "kernel-cfw-display_promotion"])
+
+    private static let bundledSets = names("com.vphone.patchset.", """
+    bootchain kernel.base kernel.cfw kernel.hypervisor kernel.frida research.board devicetree guest.system guest.display
+    guest.identity
+    """)
+
+    private static func plan(
+        _ enabled: Set<String>, iOS: String, cloudOS: String, patchSets: Set<String> = bundledSets,
+    ) throws -> VPhoneVirtualMachinePatchPlan {
         let recorded: [String: Any] = [
-            "Preset": "standard", "EnabledPatches": enabled.sorted(), "UnplacedPatches": [String](),
+            "Preset": "standard", "PatchSets": patchSets.sorted(), "EnabledPatches": enabled.sorted(),
+            "UnplacedPatches": cloudOS == "27.2" ? unplacedOn272.sorted() : [],
             "NotApplicablePatches": iOS.hasPrefix("27") ? ["kernel-boot-arm64e_x1"] : [],
             "IOSBaseVersion": iOS, "CloudOSVersion": cloudOS,
         ]
@@ -75,6 +89,41 @@ struct FirmwarePipelineRecordedKernelTests {
         #expect(try Self.pipeline().kernelPatchesSwitched(since: plan) == [identifier])
         // And off all along is none.
         #expect(try Self.pipeline(blocked: [identifier]).kernelPatchesSwitched(since: plan) == [])
+    }
+
+    /// It may have patched the kernel, and its names are not in the catalogue.
+    @Test func `an external set removed since is a change`() throws {
+        let plan = try Self.plan(Self.iOS27, iOS: "27.3.1", cloudOS: "27.2", patchSets: Self.bundledSets.union(["org.example.kernel"]))
+        #expect(try Self.pipeline().kernelPatchesSwitched(since: plan) == ["org.example.kernel"])
+    }
+
+    @Test func `what an older release could not place is named, and blamed on no finder`() throws {
+        let plan = try Self.plan(Self.iOS27, iOS: "27.3.1", cloudOS: "27.2")
+        let misses = plan.unwrittenKernelPatches
+        #expect(Set(misses.map(\.identifier)) == Set(FirmwarePatchSetCatalog.currentExcludedIdentifiers(Self.unplacedOn272.sorted())))
+        #expect(misses.contains { $0.identifier == "kernel-boot-di2" })
+        #expect(plan.placedPatches.isDisjoint(with: misses.map(\.identifier)))
+        let summary = try #require(FirmwarePatchMiss.summary(misses))
+        #expect(!summary.contains("finder needs a repair"))
+    }
+
+    /// `fw prepare` leaves the plan of the last run beside a new tree nothing patched.
+    @Test func `without the original aside the kernelcache is not a patched one`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-recorded-kernel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kernel = "kernelcache.research.vresearch101", tree = "iPhone17,3_27.3.1_24C101_Restore"
+        func write(_ folder: String) throws {
+            let folder = root.appending(path: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appending(path: kernel))
+        }
+        try write(tree)
+        let machine = try VPhoneConfinedDirectory(root: root.path)
+        #expect(!FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
+        try write("FirmwareOriginals/iPhone17,3_27.2_24B5084a_Restore")
+        #expect(!FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
+        try write("FirmwareOriginals/\(tree)")
+        #expect(FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
     }
 
     @Test func `a patch of the guest half does not change the kernelcache`() throws {

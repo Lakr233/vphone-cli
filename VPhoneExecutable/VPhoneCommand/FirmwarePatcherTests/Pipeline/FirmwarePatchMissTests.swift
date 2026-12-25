@@ -267,6 +267,16 @@ struct FirmwarePatchMissTests {
         }
     }
 
+    /// `cfw update-kernel` with the kernelcache of an earlier run.
+    @Test func `what an earlier run did not write is no fault of a finder`() throws {
+        let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == Self.bootArgs })
+        let older = FirmwarePatchMiss(declaration, reason: FirmwarePatchMiss.notWrittenByLastRun)
+        let summary = try #require(FirmwarePatchMiss.summary([older]))
+        #expect(summary.contains(Self.bootArgs) && summary.contains("last `fw patch`"))
+        #expect(!summary.contains("finder needs a repair"))
+        #expect(FirmwarePatchMiss.summary([older, FirmwarePatchMiss(declaration)])?.contains("finder needs a repair") == true)
+    }
+
     @Test func `a record and a fact from applying settle their patches`() throws {
         let (applied, records) = try patch(
             selected: [Self.serialLabel, Self.bootArgs], written: [Self.serialLabel], late: .init(written: [Self.bootArgs]),

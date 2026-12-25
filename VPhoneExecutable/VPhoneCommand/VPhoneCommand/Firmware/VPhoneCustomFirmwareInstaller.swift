@@ -1254,21 +1254,25 @@ struct VPhoneCustomFirmwareInstaller {
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
         // The restore tree's kernelcache was patched by `fw patch` running as
-        // the user.
-        func fromRestoreTree() -> PatchedKernelcache? {
+        // the user. After `fw prepare` alone it is as Apple ships it.
+        func fromRestoreTree() throws -> PatchedKernelcache? {
             guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
                   let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
                   let data = try? restore.readData(path)
             else { return nil }
+            let tree = try URL(fileURLWithPath: restore.path).lastPathComponent
+            guard FirmwarePipeline.hasPatchedKernelcache(path, tree: tree, in: bundleDirectory) else {
+                throw ValidationError(
+                    "The kernelcache in \(tree) is not patched: `fw patch` keeps the original of each file it patches, and there is none of this one. "
+                        + "Run `fw patch`, then update the kernel again.",
+                )
+            }
             print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
-            let unplaced = Set(recordedPlan?.unplacedPatches ?? [])
             return PatchedKernelcache(
                 payload: data,
                 enabledKernelPatches: recordedPlan?.placedPatches ?? [],
                 notApplicable: Set(recordedPlan?.notApplicablePatches ?? []),
-                misses: FirmwarePatchSetCatalog.allDeclarations
-                    .filter { $0.target == .firmware(.kernelcache) && unplaced.contains($0.identifier) }
-                    .map { FirmwarePatchMiss($0) },
+                misses: recordedPlan?.unwrittenKernelPatches ?? [],
             )
         }
         if let preset = VPhonePatchPresetStore.preset(
@@ -1302,10 +1306,10 @@ struct VPhoneCustomFirmwareInstaller {
                 // The tree holds the kernel of the last `fw patch`. It stands in
                 // while the owner has not switched a kernel patch since.
                 if let recordedPlan, try pipeline.kernelPatchesSwitched(since: recordedPlan).isEmpty,
-                   let patched = fromRestoreTree()
+                   let patched = try? fromRestoreTree()
                 {
                     print("  [!] The kernelcache mix could not be built: \(error)")
-                    print("  [!] The kernelcache of the last `fw patch` lacks what this version corrected in the kernel patches. Update the kernel again once the mix can be built.")
+                    print("  [!] The kernelcache of the last `fw patch` may lack what this version corrected in the kernel patches. Update the kernel again once the mix can be built.")
                     return patched
                 }
                 throw mixFailure(error)
@@ -1323,7 +1327,7 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
         // No originals, or an external-set preset.
-        if let patched = fromRestoreTree() {
+        if let patched = try fromRestoreTree() {
             return patched
         }
         throw ValidationError(
