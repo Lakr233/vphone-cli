@@ -101,8 +101,9 @@ and rollback rules are in the [patch comparison](../../0_binary_patch_comparison
 
 The 2026-11-10 port resolves actual shared selector-stub calls and both indexed
 and split byte-state accesses on iOS 27.1 (24A94425). These renderer repairs
-now admit iOS userlands by binary capability while retaining the cloudOS 26.4
-driver-transport gate. The installer probes the renderer before writes and
+now admit iOS userlands by binary capability; the installed GPU driver
+[decides whether they are needed](../../0_binary_patch_comparison/opengl-es.md#the-driver-decides-2026-12-25).
+The installer probes the renderer before writes and
 keeps an unavailable installed GPU/compiler group intact. Real iOS 26 and 27
 updates apply every selected repair. The newer guest corpus passes depth
 224/224, ES1/2/3 points 35/35, restart 12/12, IDs 24/24 and native Metal

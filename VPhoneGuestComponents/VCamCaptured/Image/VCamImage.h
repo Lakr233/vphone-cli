@@ -82,13 +82,6 @@ int vcc_patch_two_nops(uintptr_t pc);
 // success, 0 when the word does not match or the page cannot be written.
 int vcc_patch_word(uintptr_t pc, uint32_t expected_word, uint32_t new_word);
 
-// Rewrites every `needle` word in __text to `replacement`. Returns the
-// number of words patched.
-unsigned vcc_scan_and_patch(const vcc_image_t *img,
-                            uint32_t needle,
-                            uint32_t replacement,
-                            const char *what);
-
 #pragma GCC visibility pop
 
 #endif

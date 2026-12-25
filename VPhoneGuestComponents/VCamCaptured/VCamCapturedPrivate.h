@@ -65,7 +65,7 @@ void vcc_install_still_coord_node_observation(void);
 void vcc_install_still_pipeline_observation(void);
 void vcc_install_pipelines_addStill_observation(void);
 void vcc_install_parsed_cfg_observation(void);
-void vcc_install_csp_requires_master_clock_hook(void);
+void vcc_install_clock_check_skip(void);
 void vcc_install_session_init_capture(void);
 void vcc_construct_still_sink(void);
 void vcc_drive_still_sink_once(void);
