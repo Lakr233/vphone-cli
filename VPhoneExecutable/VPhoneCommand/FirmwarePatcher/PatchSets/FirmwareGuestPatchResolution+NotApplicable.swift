@@ -4,7 +4,7 @@
 // this guest does not have. The guest half of an install skips such a patch and
 // records it as not applicable; without that it would stay pending, and no
 // environment update could clear it. A patch that should have gone in and did
-// not is never among these.
+// not is never among these: it is missed.
 
 import VPhoneCoreKit
 import VPhonePatchKit
@@ -31,15 +31,25 @@ public extension FirmwareGuestPatchResolution {
         FirmwareGuestSystemPatchSet.foldDisplay,
     ]
 
+    /// A guest whose developer image needs the native Cryptex class and that
+    /// can load the arm64e cryptexd library: a HomePod, a Vision Pro, or an
+    /// Apple TV other than the HD.
+    static func takesStagedDeveloperImage(_ device: VPhoneGuestDevice) -> Bool {
+        [.homePod, .vision].contains(device.family) || (device.family == .appleTV && !device.hasPlainArm64Userland)
+    }
+
     /// Patches for other models than `device`.
     ///
     /// A guest whose board tree could not be recovered is not covered here: its
-    /// repair is missing, and drift should keep saying so.
+    /// repair is missed.
     static func patchesForOtherDevices(than device: VPhoneGuestDevice) -> Set<String> {
         var result = Set<String>()
         // An iPhone XS Max is not presented as its own board.
         if !device.presentsBoard {
             result.insert(FirmwareGuestSystemPatchSet.prebootBoardAudio)
+        } else {
+            // Its device tree already names the model.
+            result.insert(FirmwareGuestIdentityPatchSet.prebootDeviceTreeIdentity)
         }
         if device.family != .iPhone {
             result.insert(FirmwareGuestSystemPatchSet.prebootIPhoneProduct)
@@ -49,7 +59,13 @@ public extension FirmwareGuestPatchResolution {
             result.insert(FirmwareGuestSystemPatchSet.prebootVirtualUSBDriverKit)
         }
         if device.family != .homePod {
-            result.insert(FirmwareGuestSystemPatchSet.homePodAudioProduct)
+            result.formUnion([FirmwareGuestSystemPatchSet.homePodAudioProduct, FirmwareGuestSystemPatchSet.homePodOTAUserland])
+        }
+        if !device.usesTVOS || device.family == .homePod {
+            result.insert(FirmwareGuestSystemPatchSet.tvOTAUserland)
+        }
+        if !takesStagedDeveloperImage(device) {
+            result.insert(FirmwareGuestSystemPatchSet.homePodCryptexClass)
         }
         if !isFoldable(device) {
             result.formUnion(foldablePatches)
@@ -74,6 +90,7 @@ public extension FirmwareGuestPatchResolution {
         return [
             "system-campo-cfw-entitlements": "Applications/Campo.app/Campo",
             "system-debugserver-cfw-install": CustomFirmwareDebugserver.guestPath,
+            FirmwareGuestSystemPatchSet.tvSetupDisplayLookup: "Applications/SetupBackground.app/SetupBackground",
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerRouteThrows: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioMuteSetThrow: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerProtectionGate: virtualAudio,
@@ -92,22 +109,29 @@ public extension FirmwareGuestPatchResolution {
         return result
     }
 
-    /// Of the GLES patches an install skipped, the ones it skipped because this
-    /// guest's binaries have an unsupported layout: `unavailable`, and what
-    /// cannot go in without it. One left out for a missing choice stays pending.
-    static func unsupportedGLESPatches(skipped: Set<String>, unavailable: Set<String>) -> Set<String> {
-        var result = unavailable
-        if !unavailable.isDisjoint(with: [
-            FirmwareGuestSystemPatchSet.paravirtGPUCompilerCache, FirmwareGuestSystemPatchSet.metalCacheReuseKey,
-        ]) {
-            result.formUnion([
-                FirmwareGuestSystemPatchSet.paravirtGPUCompilerCache, FirmwareGuestSystemPatchSet.glesDepthClip,
-                FirmwareGuestSystemPatchSet.metalCacheReuse,
-            ])
-        }
-        if !unavailable.isDisjoint(with: glesPrimitiveRestartDependencies) {
-            result.insert(FirmwareGuestSystemPatchSet.glesPrimitiveRestart)
-        }
-        return result.intersection(skipped)
+    /// Why an install left out each of the selected GLES patches in `policy`:
+    /// its own finder failed (`unavailable`, with the reason), or a patch it only
+    /// works together with is missed or off.
+    static func glesMissReasons(
+        policy: GLESUpdatePolicy, enabled: Set<String>, unavailable: [String: String],
+    ) -> [String: String] {
+        let cause = unavailable.isEmpty
+            ? "a patch it depends on is off or its GPU driver is not installed"
+            : "left out together with \(unavailable.keys.sorted().joined(separator: ", "))"
+        let left = policy.skipped.union(policy.preserved).intersection(enabled)
+        return Dictionary(uniqueKeysWithValues: left.map { ($0, unavailable[$0] ?? cause) })
+    }
+
+    /// The selected guest patches this install missed: neither live in the guest
+    /// nor covered by a fact that says the guest does not need them.
+    static func missedPatches(
+        enabled: Set<String>, live: Set<String>, notApplicable: Set<String>, reasons: [String: String],
+    ) -> [FirmwarePatchMiss] {
+        FirmwarePatchSetCatalog.allDeclarations
+            .filter {
+                !$0.target.isBootChain && enabled.contains($0.identifier)
+                    && !live.contains($0.identifier) && !notApplicable.contains($0.identifier)
+            }
+            .map { FirmwarePatchMiss($0, reason: reasons[$0.identifier] ?? "no step of this install applied it") }
     }
 }

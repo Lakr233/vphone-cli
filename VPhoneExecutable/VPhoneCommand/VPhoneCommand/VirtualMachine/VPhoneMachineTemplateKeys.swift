@@ -423,6 +423,7 @@ enum VPhoneMachineTemplateKeys {
             planned: planned,
             applied: applied,
             notApplicable: notApplicable,
+            missed: Set(receipt?.parts.values.flatMap(\.missed) ?? []),
             standIns: FirmwareGuestSystemPatchSet.prebootRepairs,
             restoredCustomisedSystem: restoredCustomisedSystem,
             part: VPhoneVirtualMachinePatchReceipt.part(for:),
@@ -448,6 +449,7 @@ enum VPhoneMachineTemplateKeys {
             planned: planned,
             applied: applied,
             notApplicable: notApplicable,
+            missed: Set(receipt?.parts.values.flatMap(\.missed) ?? []),
             standIns: FirmwareGuestSystemPatchSet.prebootRepairs,
             part: VPhoneVirtualMachinePatchReceipt.part(for:),
         )

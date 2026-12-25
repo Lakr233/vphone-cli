@@ -20,6 +20,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
     public static let x1ExceptionPort = "kernel-boot-x1_exception_port"
     public static let image4Cryptex1VMA2 = "kernel-cfw-image4_cryptex1_vma2"
     public static let virtioANEChunking = "kernel-cfw-virtio_ane_chunking"
+    public static let sharedRegionSize = "kernel-boot-shared_region_size"
 
     /// Only applies to an iOS 27 userland.
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
@@ -155,7 +156,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
-                identifier: "kernel-boot-shared_region_size",
+                identifier: sharedRegionSize,
                 title: "Shared region size",
                 summary: "Widens the arm64 shared region from 6 GiB to 7 GiB so an iOS 27 cache spans it.",
                 target: .firmware(.kernelcache),

@@ -15,7 +15,7 @@ import VPhoneCoreKit
 import VPhonePatchKit
 
 /// Patcher for DeviceTree payloads.
-public final class DeviceTreePatcher: BufferedPatcher {
+public final class DeviceTreePatcher: BufferedPatcher, PatchOutcomeReporting {
     public let component = "devicetree"
     public let verbose: Bool
 
@@ -44,6 +44,10 @@ public final class DeviceTreePatcher: BufferedPatcher {
 
     let buffer: BinaryBuffer
     var patches: [PatchRecord] = []
+    /// A node or property that is missing throws, so a selected patch without a
+    /// record found its result there already, or is not for this guest or tree.
+    var patchesInPlace: Set<String> = []
+    var patchesNotNeeded: [String: String] = [:]
     var rebuiltData: Data?
 
     // MARK: - Device Tree Structures
@@ -375,6 +379,9 @@ public final class DeviceTreePatcher: BufferedPatcher {
         // identity.
         let presentsGuest = device.presentsBoard && role == .installed
         if presentsGuest {
+            for patch in patchesToApply where !Self.deviceNeutralPatches.contains(patch.patchID) {
+                patchesNotNeeded[patch.patchID] = "the tree presents the guest's own board"
+            }
             patchesToApply.removeAll { !Self.deviceNeutralPatches.contains($0.patchID) }
         }
         // SE 3 is the first supported iPhone with a Home button. Use its
@@ -472,6 +479,10 @@ public final class DeviceTreePatcher: BufferedPatcher {
 
         if presentsGuest {
             try applyGuestEdits(root: root)
+        } else {
+            for identifier in Self.boardPatches {
+                patchesNotNeeded[identifier] = "the tree does not present another board"
+            }
         }
         try applyVirtualUSBDriverKit(root: root)
         // After the board edits, which remove a placeholder the board has too.
@@ -513,6 +524,7 @@ public final class DeviceTreePatcher: BufferedPatcher {
                 if verbose {
                     print("  -      : /\(patch.parentPath.joined(separator: "/"))/\(patch.nodeName) already present, skipping  [\(patch.patchID)]")
                 }
+                patchesInPlace.insert(patch.patchID)
                 return
             }
         }

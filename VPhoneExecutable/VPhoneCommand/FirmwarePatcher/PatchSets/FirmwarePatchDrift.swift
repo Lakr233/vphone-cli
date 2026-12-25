@@ -124,6 +124,9 @@ public enum FirmwarePatchDrift {
         /// Whether the receipt says that this guest has no use for it: neither
         /// live nor pending, on or off.
         public let notApplicable: Bool
+        /// Whether the selection wants it and the last run could not put it in.
+        /// No step the owner can run would change that, so it is not pending.
+        public let missed: Bool
         /// Whether the guest's restore installed a customised system, which
         /// changes what delivers a kernelcache patch.
         public let restoredCustomisedSystem: Bool
@@ -138,7 +141,7 @@ public enum FirmwarePatchDrift {
         /// Whether the wanted state still has to reach the guest. Nil when
         /// nothing records what the guest has.
         public var isPending: Bool? {
-            notApplicable ? false : reference.map { $0 != wanted }
+            notApplicable || missed ? false : reference.map { $0 != wanted }
         }
 
         public var delivery: FirmwarePatchDelivery {
@@ -153,6 +156,7 @@ public enum FirmwarePatchDrift {
     ///   - planned: The plan's enabled patches, or nil with no plan.
     ///   - applied: The receipt's patches by part, or nil with no receipt. A
     ///     part missing from it leaves its patches' `applied` nil.
+    ///   - missed: The selected patches the last run could not place.
     ///   - standIns: A patch and the patch that puts the same change into
     ///     the guest another way, such as a boot-chain DeviceTree patch and the
     ///     Preboot repair for a VM restored before it
@@ -167,6 +171,7 @@ public enum FirmwarePatchDrift {
         planned: Set<String>?,
         applied: [String: Set<String>]?,
         notApplicable: Set<String> = [],
+        missed: Set<String> = [],
         standIns: [String: String] = [:],
         restoredCustomisedSystem: Bool = false,
         part: (VPhonePatchTarget) -> String,
@@ -192,6 +197,7 @@ public enum FirmwarePatchDrift {
                 planned: planned.map { $0.contains(declaration.identifier) },
                 applied: isApplied,
                 notApplicable: isNotApplicable,
+                missed: isWanted && isApplied != true && !isNotApplicable && missed.contains(declaration.identifier),
                 restoredCustomisedSystem: restoredCustomisedSystem,
             )
         }

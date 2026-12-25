@@ -33,7 +33,7 @@
 import Foundation
 import VPhonePatchKit
 
-public final class SPTMSecondaryCPUPatcher: BufferedPatcher {
+public final class SPTMSecondaryCPUPatcher: BufferedPatcher, PatchOutcomeReporting {
     public static let patchIdentifier = "sptm-boot-secondary_cpu_throttle_tunable"
 
     public let component = "sptm"
@@ -43,6 +43,7 @@ public final class SPTMSecondaryCPUPatcher: BufferedPatcher {
     let buffer: BinaryBuffer
     let disasm = ARM64Disassembler()
     var patches: [PatchRecord] = []
+    var patchesInPlace: Set<String> = []
 
     public init(data: Data, verbose: Bool = true) {
         buffer = BinaryBuffer(data)
@@ -66,13 +67,18 @@ public final class SPTMSecondaryCPUPatcher: BufferedPatcher {
             throw PatcherError.invalidFormat("SPTM: __TEXT_EXEC,__text lies outside the image")
         }
         let code = buffer.original.subdata(in: start ..< end)
-        let sites = Self.tunableBranches(in: disasm.disassemble(code, at: text.address))
+        let instructions = disasm.disassemble(code, at: text.address)
+        let sites = Self.tunableBranches(in: instructions)
         guard sites.count <= 1 else {
             throw PatcherError.patchSiteNotFound("SPTM: \(sites.count) secondary CPU tunable branches, expected 1")
         }
         guard let site = sites.first else {
-            // An SPTM without the tunable, or one patched before.
-            log("  [.] secondary CPU throttle tunable: construct not present — skipping")
+            if Self.tunableBranches(in: instructions, patched: true).count == 1 {
+                log("  [=] secondary CPU throttle tunable: already skipped")
+                patchesInPlace.insert(Self.patchIdentifier)
+            } else {
+                log("  [-] secondary CPU throttle tunable not found")
+            }
             return []
         }
         guard gateAllows(Self.patchIdentifier) else { return [] }
@@ -117,7 +123,8 @@ public final class SPTMSecondaryCPUPatcher: BufferedPatcher {
     /// The addresses of every `b.eq` that guards the tunable: the branch a CPU
     /// whose MIDR_EL1 part number is 0 takes into a block that loads a word
     /// through a register-indexed pointer and stores it back.
-    static func tunableBranches(in instructions: [ARM64Instruction]) -> [UInt64] {
+    /// With `patched`, the nops this patch left in their place.
+    static func tunableBranches(in instructions: [ARM64Instruction], patched: Bool = false) -> [UInt64] {
         var sites: [UInt64] = []
         guard instructions.count >= 6 else { return sites }
         for index in 0 ..< instructions.count - 5 {
@@ -142,9 +149,10 @@ public final class SPTMSecondaryCPUPatcher: BufferedPatcher {
 
             let taken = instructions[index + 3]
             let skip = instructions[index + 4]
-            guard taken.mnemonic == "b.eq", taken.detail?.conditionCode == .eq,
-                  let applyTarget = Self.branchTarget(taken), applyTarget == skip.address + 4,
-                  skip.mnemonic == "b", let skipTarget = Self.branchTarget(skip), skipTarget > applyTarget
+            let applyTarget = skip.address + 4
+            let found = patched ? taken.mnemonic == "nop"
+                : taken.mnemonic == "b.eq" && taken.detail?.conditionCode == .eq && Self.branchTarget(taken) == applyTarget
+            guard found, skip.mnemonic == "b", let skipTarget = Self.branchTarget(skip), skipTarget > applyTarget
             else { continue }
 
             // The block between the two targets reads a word and writes it back

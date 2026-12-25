@@ -8,7 +8,7 @@ import Foundation
 import VPhonePatchKit
 
 /// Base class for kernel patchers providing shared infrastructure.
-open class KernelPatcherBase {
+open class KernelPatcherBase: PatchOutcomeReporting {
     // MARK: - Properties
 
     /// Mutable working buffer.
@@ -27,6 +27,13 @@ open class KernelPatcherBase {
     /// Patches that found their change already made, by an earlier patch or by
     /// Apple. They write no record, but their effect is in the kernelcache.
     public internal(set) var patchesInPlace: Set<String> = []
+
+    /// Patches with nothing to do on this kernel, each with the fact read from
+    /// it. The kernel's version is not one.
+    public internal(set) var patchesNotNeeded: [String: String] = [:]
+
+    /// Patches a version comparison kept this patcher from looking for.
+    public internal(set) var patchesUntriedByVersion: Set<String> = []
 
     /// The kernelcache after ``emit`` wrote every allowed site.
     ///

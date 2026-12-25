@@ -153,7 +153,7 @@ struct FirmwareGuestPatchNotApplicableTests {
     }
 
     @Test
-    func `An unsupported GLES layout does not stay pending, a missing choice does`() {
+    func `A GLES patch left out is missed, with the patch that caused it`() {
         let depth = FirmwareGuestSystemPatchSet.glesDepthClip
         let identity = FirmwareGuestSystemPatchSet.paravirtGPUCompilerCache
         let restart = FirmwareGuestSystemPatchSet.glesPrimitiveRestart
@@ -162,22 +162,61 @@ struct FirmwareGuestPatchNotApplicableTests {
             depth, identity, restart, vertex, "system-extensions-boot-gpu_bundle",
             FirmwareGuestSystemPatchSet.metalCacheReuse, FirmwareGuestSystemPatchSet.metalCacheReuseKey,
         ]
-        func notApplicable(enabled: Set<String>, unavailable: Set<String>) -> (skipped: Set<String>, result: Set<String>) {
+        func missed(enabled: Set<String>, unavailable: [String: String]) -> [String: String] {
             let policy = FirmwareGuestPatchResolution.glesUpdatePolicy(
-                enabled: enabled, previouslyApplied: [], unavailable: unavailable, gpuInstalled: false,
+                enabled: enabled, previouslyApplied: [], unavailable: Set(unavailable.keys), gpuInstalled: false,
             )
-            return (policy.skipped, FirmwareGuestPatchResolution.unsupportedGLESPatches(
-                skipped: policy.skipped, unavailable: unavailable,
-            ))
+            let reasons = FirmwareGuestPatchResolution.glesMissReasons(
+                policy: policy, enabled: enabled, unavailable: unavailable,
+            )
+            let misses = FirmwareGuestPatchResolution.missedPatches(
+                enabled: enabled, live: enabled.subtracting(policy.skipped), notApplicable: [], reasons: reasons,
+            )
+            return Dictionary(uniqueKeysWithValues: misses.map { ($0.identifier, $0.reason) })
         }
-        #expect(notApplicable(enabled: Set(all), unavailable: []).result == [])
-        #expect(notApplicable(enabled: Set(all), unavailable: [vertex]).result == [vertex, restart])
-        let identityMissing = notApplicable(enabled: Set(all), unavailable: [identity])
-        #expect(identityMissing.result == identityMissing.skipped)
-        #expect(identityMissing.result.isSuperset(of: [identity, depth]))
+        #expect(missed(enabled: Set(all), unavailable: [:]).isEmpty)
+        let vertexMissing = missed(enabled: Set(all), unavailable: [vertex: FirmwarePatchMiss.finderDidNotMatch])
+        #expect(Set(vertexMissing.keys) == [vertex, restart])
+        #expect(vertexMissing[vertex] == FirmwarePatchMiss.finderDidNotMatch)
+        #expect(vertexMissing[restart]?.contains(vertex) == true)
+        let identityMissing = missed(enabled: Set(all), unavailable: [identity: FirmwarePatchMiss.finderDidNotMatch])
+        #expect(Set(identityMissing.keys).isSuperset(of: [identity, depth]))
         // Without the key the compiler cache is left out, which its owner can change.
-        let noKey = notApplicable(enabled: Set(all).subtracting([FirmwareGuestSystemPatchSet.metalCacheReuseKey]), unavailable: [])
-        #expect(noKey.skipped.contains(identity))
-        #expect(noKey.result == [])
+        let noKey = missed(enabled: Set(all).subtracting([FirmwareGuestSystemPatchSet.metalCacheReuseKey]), unavailable: [:])
+        #expect(noKey[identity]?.contains("is off") == true)
+    }
+
+    // MARK: - Missed
+
+    @Test
+    func `A guest patch is missed unless it is live or not needed`() throws {
+        let wanted = Self.wanted(iOS: "27.3", cloudOS: "27.2")
+        let device = VPhoneGuestDevice.iPhone17_3
+        let notApplicable = FirmwareGuestPatchResolution.patchesForOtherDevices(than: device)
+            .union(FirmwareGuestPatchResolution.patchesOfMissingPrograms { $0 != "Applications/Campo.app/Campo" })
+        let videoFlow = FirmwareGuestSystemPatchSet.videoDecoderFlow
+        #expect(wanted.contains(videoFlow))
+        func misses(without absent: Set<String>) -> [FirmwarePatchMiss] {
+            FirmwareGuestPatchResolution.missedPatches(
+                enabled: wanted, live: wanted.subtracting(notApplicable).subtracting(absent),
+                notApplicable: notApplicable, reasons: [videoFlow: FirmwarePatchMiss.finderDidNotMatch],
+            )
+        }
+        #expect(misses(without: []).isEmpty)
+
+        let optional = misses(without: [videoFlow])
+        #expect(optional.map(\.identifier) == [videoFlow])
+        #expect(throws: Never.self) { try FirmwarePatchMiss.requireBootEssentials(optional, firmware: "") }
+        let firmware = FirmwarePatchMiss.firmware(iOS: "27.3", cloudOS: "27.2")
+        let line = try #require(optional.first).line(firmware: firmware)
+        for part in [videoFlow, "iOS 27.3 on cloudOS 27.2", FirmwarePatchMiss.finderDidNotMatch] {
+            #expect(line.contains(part))
+        }
+        #expect(FirmwarePatchMiss.summary(optional)?.contains(videoFlow) == true)
+        #expect(FirmwarePatchMiss.summary([]) == nil)
+
+        let essential = misses(without: ["dyld-boot-maxslide"])
+        #expect(essential.map(\.bootEssential) == [true])
+        #expect(throws: PatcherError.self) { try FirmwarePatchMiss.requireBootEssentials(essential, firmware: "") }
     }
 }

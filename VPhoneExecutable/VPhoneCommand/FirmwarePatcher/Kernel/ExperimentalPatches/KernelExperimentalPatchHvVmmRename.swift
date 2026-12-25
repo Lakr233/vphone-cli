@@ -109,6 +109,7 @@ extension KernelExperimentalPatcher {
         if originalHits.isEmpty, patchedHits.count == 1 {
             log("  [.] Part A: OID name already renamed at foff 0x"
                 + String(format: "%X", patchedHits[0] + 1))
+            patchesInPlace.insert("kernel-exp-hv_vmm")
             return false
         }
 

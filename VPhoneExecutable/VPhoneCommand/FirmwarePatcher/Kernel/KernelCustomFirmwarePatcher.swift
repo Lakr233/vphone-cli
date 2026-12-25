@@ -74,7 +74,22 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
     /// preserve the reference corpus.
     public var applyVirtioBalloon = false
 
+    /// The shims that make a pre-27 kernel behave like a 27 one. A version
+    /// comparison (`applyIOS27LegacyKernel`), not a finder, keeps them off a 27
+    /// kernel.
+    static let legacyKernelPatches: Set<String> = [
+        FirmwareKernelCustomFirmwarePatchSet.sharedRegionSize,
+        FirmwareKernelCustomFirmwarePatchSet.image4Cryptex1VMA2,
+        "kernel-boot-di2",
+        "kernel-boot-fpfs_scoped_open",
+        "kernel-boot-container_manager_upcall_force_success",
+        "kernel-boot-iomfb_swapend",
+    ]
+
     public func findAll() throws -> [PatchRecord] {
+        if !applyIOS27LegacyKernel {
+            patchesUntriedByVersion = Self.legacyKernelPatches
+        }
         parseMachO()
         buildADRPIndex()
         buildBLIndex()
@@ -209,6 +224,10 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
 
         // Group C
         patchCredLabelUpdateExecve()
+        // The credential label patch rewrites the same shared deny return.
+        if gate.isEnabled(Self.amfiExecvePatch), !patchesInPlace.contains(Self.amfiExecvePatch) {
+            patchAmfiExecveKillPath()
+        }
         patchHookCredLabelUpdateExecve()
         patchKcall10()
         patchSyscallmaskApplyToProc()

@@ -1,6 +1,6 @@
 ---
 name: authoring-patch-sets
-description: Declare a new firmware patch in a vphone patch set, add a patch set, or write a patch preset. Use when adding or changing a patch in FirmwarePatcher, when a patch needs a version gate, when a patch should be selectable or off by default, or when building an out-of-tree .vphonepatchset.
+description: Declare a new firmware patch in a vphone patch set, add a patch set, or write a patch preset. Use when adding or changing a patch in FirmwarePatcher, when a patch is missed on a new release, when a patch should be selectable or off by default, or when building an out-of-tree .vphonepatchset.
 ---
 
 # Authoring Patch Sets
@@ -9,6 +9,10 @@ Every patch this project applies is declared in a **patch set**, selected by a
 **preset**, and written only if the **gate** says so. A patch that exists in code
 but in no manifest still applies — it just cannot be turned off, and it prints a
 warning on every run. Declaring it is what makes it real.
+
+**The rule:** a patch is located by meaning and never by release or build. It is
+on when its site is found. A site that is not found on a new release is a fault
+of the finder, and the finder gets repaired. See [Outcomes](#outcomes).
 
 ## The Three Layers
 
@@ -43,7 +47,6 @@ in-tree sets and the shipped presets live in
        title: "What it is, in three or four words",
        summary: "What it does and why the guest needs it. One or two sentences.",
        target: .firmware(.kernelcache),
-       applicability: VPhonePatchApplicability(iOSBase: .major(27)),
        bootEssential: true,
    )
    ```
@@ -91,10 +94,35 @@ one per MACF hook, because turning one hook off is a sensible thing to want.
 **Never let one declaration read as a site of another.**
 `No patch identifier is a record-site prefix of another` fails if you do.
 
+## Outcomes
+
+Every selected patch ends each run in one of four ways:
+
+| Outcome | How the patcher says it |
+| --- | --- |
+| applied | it writes a record (guest half: the step adds the identifier to `live`) |
+| already in place | the finder recognised the finished state in the bytes: `patchesInPlace` |
+| not needed | a fact read from the firmware or the device: `patchesNotNeeded[id] = "the fact"` (guest half: `notApplicable`) |
+| missed | everything else; nothing to do for it |
+
+A miss prints `[!] MISSED <id> in <component>, iOS X on cloudOS Y: the finder did
+not match`, is repeated at the end of the command, and stays visible in
+`fw patches`. A missed boot-essential patch ends the run before the guest is
+written. The rule is `FirmwarePatchOutcome.swift`.
+
+- Program absent, other device model, a Mac that runs X1 itself: facts. A version
+  number is not one, and neither is "the finder found nothing".
+- Do not catch a not-found error to print a skip line, and do not return early
+  without a mark: say which of the four it is.
+- Mark a patch as in place or not needed only where the bytes show it. When
+  "patched before" and "shape changed" look the same, leave it missed.
+
 ## Version Gates
 
-`applicability` is the only correct way to say "this patch is for release X". It
-is a structured enum, never a string:
+**New patches must not use `applicability`, nor compare a version in a patcher or
+installer.** The type is described here because older declarations still have it;
+they are being replaced by finders. Leave it out and it is `.any`. It is a
+structured enum, never a string:
 
 ```swift
 VPhonePatchApplicability(iOSBase: .major(27))                        // every 27.x
@@ -107,19 +135,11 @@ VPhonePatchApplicability(iOSBase: .oneOf([.release(major: 26, minor: 0), .major(
 is the release supplying the kernel and boot chain. Only major and minor are
 compared, so 18.6.2 satisfies `.major(18)`.
 
-An unreadable version satisfies only `.any`. That is deliberate: a patch pinned
-to a release must not apply when nothing knows which release this is.
+An unreadable version satisfies only `.any`, and a preset cannot widen a gate:
+checking a box changes the selection, never the applicability.
 
-Two rules follow, and they are the ones people get wrong:
-
-- **A version gate is not a preference.** Use it when applying the patch
-  elsewhere would patch the wrong shapes or break the guest. Do not use it to
-  express "most people want this off" — that is what a preset's block list is
-  for.
-- **A preset cannot widen a gate.** Checking a box in the UI changes the
-  selection, never the applicability. So a patch pinned to iOS 18 is unreachable
-  on 26.x, by design. If a patch genuinely needs to be available everywhere *and*
-  off by default, give it `.any` applicability and block it in `standard`.
+A patch that would hit the wrong shape on another release needs a stricter
+finder, not a gate. One that most people want off is blocked in the preset.
 
 Do **not** add a boolean flag to `FirmwarePipeline` or a `--force-something` CLI
 flag for this. The patches behind `--frida`, `--force-exc-guard` and
@@ -234,8 +254,8 @@ A VM carries up to four patch records, each with its own writers:
 | --- | --- | --- |
 | `<vm>/PatchSelection.plist` | what the owner wants: a preset plus the boxes they changed | `fw set-patches`; `vm create` (preset only); `fw patch` (rewrites it with what it ran, `--preset` included) |
 | `<vm>/PatchPreset.plist` | the preset, when `--preset` named a file | `vm create`, `fw set-patches`, `fw patch` |
-| `<vm>/PatchPlan.plist` | what the last `fw patch` resolved | `fw patch` |
-| `<vm>/PatchReceipt.plist` | what is live in the guest, part by part | each step that puts patched bytes into the guest |
+| `<vm>/PatchPlan.plist` | what the last `fw patch` resolved, and what it missed | `fw patch` |
+| `<vm>/PatchReceipt.plist` | what is live in the guest and what was missed, part by part | each step that puts patched bytes into the guest |
 
 `fw set-patches` is how a person changes the first:
 
