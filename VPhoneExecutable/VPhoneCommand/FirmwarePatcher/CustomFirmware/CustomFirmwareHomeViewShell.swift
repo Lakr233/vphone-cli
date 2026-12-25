@@ -28,13 +28,42 @@ public enum CustomFirmwareHomeViewShell {
         ],
     ]
 
-    /// Throws when the shared cache lacks a name `feature` hooks.
-    public static func require(_ feature: String, in chunks: DyldSharedCacheChunkSet) throws {
-        let missing = try chunks.missingStrings(names[feature] ?? [])
-        guard missing.isEmpty else {
-            throw PatcherError.patchSiteNotFound(
-                "the HomeView library hooks \(missing.joined(separator: ", ")), which this shared cache does not have",
+    /// Those of `features` whose names the shared cache does not have, each
+    /// with the error that says which.
+    public static func unsupported(
+        _ features: Set<String>, in chunks: DyldSharedCacheChunkSet,
+    ) throws -> [String: PatcherError] {
+        let hooked = features.reduce(into: Set<String>()) { $0.formUnion(names[$1] ?? []) }
+        let missing = try Set(chunks.missingStrings(hooked.sorted()))
+        return features.reduce(into: [:]) { result, feature in
+            let absent = (names[feature] ?? []).filter(missing.contains)
+            guard !absent.isEmpty else { return }
+            result[feature] = .patchSiteNotFound(
+                "the HomeView library hooks \(absent.joined(separator: ", ")), which this shared cache does not have",
             )
+        }
+    }
+
+    /// Composes BreadBoard with the library for `features`, or without it when
+    /// that fails: the shell needs its service lookups to show anything, and
+    /// they do not depend on the library.
+    ///
+    /// `step` writes the program for the features it is given, none for no
+    /// library. The result is what it was written for, and why the library was
+    /// left out. An error of the program without the library is thrown.
+    public static func compose(
+        _ features: Set<String>, _ step: (_ library: Set<String>) throws -> Void,
+    ) throws -> (installed: Set<String>, failure: (any Error)?) {
+        guard !features.isEmpty else {
+            try step([])
+            return ([], nil)
+        }
+        do {
+            try step(features)
+            return (features, nil)
+        } catch {
+            try step([])
+            return ([], error)
         }
     }
 }

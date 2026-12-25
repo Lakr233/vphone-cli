@@ -186,6 +186,64 @@ struct FirmwareGuestPatchNotApplicableTests {
         #expect(noKey[identity]?.contains("is off") == true)
     }
 
+    // MARK: - Another kind of device
+
+    private static let devices: [VPhoneGuestDevice] = [
+        .iPhone17_3, .iPhone19_4, .iPad16_1, .appleTV5_3, .appleTV14_1, .homeAccessory17_1, .audioAccessory5_1, .watch7_18,
+        .realityDevice14_1,
+    ]
+
+    /// A custom preset keeps the block list of the bundle that exported it.
+    @Test(arguments: devices)
+    func `an older preset does not turn on the patches of another kind of device`(device: VPhoneGuestDevice) throws {
+        let ruled = FirmwareGuestPatchResolution.deviceRules.reduce(into: Set<String>()) { $0.formUnion($1.patches) }
+        let older = VPhonePatchPreset(
+            identifier: "older", title: "Older", summary: "Exported before the bundle knew these patches.",
+            patchSets: FirmwarePatchSetCatalog.standardPreset.patchSets,
+            selection: .block(FirmwarePatchSetCatalog.manualOnlyPatches.subtracting(ruled)),
+        )
+        let selected = try #require(FirmwareGuestPatchResolution.effectiveEnabled(
+            preset: older, planEnabled: [], iOSBaseVersion: "27.3.1", cloudOSVersion: "26.4", blocked: [], allowed: [],
+        ))
+        #expect(FirmwareGuestPatchResolution.refusal(enabled: selected, for: device) != nil)
+        let others = FirmwareGuestPatchResolution.patchesForAnotherDevice(
+            enabled: selected, device: device, preset: older, allowed: [],
+        )
+        #expect(FirmwareGuestPatchResolution.refusal(enabled: selected.subtracting(others), for: device) == nil)
+        // Not needed in the receipt, and no patch of its own is gone.
+        #expect(others.isSubset(of: FirmwareGuestPatchResolution.patchesForOtherDevices(than: device)))
+        let own = FirmwareGuestPatchResolution.deviceRules.filter { $0.serves(device) }
+            .reduce(into: Set<String>()) { $0.formUnion($1.patches) }
+        #expect(others.isDisjoint(with: own))
+
+        // One the owner named stays in and stops the install.
+        for identifier in others.sorted() {
+            let named = VPhonePatchPreset(
+                identifier: "named", title: "Named", patchSets: older.patchSets, selection: .allow([identifier]),
+            )
+            let choices: [(preset: VPhonePatchPreset, allowed: Set<String>)] = [(older, [identifier]), (named, [])]
+            for choice in choices {
+                let left = FirmwareGuestPatchResolution.patchesForAnotherDevice(
+                    enabled: selected, device: device, preset: choice.preset, allowed: choice.allowed,
+                )
+                #expect(!left.contains(identifier))
+                #expect(FirmwareGuestPatchResolution.refusal(enabled: [identifier], for: device) != nil, "\(identifier)")
+            }
+        }
+    }
+
+    @Test
+    func `every device rule names declared patches once and serves some device`() {
+        let rules = FirmwareGuestPatchResolution.deviceRules
+        let named = rules.flatMap(\.patches)
+        #expect(Set(named).count == named.count)
+        #expect(Set(named).isSubset(of: FirmwareGuestPatchResolution.guestTargetIdentifiers))
+        for rule in rules {
+            #expect(Self.devices.contains(where: rule.serves), "\(rule.patches)")
+            #expect(!Self.devices.allSatisfy(rule.serves), "\(rule.patches)")
+        }
+    }
+
     // MARK: - Missed
 
     @Test

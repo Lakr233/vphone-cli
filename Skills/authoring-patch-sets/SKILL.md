@@ -112,6 +112,11 @@ written. The rule is `FirmwarePatchOutcome.swift`.
 
 - Program absent, other device model, a Mac that runs X1 itself: facts. A version
   number is not one, and neither is "the finder found nothing".
+- A patch that only one kind of device has a use for gets an entry in
+  `FirmwareGuestPatchResolution.deviceRules`, not a check in the installer. A custom
+  preset with an older block list selects every new patch on every device.
+- Class and selector names of a shared cache are not beside its code: look them up
+  with `missingStrings`, which reads every mapping, not with `findStringVMAs`.
 - Do not catch a not-found error to print a skip line, and do not return early
   without a mark: say which of the four it is.
 - A guest finder that runs as a `cfw` verb returns `FirmwareGuestPatchOutcome`

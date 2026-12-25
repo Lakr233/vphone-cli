@@ -14,6 +14,20 @@ cloudOS would have lost them. Now:
 | `system-breadboard-exp-wired_network`, `…-widget_fallback`, `…-home_gesture` | The class and selector names that each part of the library hooks, looked up in the shared cache. One part that does not fit is a miss and leaves the others alone |
 | `dyld-exp-homeview_environment_service` | The service, its client entitlement check and both of its rejection paths. A cache without BreadBoardServices' environment service needs nothing. Still off in every preset |
 
+The names are searched in every mapping of every subcache. On 24V514 (27.2) and 24V690
+(27.3.1) all fourteen are in `.26.dyldreadonly`, a mapping without execute permission,
+and eight of them nowhere else. The first version of this check read the executable
+mappings alone and left out all three features on a cache that has everything.
+
+The service lookups do not depend on the library. When the library cannot be
+installed, because a name is missing or because BreadBoard's header has no room for
+its load command, only the features that need it are missed and the program is composed
+again with the lookups alone. Nothing of a failed attempt stays in the guest: the
+library, its policy file and the changed feature flag are taken back. BreadBoard of
+24V514 has the header of 24V669 and 24V690, 24 free bytes and an empty
+`LC_DATA_IN_CODE` before the signature, so the library fits there too. A header with
+40 free bytes after its load commands is used as it is.
+
 ## HomeView 27.3 (24V669, 2026-12-14)
 
 The native J490/J491 IPSW

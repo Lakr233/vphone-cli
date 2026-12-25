@@ -33,6 +33,10 @@ struct SyntheticDyldCache {
     var images: [Image]
     /// C strings of the first page, which belongs to no image.
     var strayStrings: [String] = []
+    /// C strings of a subcache of their own, where a real cache keeps the class
+    /// and selector names dyld looks up, and the protection of its mapping.
+    var names: [String] = []
+    var namesProtection = 1
     /// The suffix of the chunk's name.
     var architecture = "arm64e"
 
@@ -126,6 +130,26 @@ struct SyntheticDyldCache {
         try (bytes + Self.signature(of: bytes)).write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture)"))
         try Self.symbolFile(symbols, entries: entries)
             .write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture).symbols"))
+        guard !names.isEmpty else { return }
+        try Self.nameChunk(names, at: Self.base + UInt64(size), protection: namesProtection)
+            .write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture).01.dyldreadonly"))
+    }
+
+    private static func nameChunk(_ names: [String], at address: UInt64, protection: Int) -> Data {
+        var header = Data(count: 0x100)
+        func put(_ data: Data, at offset: Int) {
+            header.replaceSubrange(offset ..< offset + data.count, with: data)
+        }
+        let strings = cStrings(names)
+        put(Data("dyld_v1  arm64e".utf8), at: 0)
+        put(little(UInt32(0x80)), at: 0x10)
+        put(little(UInt32(1)), at: 0x14)
+        put(little(address), at: 0x80)
+        put(little(UInt64(strings.count)), at: 0x88)
+        put(little(UInt64(header.count)), at: 0x90)
+        put(little(UInt32(protection)), at: 0x98)
+        put(little(UInt32(protection)), at: 0x9C)
+        return header + strings
     }
 
     // MARK: - The symbols file

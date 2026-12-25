@@ -129,6 +129,7 @@ public enum CustomFirmwareInjectDylib {
     /// BreadBoard 24V669 leaves 24 bytes before __text. Reuse the empty
     /// LC_DATA_IN_CODE immediately preceding LC_CODE_SIGNATURE, so a 40-byte
     /// library command and the new signature command both fit. Never move code.
+    /// A header that has the room for both is left as it is.
     public static func prepareHomeViewHeader(_ data: inout Data) throws {
         guard data.holds(0, machHeader64Size),
               data.loadLEValue(UInt32.self, at: 0) == machMagic64 else {
@@ -138,6 +139,11 @@ public enum CustomFirmwareInjectDylib {
         let length = data.loadLEValue(UInt32.self, at: 20)
         let end = machHeader64Size + Int(length)
         let empty = end - 32
+        // The injection removes the signature command first and the signer adds
+        // it again, so the library command alone needs new room.
+        let room = dylibCommandSize
+            + (FirmwareGuestSystemPatchSet.homeViewLibrary.utf8.count & ~(pathPadding - 1)) + pathPadding
+        if data.holds(end, room), data[end ..< end + room].allSatisfy({ $0 == 0 }) { return }
         guard count >= 2, length >= 32, data.holds(empty, 32 + 24),
               data[end ..< end + 24].allSatisfy({ $0 == 0 }),
               try scanLoadCommands(in: data, headerOffset: 0, commandsOffset: machHeader64Size,
