@@ -1817,6 +1817,67 @@ enum LogicTests {
         expectEqual(sources(nil, roothide, 15), ["deb https://roothide.github.io/procursus iphoneos-arm64e/1800 main", "https://apt.owngoal.dev"])
         expectEqual(sources([["source": "https://repo.example"]], roothide, 27), ["https://repo.example"], "a managed list with entries wins")
         expectEqual(sources(nil, nil, 27), [], "no list recommends nothing")
+
+        // Irisin 5.2.0's rootless list includes third-party tweak stores; initial
+        // package installation narrows packaged lists to bootstrap + OwnGoal repos.
+        let rootless: [[String: Any]] = [
+            ["source": "deb https://apt.procurs.us 1800 main", "maximumSystemVersion": 15],
+            ["source": "deb https://apt.procurs.us 1900 main", "minimumSystemVersion": 16, "maximumSystemVersion": 16],
+            ["source": "deb https://apt.procurs.us 2000 main", "minimumSystemVersion": 17, "maximumSystemVersion": 17],
+            ["source": "deb https://apt.procurs.us 3000 main", "minimumSystemVersion": 18],
+            ["source": "https://havoc.app"],
+            ["source": "https://repo.chariz.com"],
+            ["source": "deb http://apt.thebigboss.org/repofiles/cydia stable main"],
+            ["source": "https://ellekit.space"],
+            ["source": "https://apt.owngoal.dev"],
+        ]
+        let initial = GuestBootstrapPlatform.initialPackageSources
+        expectEqual(
+            initial([], rootless, 26),
+            ["deb https://apt.procurs.us 3000 main", "https://apt.owngoal.dev"],
+            "rootless initial install keeps Procursus and OwnGoal and drops third-party stores",
+        )
+        expectEqual(
+            initial(nil, rootless, 16),
+            ["deb https://apt.procurs.us 1900 main", "https://apt.owngoal.dev"],
+            "rootless initial install respects system version bounds",
+        )
+        expectEqual(
+            initial(nil, roothide, 27),
+            ["deb https://stripe.owngoal.dev 1900 main", "https://apt.owngoal.dev"],
+            "roothide initial install keeps Stripe and OwnGoal",
+        )
+        expectEqual(
+            initial(nil, roothide, 15),
+            ["deb https://roothide.github.io/procursus iphoneos-arm64e/1800 main", "https://apt.owngoal.dev"],
+            "roothide iOS 15 keeps roothide Procursus and OwnGoal",
+        )
+        expectEqual(
+            initial([["source": "https://repo.example"]], rootless, 27),
+            ["https://repo.example"],
+            "a non-empty managed list is honoured verbatim",
+        )
+        expectEqual(
+            initial([["source": "https://repo.example", "maximumSystemVersion": 15]], rootless, 27),
+            [],
+            "a managed list out of version bounds does not fall back to packaged",
+        )
+        expectEqual(initial(nil, nil, 27), [], "no list yields no initial sources")
+
+        let isMinimal = GuestBootstrapPlatform.isMinimalBootstrapSource
+        expect(isMinimal("  deb [arch=iphoneos-arm64 signed-by=/etc/apt/trusted.gpg.d/procursus.gpg] https://apt.procurs.us 3000 main  "), "deb source with options is accepted")
+        expect(isMinimal("deb\thttps://STRIPE.OWNGOAL.DEV\t1900\tmain"), "uppercase host and tab separators are accepted")
+        expect(isMinimal("https://APT.OWNGOAL.DEV/"), "trailing slash and uppercase host are accepted")
+        expect(!isMinimal("deb-src https://apt.procurs.us 3000 main"), "deb-src is not a binary package source")
+        expect(!isMinimal("http://apt.procurs.us"), "plain HTTP is excluded")
+        expect(!isMinimal("deb http://apt.thebigboss.org/repofiles/cydia stable main"), "BigBoss is excluded")
+        expect(!isMinimal("https://havoc.app"), "Havoc is excluded")
+        expect(!isMinimal("https://repo.chariz.com"), "Chariz is excluded")
+        expect(!isMinimal("https://ellekit.space"), "ElleKit is excluded")
+        expect(!isMinimal("https://evil.example/apt.owngoal.dev"), "host match must not inspect path")
+        expect(!isMinimal("https://apt.owngoal.dev.evil.example"), "host match must not match suffix")
+        expect(!isMinimal("deb [arch=iphoneos-arm64 https://apt.procurs.us 3000 main"), "unclosed option bracket is rejected")
+        expect(!isMinimal(""), "empty source is rejected")
     }
 
     // MARK: Method dispatch
