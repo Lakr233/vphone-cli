@@ -2,6 +2,37 @@
 
 # launchd and the trust cache
 
+## The jetsam guard keeps the entries of loaded categories (2026-12-25)
+
+Same declarations, `system-launchd-boot-jetsam_panic_guard_bypass` and
+`filesystem-exp-launchd_jetsam_panic_guard`; another instruction.
+
+| | Before | After |
+| --- | --- | --- |
+| Branch | the one after `strcmp(name, "Global")`: `cbz w0` or `tbnz w0, #0` → `b` | the one into the block that formats `jetsam property category (%s) is not initialized`: `tbz w9, #2, <failure>` → `tbz w9, #2, <next entry>` |
+| Effect | launchd passes over every entry of a jetsam overlay | launchd passes over the entries of categories it has not loaded, and applies the others |
+| Function bounds | `pacibsp`, else `0x300` bytes ahead of the message | `LC_FUNCTION_STARTS` |
+
+The former site was wrong on every launchd checked (27.3.1 of iPhone, iPhone
+Duo, iPad, Apple Watch, Apple TV 4K, HomePod and HomeView, Apple TV HD 26.6.1,
+iOS 18.4). The guest stayed up, which hid it: a Developer disk image or a
+cryptex brought limits that launchd dropped without a word. A launchd that still
+carries the former edit gets Apple's branch back, or is refused. Method and site
+table:
+[`patch-launchd-jetsam`](../Patches/cfw_patch_launchd_jetsam.md).
+
+The launchd and SystemHook spawn hooks multiply a spawn's jetsam limits as
+Dopamine does. They wrote them at a fixed `0x48` in the spawn attributes. They
+now let `posix_spawnattr_setjetsam_ext` write two known values into attributes
+of their own and look those up, once in a process. When the two values are not
+there as one pair, the limits stay as they are, and
+`vphone-launchdhook-injection.log` says `jetsam-limits-not-raised-unknown-layout`.
+A limit too large to be multiplied is left alone instead of overflowing.
+
+Tests: `CustomFirmwareJetsamSyntheticTests` and, for the limits,
+`make -C VPhoneGuestComponents test-jetsam-limits`. Offline runs prove the
+site only; a guest still has to show that overlay limits apply.
+
 ## Current launchd hook (2026-09-25; isolated VM verification)
 
 `cfw install` now places `launchdhook-vphone.dylib` and a diagnostic

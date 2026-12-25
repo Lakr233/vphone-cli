@@ -928,8 +928,17 @@ test-backboard-wirelessperception:
 		-o $(OUT)/BackboardWirelessPerceptionTests Tests/BackboardWirelessPerceptionTests.c
 	@$(OUT)/BackboardWirelessPerceptionTests
 
+.PHONY: test-jetsam-limits
+test-jetsam-limits:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror -Wno-unused-function \
+		-fsanitize=address,undefined \
+		-o $(OUT)/JetsamLimitsTests Tests/JetsamLimitsTests.c
+	@$(OUT)/JetsamLimitsTests
+
+# The launchd hook's tests: CI names this target.
 .PHONY: test-boot-root
-test-boot-root:
+test-boot-root: test-jetsam-limits
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror \
 		-o $(OUT)/BootRootTests Tests/BootRootTests.c
