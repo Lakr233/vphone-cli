@@ -152,6 +152,12 @@ patches still have to find their own sites as before.
 
 All six repairs are needed on each of these four drivers.
 
+In an iPhone17,3 guest with iOS 27.3.1 on cloudOS 27.2, a reproducer that reads
+its pixels back drew 16 of 64 heap-indexed meshes and no indexed strip before
+the update, and was aborted in `glReadPixels`. After it all 64 are there, and
+strips with and without restart, points, vertex and instance IDs, and the
+orientation of a drawable and of a blit are right. Not run in a guest: iOS 18.
+
 ## Native GLES follow-up (2026-11-02)
 
 Rows 31–34 are selected by `standard` across iOS userland versions. Until
