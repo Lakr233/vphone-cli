@@ -118,26 +118,38 @@ struct DyldSharedCacheGLESPrimitiveRestartTests {
                 (Patcher.symbolName, entry), (Patcher.stateSymbol, stateFixture()),
             ], hasTextSegment: true)])
         }
-        func patch(_ directory: URL, dryRun: Bool, lowersFirst: Bool = false) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
+        func patch(_ directory: URL, dryRun: Bool, lowersFirst: Bool) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
             try Patcher.patch(chunksDirectory: directory, dryRun: dryRun, lowersFirst: lowersFirst, log: nil)
+        }
+        func refusal(_ directory: URL, dryRun: Bool, lowersFirst: Bool) -> String? {
+            do {
+                _ = try patch(directory, dryRun: dryRun, lowersFirst: lowersFirst)
+                return nil
+            } catch PatcherError.patchSiteNotFound(let reason) {
+                return reason
+            } catch {
+                Issue.record(error)
+                return nil
+            }
         }
         try cache(entry: signing + entryFixture().dropFirst(4)).withDirectory { directory in
             // Nothing lowers the cache: on a Mac that runs arm64e.x1 itself, or
             // with that patch off.
-            #expect {
-                _ = try patch(directory, dryRun: true)
-            } throws: { error in
-                guard case let .patchSiteNotFound(reason) = error as? PatcherError else { return false }
-                return reason.contains("signs with its own address") && !reason.contains("lower")
-            }
-            #expect(try patch(directory, dryRun: true, lowersFirst: true).sitesWritten == 0)
+            let probe = refusal(directory, dryRun: true, lowersFirst: false)
+            #expect(probe?.contains("signs with its own address") == true)
+            #expect(probe?.contains("lower") == false)
+            let beforeLowering = try patch(directory, dryRun: true, lowersFirst: true)
+            #expect(beforeLowering.sitesWritten == 0)
             // The write looks at the instruction itself, whatever was expected.
-            #expect(throws: PatcherError.self) { try patch(directory, dryRun: false, lowersFirst: true) }
+            #expect(refusal(directory, dryRun: false, lowersFirst: true) == probe)
         }
         try cache(entry: entryFixture()).withDirectory { directory in
-            #expect(try patch(directory, dryRun: true).sitesWritten == 0)
-            #expect(try patch(directory, dryRun: false).sitesWritten == 2)
-            #expect(try patch(directory, dryRun: false).wasAlreadyPatched)
+            let probe = try patch(directory, dryRun: true, lowersFirst: false)
+            #expect(probe.sitesWritten == 0)
+            let first = try patch(directory, dryRun: false, lowersFirst: false)
+            #expect(first.sitesWritten == 2)
+            let second = try patch(directory, dryRun: false, lowersFirst: false)
+            #expect(second.wasAlreadyPatched)
         }
     }
 
