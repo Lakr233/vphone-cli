@@ -1225,12 +1225,13 @@ struct VPhoneCustomFirmwareInstaller {
             do {
                 unpatched = try unpatchedKernelcache(isMix: isMix, in: bundleDirectory, work: work)
             } catch where isMix && !(error is KernelCacheMixer.Stopped) {
-                // The tree holds the same kernel while the selection is the one
-                // `fw patch` had.
-                if try pipeline.resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)?.enabled == recordedPlan?.selectedPatches,
+                // The tree holds the kernel of the last `fw patch`. It stands in
+                // while the owner has not switched a kernel patch since.
+                if let recordedPlan, try pipeline.kernelPatchesSwitched(since: recordedPlan).isEmpty,
                    let patched = fromRestoreTree()
                 {
-                    print("  [!] The kernelcache mix could not be built, and the selection has not changed since: \(error)")
+                    print("  [!] The kernelcache mix could not be built: \(error)")
+                    print("  [!] The kernelcache of the last `fw patch` lacks what this version corrected in the kernel patches. Update the kernel again once the mix can be built.")
                     return patched
                 }
                 throw mixFailure(error)
