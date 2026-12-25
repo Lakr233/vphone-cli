@@ -1261,11 +1261,8 @@ struct VPhoneCustomFirmwareInstaller {
                   let data = try? restore.readData(path)
             else { return nil }
             let tree = try URL(fileURLWithPath: restore.path).lastPathComponent
-            guard FirmwarePipeline.hasPatchedKernelcache(path, tree: tree, in: bundleDirectory) else {
-                throw ValidationError(
-                    "The kernelcache in \(tree) is not patched: `fw patch` keeps the original of each file it patches, and there is none of this one. "
-                        + "Run `fw patch`, then update the kernel again.",
-                )
+            guard FirmwarePipeline.hasPatchedKernelcache(data, at: path, tree: tree, isMix: isMix, in: bundleDirectory) else {
+                throw ValidationError("The kernelcache in \(tree) is not patched. Run `fw patch`, then update the kernel again.")
             }
             print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
             return PatchedKernelcache(

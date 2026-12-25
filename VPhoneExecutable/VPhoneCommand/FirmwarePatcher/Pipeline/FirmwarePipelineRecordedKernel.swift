@@ -29,11 +29,17 @@ public extension FirmwarePipeline {
             .union(Set(recorded.patchSets).subtracting(sets))
     }
 
-    /// Whether `fw patch` wrote the kernelcache at `path` of the restore tree `tree`. It
-    /// puts the original aside before it writes, and `fw prepare` removes the originals
-    /// with the tree they belong to, but not the plan of the last run.
-    static func hasPatchedKernelcache(_ path: String, tree: String, in machine: VPhoneConfinedDirectory) -> Bool {
-        (try? machine.isRegularFile("\(originalsDirectoryName)/\(tree)/\(path)")) == true
+    /// Whether `fw patch` wrote `kernelcache`, the file at `path` of the restore tree
+    /// `tree`. It puts the original aside before it writes, and `fw prepare` removes the
+    /// originals with the tree they belong to, but not the plan of the last run.
+    ///
+    /// A run that ended between the two leaves the shipped file in both places. A mix is
+    /// never the file it replaced. Any other kernelcache is when no patch of it is on.
+    static func hasPatchedKernelcache(
+        _ kernelcache: Data, at path: String, tree: String, isMix: Bool, in machine: VPhoneConfinedDirectory,
+    ) -> Bool {
+        guard let original = try? machine.readData("\(originalsDirectoryName)/\(tree)/\(path)") else { return false }
+        return !isMix || original != kernelcache
     }
 }
 
