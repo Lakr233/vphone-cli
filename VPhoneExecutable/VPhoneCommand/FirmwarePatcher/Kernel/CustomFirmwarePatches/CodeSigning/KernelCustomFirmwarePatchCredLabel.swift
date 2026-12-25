@@ -26,6 +26,9 @@ extension KernelCustomFirmwarePatcher {
     private static let relaxCSMask: UInt32 = 0xFFFF_C0FF
     private static let relaxSetMask: UInt32 = 0x0000_000C
 
+    /// The older patch of the shared deny return, which this one covers.
+    static let amfiExecvePatch = "kernel-boot-amfi_execve"
+
     // MARK: - Entry Point
 
     /// C21-v3 split exits + helper bits for _cred_label_update_execve.
@@ -55,6 +58,7 @@ extension KernelCustomFirmwarePatcher {
             denyAlreadyAllowed = buffer.readU32(at: denyOff) == Self.movW0_0_u32
             if denyAlreadyAllowed {
                 log("  [=] deny return at 0x\(String(format: "%X", denyOff)) already MOV W0,#0, skipping deny trampoline")
+                patchesInPlace.insert(Self.amfiExecvePatch)
             }
         } else {
             log("  [-] shared deny return not found")
@@ -129,6 +133,9 @@ extension KernelCustomFirmwarePatcher {
                 patchID: "kernel-boot-cred_label_update_execve.deny_redirect",
                 description: "b deny cave [_cred_label_update_execve C21-v3 exit @ 0x\(String(format: "%X", dOff))]",
             )
+            if gate.isEnabled("kernel-boot-cred_label_update_execve") {
+                patchesInPlace.insert(Self.amfiExecvePatch)
+            }
         }
 
         // 8. Build success shellcode (8 instrs = 32 bytes):

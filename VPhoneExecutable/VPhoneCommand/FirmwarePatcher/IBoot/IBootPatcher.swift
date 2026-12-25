@@ -16,7 +16,7 @@ import Foundation
 import VPhonePatchKit
 
 /// Patcher for iBoot components (iBSS, iBEC, LLB).
-public class IBootPatcher: BufferedPatcher {
+public class IBootPatcher: BufferedPatcher, PatchOutcomeReporting {
     // MARK: - Types
 
     public enum Mode: String, Sendable {
@@ -59,6 +59,8 @@ public class IBootPatcher: BufferedPatcher {
     let mode: Mode
     let disasm = ARM64Disassembler()
     var patches: [PatchRecord] = []
+    var patchesInPlace: Set<String> = []
+    var patchesNotNeeded: [String: String] = [:]
 
     // MARK: - Init
 
@@ -90,6 +92,8 @@ public class IBootPatcher: BufferedPatcher {
             try patchNVRAMScrubBypass()
             if let displayScale {
                 patchDisplayScale(displayScale)
+            } else {
+                patchesNotNeeded["llb-cfw-display_scale"] = "the guest shows LLB's own 3x scale"
             }
         }
 

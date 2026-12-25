@@ -80,10 +80,13 @@ extension IBootPatcher {
         }
 
         if gates.isEmpty {
-            // 26.4+ construct; genuinely absent on previous iBoot versions.
+            // The getters and the panic blocks were found, but no gate joins
+            // them: iBoot up to 26.3 has no such check.
             if verbose {
                 print("  [.] bootx precondition: construct not present (pre-26.4 iBoot) — skipping")
             }
+            patchesNotNeeded["\(component)-boot-bootx_precondition"] =
+                "no flag getter in this iBoot guards a panic"
             return
         }
         if gates.count > 1 {

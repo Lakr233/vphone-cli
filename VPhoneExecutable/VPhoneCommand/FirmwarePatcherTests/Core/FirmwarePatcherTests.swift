@@ -627,6 +627,32 @@ struct FirmwarePipelineTests {
         #expect(recorded.notApplicablePatches.contains(FirmwareGuestSystemPatchSet.tvOTAUserland) == native)
     }
 
+    /// Nothing is staged in either VM folder: with an OTA recorded, the patch
+    /// stays selected, so that `cfw install` stops at the missing payload.
+    @Test(arguments: [true, false])
+    func `a HomePod asks for an OTA only when its restore tree records one`(native: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try PropertyListEncoder().encode(["SupportedProductTypes": ["AudioAccessory5,1"]])
+            .write(to: root.appendingPathComponent("iPhone-BuildManifest.plist"))
+        if !native {
+            try PropertyListEncoder().encode(["ProductVersion": "27.3.1"])
+                .write(to: root.appendingPathComponent(FirmwarePipeline.otaVersionFileName))
+        }
+        let ota = FirmwareGuestSystemPatchSet.homePodOTAUserland
+        let pipeline = FirmwarePipeline(vmDirectory: root, variant: .jb, verbose: false,
+                                        preset: FirmwarePatchSetCatalog.homePodMiniPreset)
+        let base = VPhoneVersion("27.3.1"), cloud = VPhoneVersion("26.4")
+        let plan = try #require(try pipeline.resolvePlan(iOSBase: base, cloudOS: cloud))
+        #expect(plan.isEnabled(ota))
+        try pipeline.resolveFirmwareApplicability(restoreDir: root, iOSBase: base, cloudOS: cloud, plan: plan)
+        let recorded = VPhoneVirtualMachinePatchPlan(plan: plan, iOSBase: base, cloudOS: cloud,
+                                                     notApplicablePatches: pipeline.notApplicablePatches)
+        #expect(recorded.isEnabled(ota) == !native)
+        #expect(recorded.notApplicablePatches.contains(ota) == native)
+    }
+
     @Test func `public JB includes the former EXP device tree patchers, not the hv_vmm rename`() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
         let pipeline = FirmwarePipeline(vmDirectory: root, variant: .jb, verbose: false)

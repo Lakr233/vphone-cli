@@ -185,7 +185,7 @@ struct VPhoneRestoreCommand: ParsableCommand {
                         writer: "restore",
                         // No helper reads the running VPhone.bundle's version yet.
                         bundleVersion: nil,
-                        notApplicable: unplaced[component] ?? [],
+                        missed: unplaced[component] ?? [],
                     )
                 }
             }
