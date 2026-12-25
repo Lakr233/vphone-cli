@@ -2,6 +2,41 @@
 
 # Kernel and cloudOS versions
 
+## Set-uid exec on the cloudOS 27.2 kernel (`kernel-boot-hook_cred_label`, 2026-12-25)
+
+The patch reported success on 27.2, but its cave skipped its work on every exec,
+so the set-uid bit of a file on the nosuid data volume (`sudo`, for one) had no
+effect. No new patch, identifier or preset; the finder and the cave of
+`kernel-boot-hook_cred_label` changed.
+
+**Cause.** `vnode_getattr` was taken from the first string that contains its
+name. 27.2 has an earlier one in the shared region code, and the call nearest to
+it is a pointer hash that never returns zero, so the cave always skipped its
+work. Besides, `proc.p_flag` was fixed at `+0x454`; on 27.2 it is `+0x444`, and
+`+0x454` looks like the reference count. A correct function with the old offset
+would have damaged that field, so both changed at once.
+
+**Now.** Functions, structure offsets, the ops slot with its discriminator and
+the attribute request are read from the kernel's own set-uid path. If one of
+them is missing or two places disagree, nothing is written and the log names it.
+P_SUGID is set with an atomic `LDSET` as the kernel does.
+
+| | 26.1 to 26.7 | 27.2 |
+|---|---|---|
+| ops entry | slot 18 -> cave -> original hook | the same |
+| `vnode_getattr` before | right | a pointer hash |
+| `p_flag` before / now | `+0x454` / `+0x454` | `+0x454` / `+0x444` |
+| P_SUGID before / now | load, `ORR`, store / `LDSET` | the same |
+| attribute request before / now | `0x380` / the kernel's own `0x20000120390` | the same |
+| cave before / now | 46 words / 40 words | the same |
+
+**Checked.** Offline on the research kernels of cloudOS 26.1, 26.2, 26.3, 26.4
+beta, 26.4, 26.5, 26.6, 26.7 and 27.2, on four release kernels and on the 27.2
+kernel with the 26.4 donor drivers: every value resolves, and the caves differ
+only in addresses and `p_flag`. This proves placement. The effect in a 27 guest
+has to be tested in the guest; the steps are in
+[the patch note](../KernelCustomFirmwarePatches/patch_hook_cred_label_update_execve.md).
+
 ## `standard` on a cloudOS 27.2 kernel (2026-11-16)
 
 The 27.2 kernelcache

@@ -460,6 +460,59 @@ public enum ARM64Encoder {
         return ARM64.encodeU32(insn)
     }
 
+    /// Encode `LDP Xt1, Xt2, [Xn, #offset]` — 64-bit load pair, signed scaled
+    /// offset, no writeback. The same fields as STP with `[22] = 1 (L = load)`.
+    public static func encodeLdpX(rt1: UInt32, rt2: UInt32, rn: UInt32, offset: Int32) -> Data? {
+        // Loading one register twice is CONSTRAINED UNPREDICTABLE.
+        guard rt1 < 32, rt2 < 32, rn < 32, rt1 != rt2 else { return nil }
+        guard offset % 8 == 0 else { return nil }
+        let imm7 = offset / 8
+        guard imm7 >= -64, imm7 <= 63 else { return nil }
+
+        var insn: UInt32 = 0b10 << 30
+        insn |= 0b101 << 27
+        insn |= 0b010 << 23
+        insn |= 1 << 22
+        insn |= (UInt32(bitPattern: imm7) & 0x7F) << 15
+        insn |= rt2 << 10
+        insn |= rn << 5
+        insn |= rt1
+        return ARM64.encodeU32(insn)
+    }
+
+    // MARK: - Atomics
+
+    /// Encode `LDSET Ws, Wt, [Xn]` — atomically OR `Ws` into the word at `Xn`
+    /// and put the word's old value in `Wt`, without memory ordering. It is what
+    /// the kernel's `OSBitOrAtomic` compiles to.
+    ///
+    /// Format: `[31:30] = 10 (32-bit)`, `[29:24] = 111000`, `[23:22] = 00 (A, R)`,
+    ///         `[21] = 1`, `[20:16] = Rs`, `[15:10] = 001100 (opc = SET)`,
+    ///         `[9:5] = Rn`, `[4:0] = Rt`
+    ///
+    /// Apple clang checked: Keystone 0.9.2 refuses every LSE atomic.
+    /// `rn == 31` means SP.
+    public static func encodeLdsetW(rs: UInt32, rt: UInt32, rn: UInt32) -> Data? {
+        guard rs < 32, rt < 32, rn < 32 else { return nil }
+
+        var insn: UInt32 = 0b10 << 30
+        insn |= 0b111000 << 24
+        insn |= 1 << 21
+        insn |= rs << 16
+        insn |= 0b001100 << 10
+        insn |= rn << 5
+        insn |= rt
+        return ARM64.encodeU32(insn)
+    }
+
+    // MARK: - System Registers
+
+    /// `MRS Xt, TPIDR_EL1`: the running thread, in the kernel.
+    public static func encodeMrsTPIDREL1(rt: UInt32) -> Data? {
+        guard rt < 32 else { return nil }
+        return ARM64.encodeU32(ARM64.mrs_x0_tpidr_el1 | rt)
+    }
+
     // MARK: - Decode Helpers
 
     /// Decode a B or BL target address from an instruction at `pc`.
