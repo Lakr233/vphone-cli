@@ -120,7 +120,10 @@ resulting `OTAUserland/Version.plist` records `Device`, `Version` and `Build`;
 the restore tree's `OTA-SystemVersion.plist` carries `ProductVersion` and
 `ProductBuildVersion` for patch-plan resolution. The HomePod preset selects
 `system-homepod-exp-ota_userland` only on 27.2 or later; other presets leave
-the HomePod replacement off.
+the HomePod replacement off. `fw patch` files it as not applicable when the
+restore tree has no `OTA-SystemVersion.plist`: a native HomePod IPSW already
+supplied the system. With that file, a missing `OTAUserland` stops
+`cfw install`.
 
 Offline fixture tests cover ZIP staging, late metadata, duplicate records,
 metadata bounds, existing payload traversal/symlink checks and the catalog's

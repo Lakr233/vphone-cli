@@ -303,6 +303,16 @@ public final class FirmwarePipeline {
         if plan?.isEnabled(tvOTA) == true, Self.guestFamily(restoreDir: restoreDir) == VPhoneGuestDevice.Family.homeView.rawValue {
             notApplicablePatches.insert(tvOTA)
         }
+        // Nor does a native HomePod IPSW need an OTA. `fw prepare` records the
+        // OTA it stages, so a payload lost after that still stops the install.
+        let homePodOTA = FirmwareGuestSystemPatchSet.homePodOTAUserland
+        if plan?.isEnabled(homePodOTA) == true,
+           Self.guestFamily(restoreDir: restoreDir) == VPhoneGuestDevice.Family.homePod.rawValue,
+           !FileManager.default.fileExists(atPath: restoreDir.appendingPathComponent(Self.otaVersionFileName).path)
+        {
+            notApplicablePatches.insert(homePodOTA)
+            log("[=] \(homePodOTA): the IPSW supplied the HomePod's own system; no OTA was staged")
+        }
         // The research board patches convert what a cloudOS without vphone600
         // components supplies; any other restore tree has nothing for them.
         if !Self.researchBoardStandsIn(restoreDir: restoreDir) {
