@@ -39,14 +39,58 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         return (patcher, gradeOffset, execOffset)
     }
 
-    static func fixture(duplicateExec: Bool = false, cave: Bool = true) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
+    /// Where the accepting side of the shared region gate gives the register its 2.
+    enum RegionLayout {
+        /// 26.4: three instructions before the reject block.
+        case selectsBeforeReject
+        /// 26.1 to 26.3: in a block of another path, after the reject block.
+        case selectsFurtherOn
+        /// No kernel: one path of the accepting side goes on without it.
+        case leavesOnePathOut
+        /// No kernel: one path of the accepting side ends at the reject block.
+        case rejectsOnePath
+    }
+
+    /// The gate with the two branches that lead out of the excerpt closed.
+    static func sharedRegion(_ layout: RegionLayout) throws -> Data {
+        var region = shared
+        func write(_ data: Data?, at offset: Int) throws {
+            try region.replaceSubrange(offset ..< offset + 4, with: #require(data))
+        }
+        let reject = 0x78
+        region.append(ARM64.ret)
+        let far = region.count
+        try region.append(#require(ARM64Encoder.encodeMovzW(rd: 25, imm16: 2)))
+        try region.append(#require(ARM64Encoder.encodeB(from: far + 4, to: reject + 0xC)))
+        let decoder = ARM64Disassembler()
+        #expect(decoder.disassembleOne(in: region, at: 0x1C)?.mnemonic == "tbnz")
+        #expect(decoder.disassembleOne(in: region, at: 0x24)?.mnemonic == "cbz")
+        #expect(decoder.disassembleOne(in: region, at: 0x6C)?.mnemonic == "mov")
+        let other = switch layout {
+        case .selectsBeforeReject, .selectsFurtherOn: far
+        case .leavesOnePathOut: reject + 0xC
+        case .rejectsOnePath: reject
+        }
+        try write(ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 8, bit: 3, from: 0x1C, to: other), at: 0x1C)
+        try write(ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: 0x24, to: far, width64: true), at: 0x24)
+        if layout == .selectsFurtherOn {
+            try write(ARM64Encoder.encodeB(from: 0x64, to: far), at: 0x64)
+            for offset in [0x68, 0x6C, 0x70, 0x74] {
+                try write(ARM64.nop, at: offset)
+            }
+        }
+        return region
+    }
+
+    static func fixture(duplicateExec: Bool = false, cave: Bool = true, layout: RegionLayout = .selectsBeforeReject) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
+        let sharedRegion = try Self.sharedRegion(layout)
         var block = grade + Data(repeating: 0xD4, count: 32)
         let execRelative = block.count
         block += exec
         if duplicateExec { block += Data(repeating: 0xD4, count: 32) + exec }
         block += Data(repeating: 0xD4, count: 0x300 - block.count)
-        block += shared
-        block += Data(repeating: 0xD4, count: 0x100)
+        block += sharedRegion
+        block += Data(repeating: 0xD4, count: 0x100 - (sharedRegion.count - shared.count))
         if cave { block += Data(repeating: 0, count: 64) }
         var (image, gradeOffset) = KernelCustomFirmwarePatchSharedRegionSizeTests.kernel(withBlock: Array(block))
         let execOffset = gradeOffset + execRelative
@@ -85,6 +129,21 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         for position in patcher.patchedData.indices where !written.contains(position) {
             #expect(patcher.patchedData[position] == patcher.buffer.original[position])
         }
+    }
+
+    @Test func `finds the shared region gate wherever the compiler selects the arm64e region`() throws {
+        let (patcher, grade, _) = try Self.fixture(layout: .selectsFurtherOn)
+        #expect(patcher.patchArm64eX1Admission())
+        #expect(patcher.patches.count == 6)
+        #expect(patcher.patches.contains { $0.patchID == "kernel-boot-arm64e_x1.exec_shared_region" && $0.fileOffset == grade + 0x308 })
+    }
+
+    @Test(arguments: [RegionLayout.leavesOnePathOut, .rejectsOnePath])
+    func `refuses a gate whose accepting side does not always select the arm64e region`(_ layout: RegionLayout) throws {
+        let (patcher, _, _) = try Self.fixture(layout: layout)
+        #expect(!patcher.patchArm64eX1Admission())
+        #expect(patcher.patches.isEmpty)
+        #expect(patcher.patchedData == patcher.buffer.original)
     }
 
     @Test func `ambiguous exec and missing cave leave the entire kernel unchanged`() throws {

@@ -124,16 +124,44 @@ extension KernelCustomFirmwarePatcher {
                   bit[0].reg == flags[0].reg, bit[1].type == .immediate, bit[1].imm == 31
             else { continue }
             let failure = disasm.disassemble(in: buffer.original, at: reject, count: 1)
-            let success = disasm.disassemble(in: buffer.original, at: reject - 12, count: 1)
-            guard failure.count == 1, success.count == 1,
-                  let subtypeRegister = failure[0].detail?.operands.first?.reg,
+            guard failure.count == 1, let subtypeRegister = failure[0].detail?.operands.first?.reg,
                   x1RegImmediate(failure[0], mnemonic: "mov", register: subtypeRegister, immediate: 0),
-                  x1RegImmediate(success[0], mnemonic: "mov", register: subtypeRegister, immediate: 2),
+                  x1SelectsARM64eRegion(from: Int(i[5].address) + 4, register: subtypeRegister, reject: reject),
                   let register = (0 ... 30).first(where: { ARM64Register.w($0) == load[0].reg })
             else { continue }
             hits.append((Int(i[2].address), UInt32(register)))
         }
         return hits.count == 1 ? hits[0] : nil
+    }
+
+    /// Whether every path from `accepted` gives `register` the subtype 2 before
+    /// the function returns or comes to `reject`. Where the compiler puts the
+    /// block that does so differs: right before `reject` from 26.4 beta on, further
+    /// on in the function on 26.1 to 26.3.
+    private func x1SelectsARM64eRegion(from accepted: Int, register: ARM64Register, reject: Int) -> Bool {
+        let raw = buffer.original
+        var seen: Set<Int> = [accepted]
+        var queue = [accepted]
+        var selected = false
+        while let offset = queue.popLast() {
+            guard seen.count <= 512, offset != reject, offset >= 0, offset + 4 <= raw.count,
+                  let instruction = disasAt(offset)
+            else { return false }
+            if x1RegImmediate(instruction, mnemonic: "mov", register: register, immediate: 2) {
+                selected = true
+                continue
+            }
+            let next: [Int]
+            switch KernelControlFlow(raw.loadLE(UInt32.self, at: offset), at: offset) {
+            case .none, .call, .authenticateReturn: next = [offset + 4]
+            case let .conditional(target): next = [offset + 4, target]
+            case let .jump(target): next = [target]
+            case .trap: next = []
+            case .indirectJump, .leave: return false
+            }
+            queue += next.filter { seen.insert($0).inserted }
+        }
+        return selected
     }
 
     private func x1BranchTarget(_ instruction: ARM64Instruction, mnemonic: String) -> Int? {
