@@ -45,6 +45,7 @@ extension IBootPatcher {
                 searchStart = range.upperBound
             }
             if labelCount >= 2 {
+                patchesInPlace.insert("\(component)-cfw-serial_label")
                 if verbose {
                     print("  [*] serial labels: already present, skipping")
                 }

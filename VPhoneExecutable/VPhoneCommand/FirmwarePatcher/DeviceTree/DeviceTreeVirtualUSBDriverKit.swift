@@ -32,10 +32,16 @@ extension DeviceTreePatcher {
     }
 
     func applyVirtualUSBDriverKit(root: DTNode) throws {
-        guard role != .restore, [.iPhone, .iPad].contains(device.family),
-              gateAllows(Self.virtualUSBDriverKitPatch),
-              let change = try Self.enableVirtualUSBDriverKit(in: root)
-        else { return }
+        guard gateAllows(Self.virtualUSBDriverKitPatch) else { return }
+        guard [.iPhone, .iPad].contains(device.family) else {
+            patchesNotNeeded[Self.virtualUSBDriverKitPatch] = "the guest is neither an iPhone nor an iPad"
+            return
+        }
+        guard role != .restore else { return }
+        guard let change = try Self.enableVirtualUSBDriverKit(in: root) else {
+            patchesInPlace.insert(Self.virtualUSBDriverKitPatch)
+            return
+        }
         patches.append(PatchRecord(
             patchID: Self.virtualUSBDriverKitPatch, component: component, fileOffset: 0, virtualAddress: nil,
             originalBytes: change.before ?? Data(), patchedBytes: change.after,

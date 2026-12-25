@@ -127,8 +127,16 @@ struct SPTMSecondaryCPUTests {
         var expected = image
         expected.replaceSubrange(offset ..< offset + 4, with: ARM64.nop)
         #expect(patcher.patchedData == expected)
-        // Patched before, or an SPTM without the tunable: nothing to write.
-        #expect(try SPTMSecondaryCPUPatcher(data: patcher.patchedData, verbose: false).findAll().isEmpty)
+        // Patched before: nothing to write, and in place.
+        let again = SPTMSecondaryCPUPatcher(data: patcher.patchedData, verbose: false)
+        #expect(try again.findAll().isEmpty)
+        #expect(again.patchesInPlace == [SPTMSecondaryCPUPatcher.patchIdentifier])
+        // An SPTM without the tunable is not taken for a patched one.
+        var other = Self.resetPath
+        other[5 ..< 16] = Array(repeating: 0xD503_201F, count: 11)[...]
+        let without = SPTMSecondaryCPUPatcher(data: Self.image(code: Self.code(other)), verbose: false)
+        #expect(try without.findAll().isEmpty)
+        #expect(without.patchesInPlace.isEmpty)
     }
 
     @Test("A blocked patch writes nothing")

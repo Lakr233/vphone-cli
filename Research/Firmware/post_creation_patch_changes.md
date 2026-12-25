@@ -96,16 +96,22 @@ empty, so "reverted" and "unknown" differ. A VM with no receipt is unknown, not
 empty. `NotApplicable` lists selected patches the guest has nothing for (the
 fold hooks on a model that does not fold, Campo on a system without it, the
 build spoof with no value), which are neither live nor drift. The rules are in
-`FirmwareGuestPatchResolution+NotApplicable.swift`; a patch that should have
+`FirmwareGuestPatchResolution+NotApplicable.swift` for the guest, and
+`patchesNotNeeded` of each patcher for the boot chain; a patch that should have
 gone in and did not is never among them.
 
-The kernel part lists there the selected patches that are not in this
-kernelcache: they found no place, or are not meant for that kernel
-(`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 `kernel-cfw-display_promotion`
-is one of them; the guest gets its 120 Hz from the host's display mode there. `fw patch` keeps them in the plan under `UnplacedPatches`, beside
-`EnabledPatches`, for the receipt the restore writes; `cfw update-kernel` finds
-them anew. A later release that finds the place does not show the patch as
-pending: update the kernel once to get it.
+`Missed` lists those: selected, not in the bytes, and no fact that says why. Up
+to 3.4.5 the kernelcache's were filed under `NotApplicable`, and those of every
+other component were not noticed. `fw patch` keeps its misses in the plan under
+`UnplacedPatches`, beside `EnabledPatches`, for the receipt the restore writes;
+`cfw update-kernel` and `cfw update-preboot` find them anew. On cloudOS 27.2
+`kernel-cfw-display_promotion` is one of them; the guest gets its 120 Hz from the
+host's display mode there. A later release that finds the place does not show the
+patch as pending: update the kernel once to get it. An older 3.4 release ignores
+`Missed` and shows such a patch as not applied yet.
+
+A missed boot-essential patch ends the run: `fw patch` before it writes the plan,
+the `cfw` commands before the changed clone replaces the disk image.
 
 Two kinds of patches write no record and still count as installed:
 
@@ -126,8 +132,8 @@ Nothing records `AVPBooter`; its drift is measured against the plan.
 
 **Report and guard.** `fw patches <vm>` compares selection, plan and receipt per
 patch; `--json` adds `part`, `wanted`, `planned`, `applied`, `notApplicable`,
-`pending`, `delivery` per patch and `planRecorded`, `receiptRecorded`, `receiptParts`,
-`installed`, `pendingPatches` at the top, only when a VM is named, so a 2.5
+`missed`, `pending`, `delivery` per patch and `planRecorded`, `receiptRecorded`, `receiptParts`,
+`installed`, `pendingPatches`, `missedPatches` at the top, only when a VM is named, so a 2.5
 Launchpad and bundle stay interchangeable. The rule is `FirmwarePatchDrift`.
 `fw set-patches` on an installed VM lists each differing patch with the step that
 delivers it. Launchpad's inspector shows preset, overrides and a "Not Applied"
