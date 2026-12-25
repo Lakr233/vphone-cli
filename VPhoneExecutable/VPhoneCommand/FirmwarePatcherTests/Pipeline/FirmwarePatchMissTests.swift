@@ -56,6 +56,13 @@ struct FirmwarePatchMissTests {
     private static let serialLabel = "ibec-cfw-serial_label"
     private static let bootArgs = "ibec-boot-boot_args"
 
+    private static func record(_ patch: String, of component: String) -> PatchRecord {
+        PatchRecord(
+            patchID: patch, component: component, fileOffset: 0,
+            originalBytes: Data([0]), patchedBytes: Data([9]), description: "",
+        )
+    }
+
     /// Patches one file as `component`, with only `selected` turned on.
     private func patch(
         _ component: VPhoneFirmwareComponent = .iBEC,
@@ -64,6 +71,7 @@ struct FirmwarePatchMissTests {
         written: Set<String>,
         writtenLater: Set<String> = [],
         outcomes: PatchOutcomes = PatchOutcomes(),
+        standIn: String? = nil,
     ) throws -> (pipeline: FirmwarePipeline, result: Result<[PatchRecord], any Error>) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -88,6 +96,9 @@ struct FirmwarePatchMissTests {
                 patcherFactories: [{ _, _ in
                     RecordingPatcher(component: name, written: index == 0 ? written : writtenLater, outcomes: outcomes)
                 }],
+                replacement: standIn.map { patch in
+                    { (Data([9, 9]), Self.record(patch, of: name)) }
+                },
             )
         }
         let result = Result { try pipeline.patchComponents(descriptors, restoreDir: restoreDir, plan: plan) }
@@ -116,6 +127,23 @@ struct FirmwarePatchMissTests {
     func `every component is looked at`(component: VPhoneFirmwareComponent, placed: String, missed: String) throws {
         let (pipeline, _) = try patch(component, selected: [placed, missed], written: [placed])
         #expect(pipeline.unplacedPatches == [missed])
+    }
+
+    /// The kernel of an Apple Watch: the mix that replaces the shipped file is
+    /// the only patch the preset selects for it.
+    @Test func `a stand-in is a patch of its own`() throws {
+        let (pipeline, result) = try patch(selected: [Self.bootArgs], written: [], standIn: Self.bootArgs)
+        #expect(try result.get().map(\.patchID) == [Self.bootArgs])
+        #expect(pipeline.misses.isEmpty)
+    }
+
+    @Test func `a patch without a place in the stand-in is missed by its name`() throws {
+        let (pipeline, result) = try patch(
+            selected: [Self.serialLabel, Self.bootArgs], written: [], standIn: Self.serialLabel,
+        )
+        #expect(pipeline.unplacedPatches == [Self.bootArgs])
+        let error = #expect(throws: PatcherError.self) { try result.get() }
+        #expect(error?.description.contains(Self.bootArgs) == true)
     }
 
     @Test func `a patch whose result is already there is not missed`() throws {

@@ -679,8 +679,9 @@ public final class FirmwarePipeline {
                     patcherFactories: component.patcherFactories,
                     expectsPatches: plan == nil,
                 )
-                // Not one site in a file this run took as unpatched.
-                if stashedNow, componentRecords.isEmpty, let plan,
+                // Not one site in a file this run took as unpatched. A stand-in
+                // was never that file, and may be the only patch there is.
+                if stashedNow, replacementRecord == nil, componentRecords.isEmpty, let plan,
                    let target = Self.firmwareComponent(named: component.name),
                    !unexplained(in: [target], records: allRecords, plan: plan).isEmpty
                 {
@@ -690,6 +691,12 @@ public final class FirmwarePipeline {
                 // A copy made this run is the one thing here that was never proved
                 // pristine, so it does not get to become the next run's baseline.
                 guard stashedNow else { throw error }
+                if replacementRecord != nil {
+                    // The patchers read the stand-in, which is no original either.
+                    try restorePristine(to: fileURL)
+                    discardStash(for: fileURL)
+                    throw error
+                }
                 discardStash(for: fileURL)
                 throw staleFirmwareError(component: component.name, underlying: error)
             }
