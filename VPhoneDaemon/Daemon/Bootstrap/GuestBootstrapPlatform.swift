@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import MachO
 
 // MARK: - Bootstrap platform
@@ -41,6 +42,57 @@ enum GuestBootstrapPlatform {
             if let maximum = entry["maximumSystemVersion"] as? Int, majorVersion > maximum { return nil }
             return source
         }
+    }
+
+    /// Hosts that serve the base bootstrap packages and OwnGoal's own packages.
+    /// Third-party tweak repositories (such as Havoc, Chariz, BigBoss and
+    /// ElleKit) are excluded from `bootstrap.packages` so an unreachable or
+    /// empty tweak store cannot abort initial package installation; Irisin's
+    /// onboarding still offers them when the user opens the app.
+    private static let minimalBootstrapHosts: Set<String> = [
+        "apt.procurs.us",
+        "stripe.owngoal.dev",
+        "roothide.github.io",
+        "apt.owngoal.dev",
+    ]
+
+    /// The minimal repository set `bootstrap.packages` passes to `irisin-cli`:
+    /// a non-empty managed list is honoured verbatim (after version bounds),
+    /// while Irisin's packaged default list is narrowed to the bootstrap and
+    /// OwnGoal repositories needed by `owngoal-bootstrap-vphone`.
+    static func initialPackageSources(managed: [[String: Any]]?, packaged: [[String: Any]]?, majorVersion: Int) -> [String] {
+        if let managed, !managed.isEmpty {
+            return recommendedSources(managed: managed, packaged: nil, majorVersion: majorVersion)
+        }
+        return recommendedSources(managed: nil, packaged: packaged, majorVersion: majorVersion)
+            .filter(isMinimalBootstrapSource)
+    }
+
+    static func isMinimalBootstrapSource(_ source: String) -> Bool {
+        guard let url = sourceURL(source),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased()
+        else { return false }
+        return minimalBootstrapHosts.contains(host)
+    }
+
+    private static func sourceURL(_ source: String) -> URL? {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var rest = trimmed[...]
+        if rest.hasPrefix("deb") {
+            let afterDeb = rest.dropFirst(3)
+            if let first = afterDeb.first, first.isWhitespace {
+                rest = afterDeb.drop(while: \.isWhitespace)
+                if rest.first == "[" {
+                    guard let close = rest.firstIndex(of: "]") else { return nil }
+                    rest = rest[rest.index(after: close)...].drop(while: \.isWhitespace)
+                }
+            }
+        }
+        let token = rest.prefix { !$0.isWhitespace }
+        guard !token.isEmpty else { return nil }
+        return URL(string: String(token))
     }
 
     /// Whether dyld runs this process as tvOS.
