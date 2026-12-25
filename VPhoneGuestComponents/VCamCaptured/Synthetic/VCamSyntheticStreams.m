@@ -67,29 +67,29 @@ static id vcc_synth_stream_copy_property_if_supported(id self,
   return nil;
 }
 
-static int vcc_synth_stream_get_property(id self,
-                                         SEL _cmd,
-                                         id property,
-                                         int *err) {
+static id vcc_synth_stream_get_property(id self,
+                                        SEL _cmd,
+                                        id property,
+                                        int *err) {
   NSString *propStr = [property description];
   // The daemon's session-start path queries PixelSize on the stream and
   // treats err=-12787 as fatal — propagates up to AVCaptureSessionRuntimeError
-  // and stops the session. Return 0 with err=0 (supported, zero value) so
+  // and stops the session. Return nil with err=0 (supported, no value) so
   // the check passes. Same defensive default for any other property we
   // haven't otherwise explicitly handled.
   if (err) *err = 0;
-  vcc_log(@"  [SynthStream getProperty:%@] -> 0 err=0", propStr);
-  return 0;
+  vcc_log(@"  [SynthStream getProperty:%@] -> nil err=0", propStr);
+  return nil;
 }
 
-static int vcc_synth_stream_get_property_if_supported(id self,
-                                                      SEL _cmd,
-                                                      id property,
-                                                      int *err) {
+static id vcc_synth_stream_get_property_if_supported(id self,
+                                                     SEL _cmd,
+                                                     id property,
+                                                     int *err) {
   if (err) *err = 0;
-  vcc_log(@"  [SynthStream getPropertyIfSupported:%@] -> 0 err=0",
+  vcc_log(@"  [SynthStream getPropertyIfSupported:%@] -> nil err=0",
           [property description]);
-  return 0;
+  return nil;
 }
 
 // Catches the private _copyProperty:requireSupported:error: path. Same
@@ -159,25 +159,24 @@ static void vcc_init_synth_stream_class(void) {
     vcc_log(@"  synth-stream: objc_allocateClassPair failed");
     return;
   }
-  class_addMethod(cls, @selector(copyProperty:error:),
-                  (IMP)vcc_synth_stream_copy_property, "@@:@^i");
-  class_addMethod(cls, @selector(copyPropertyIfSupported:error:),
-                  (IMP)vcc_synth_stream_copy_property_if_supported, "@@:@^i");
-  class_addMethod(cls, @selector(getProperty:error:),
-                  (IMP)vcc_synth_stream_get_property, "i@:@^i");
-  class_addMethod(cls, @selector(getPropertyIfSupported:error:),
-                  (IMP)vcc_synth_stream_get_property_if_supported, "i@:@^i");
-  // Also override the underlying _copyProperty:requireSupported:error:
-  // so any inherited call path that bypasses the public wrappers (e.g.
-  // -getPropertyIfSupported: in older code paths) still lands here
-  // instead of crashing on the NULL figCaptureStream vtable deref.
-  class_addMethod(cls,
-                  NSSelectorFromString(@"_copyProperty:requireSupported:error:"),
-                  (IMP)vcc_synth_stream_underscore_copy_property, "@@:@B^i");
-  class_addMethod(cls, @selector(supportedProperties),
-                  (IMP)vcc_synth_stream_supported_properties, "@@:");
-  class_addMethod(cls, @selector(setProperty:value:),
-                  (IMP)vcc_synth_stream_set_property, "i@:@@");
+  static const vcc_override_t overrides[] = {
+      {"copyProperty:error:", (IMP)vcc_synth_stream_copy_property, "ppp"},
+      {"copyPropertyIfSupported:error:",
+       (IMP)vcc_synth_stream_copy_property_if_supported, "ppp"},
+      {"getProperty:error:", (IMP)vcc_synth_stream_get_property, "ppp"},
+      {"getPropertyIfSupported:error:",
+       (IMP)vcc_synth_stream_get_property_if_supported, "ppp"},
+      // The method under the four above. Where it is a direct method (27.3.1)
+      // only those four call it, and none of them is reached.
+      {"_copyProperty:requireSupported:error:",
+       (IMP)vcc_synth_stream_underscore_copy_property, "ppBp"},
+      {"supportedProperties", (IMP)vcc_synth_stream_supported_properties, "p"},
+      {"setProperty:value:", (IMP)vcc_synth_stream_set_property, "ipp"},
+  };
+  if (!vcc_add_overrides(cls, overrides, sizeof(overrides) / sizeof(overrides[0]))) {
+    objc_disposeClassPair(cls);
+    return;
+  }
   class_addMethod(cls, NSSelectorFromString(@"dealloc"),
                   (IMP)vcc_synth_stream_dealloc, "v@:");
   objc_registerClassPair(cls);
