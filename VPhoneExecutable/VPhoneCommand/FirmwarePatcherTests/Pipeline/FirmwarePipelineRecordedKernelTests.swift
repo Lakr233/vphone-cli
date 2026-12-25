@@ -33,9 +33,11 @@ struct FirmwarePipelineRecordedKernelTests {
 
     private static let iOS26 = everyGuest.union([FirmwarePatchSetCatalog.paravirtUserClientsPatch])
 
-    private static func plan(_ enabled: Set<String>, iOS: String, cloudOS: String) throws -> VPhoneVirtualMachinePatchPlan {
+    private static func plan(
+        _ enabled: Set<String>, unplaced: Set<String> = [], iOS: String, cloudOS: String,
+    ) throws -> VPhoneVirtualMachinePatchPlan {
         let recorded: [String: Any] = [
-            "Preset": "standard", "EnabledPatches": enabled.sorted(), "UnplacedPatches": [String](),
+            "Preset": "standard", "EnabledPatches": enabled.sorted(), "UnplacedPatches": unplaced.sorted(),
             "NotApplicablePatches": iOS.hasPrefix("27") ? ["kernel-boot-arm64e_x1"] : [],
             "IOSBaseVersion": iOS, "CloudOSVersion": cloudOS,
         ]
@@ -113,6 +115,17 @@ struct FirmwarePipelineRecordedKernelTests {
         #expect(!review.inPlace.contains(Self.mobileAsset))
         #expect(review.misses.map(\.identifier).contains(Self.mobileAsset))
         #expect(review.misses.allSatisfy { $0.reason != FirmwarePatchMiss.finderDidNotMatch })
+    }
+
+    /// 3.4.5 recorded these four as unplaced on cloudOS 27.2, which needs none of them.
+    @Test func `a patch the last run could not place is judged anew`() throws {
+        let native = Self.names("kernel-boot-", "container_manager_upcall_force_success di2 fpfs_scoped_open iomfb_swapend")
+        let plan = try Self.plan(
+            Self.iOS27, unplaced: native.union(["kernel-cfw-display_promotion"]), iOS: "27.3.1", cloudOS: "27.2",
+        )
+        let review = try review(plan, kernel: .iOS27)
+        #expect(review.notNeeded.isSuperset(of: native))
+        #expect(review.misses.map(\.identifier).contains("kernel-cfw-display_promotion"))
     }
 
     /// The owner turned it off, so nothing is missing.

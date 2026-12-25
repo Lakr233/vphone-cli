@@ -8,8 +8,8 @@
 import Foundation
 import VPhonePatchKit
 
-/// What a kernelcache patched for a recorded plan says about the kernel patches that
-/// plan does not know and this release selects.
+/// What a kernelcache patched for a recorded plan says about the kernel patches this
+/// release selects and that run did not write.
 public struct RecordedKernelcacheReview: Sendable {
     public var inPlace: Set<String>
     public var notNeeded: Set<String>
@@ -33,14 +33,16 @@ public extension FirmwarePipeline {
         return removed.union(added.subtracting(recorded.leftOutByVersion))
     }
 
-    /// Looks for the patches `recorded` lacks in the `kernelcache` patched for it, with
-    /// their own finders. What they would still write there, or do not find, it misses.
+    /// Looks for the patches `recorded` lacks or could not place in the `kernelcache`
+    /// patched for it, with their own finders. What they would still write there, or do
+    /// not find, it misses. Up to 3.4.5 a patch the kernel has itself was unplaced too.
     func reviewRecordedKernelcache(
         _ kernelcache: Data, recorded: VPhoneVirtualMachinePatchPlan,
     ) throws -> RecordedKernelcacheReview {
         let (plan, added, _) = try kernelSelection(comparedWith: recorded)
-        var review = RecordedKernelcacheReview(notNeeded: added.intersection(notApplicablePatches))
-        let wanted = added.subtracting(review.notNeeded)
+        let unwritten = added.union(plan.enabled.intersection(recorded.unplacedPatches).intersection(kernelPatches))
+        var review = RecordedKernelcacheReview(notNeeded: unwritten.intersection(notApplicablePatches))
+        let wanted = unwritten.subtracting(review.notNeeded)
         guard !wanted.isEmpty else { return review }
 
         // A run of its own that has only these patches on. Its result is thrown away: the
@@ -67,7 +69,7 @@ public extension FirmwarePipeline {
         review.notNeeded.formUnion(wanted.intersection(trial.outcomes.notNeeded.keys))
         review.misses = plan.declarations
             .filter { wanted.subtracting(review.inPlace).subtracting(review.notNeeded).contains($0.identifier) }
-            .map { FirmwarePatchMiss($0, reason: "the last `fw patch` left it out") }
+            .map { FirmwarePatchMiss($0, reason: "the last `fw patch` did not write it") }
         return review
     }
 
@@ -79,11 +81,14 @@ public extension FirmwarePipeline {
         guard let plan = try resolveKernelPlan(iOSBase: recorded.iOSBase, cloudOS: recorded.cloudOS) else {
             throw PatcherError.invalidFormat("this VM has no patch preset to compare its recorded plan with")
         }
-        // Of every set: the preset now may no longer have the one a recorded patch is in.
-        let kernel = Set(FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }.map(\.identifier))
-        let now = plan.enabled.intersection(kernel)
-        let before = recorded.selectedPatches.intersection(kernel)
+        let now = plan.enabled.intersection(kernelPatches)
+        let before = recorded.selectedPatches.intersection(kernelPatches)
         return (plan, now.subtracting(before), before.subtracting(now))
+    }
+
+    /// Of every set: the preset now may no longer have the one a recorded patch is in.
+    private var kernelPatches: Set<String> {
+        Set(FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }.map(\.identifier))
     }
 }
 

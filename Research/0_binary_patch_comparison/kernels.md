@@ -127,7 +127,7 @@ that. With neither file nor plan, `fw patch` says so and stops.
 **When the mix cannot be built.** `cfw update-kernel` then takes the kernelcache of
 the last `fw patch` from the restore tree, unless the owner switched a kernel patch
 since. Only kernel patches are compared, and those 3.4.5 left out by version do not
-count. The finders of the patches the recorded plan lacks then look into that
+count. The finders of the patches that run did not write then look into that
 kernelcache. One that is neither in place nor unneeded is reported as MISSED.
 
 **Read, not run.** The table comes from the kernelcaches. In a guest, a pairing that

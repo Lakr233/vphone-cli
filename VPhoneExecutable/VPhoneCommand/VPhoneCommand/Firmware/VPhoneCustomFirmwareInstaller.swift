@@ -1262,7 +1262,9 @@ struct VPhoneCustomFirmwareInstaller {
             else { return nil }
             print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
             let unplaced = Set(recordedPlan?.unplacedPatches ?? [])
-            var review = RecordedKernelcacheReview()
+            var review = RecordedKernelcacheReview(misses: FirmwarePatchSetCatalog.allDeclarations
+                .filter { $0.target == .firmware(.kernelcache) && unplaced.contains($0.identifier) }
+                .map { FirmwarePatchMiss($0) })
             if let pipeline, let recordedPlan {
                 do {
                     review = try pipeline.reviewRecordedKernelcache(data, recorded: recordedPlan)
@@ -1271,16 +1273,14 @@ struct VPhoneCustomFirmwareInstaller {
                 }
             }
             if !review.misses.isEmpty {
-                print("  [!] MISSED in it, since the last `fw patch` left them out: "
+                print("  [!] MISSED in it, since the last `fw patch` did not write them: "
                     + review.misses.map(\.identifier).sorted().joined(separator: ", "))
             }
             return PatchedKernelcache(
                 payload: data,
                 enabledKernelPatches: (recordedPlan?.placedPatches ?? []).union(review.inPlace),
                 notApplicable: Set(recordedPlan?.notApplicablePatches ?? []).union(review.notNeeded),
-                misses: FirmwarePatchSetCatalog.allDeclarations
-                    .filter { $0.target == .firmware(.kernelcache) && unplaced.contains($0.identifier) }
-                    .map { FirmwarePatchMiss($0) } + review.misses,
+                misses: review.misses,
             )
         }
         var pipeline: FirmwarePipeline?
