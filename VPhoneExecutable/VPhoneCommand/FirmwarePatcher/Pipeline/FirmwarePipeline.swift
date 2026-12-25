@@ -819,7 +819,7 @@ public final class FirmwarePipeline {
     /// Public so the tests and `vm create`'s template key can resolve a preset,
     /// external sets included, without a restore tree to patch.
     public func resolvePlan(iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> VPhonePatchPlan? {
-        guard let preset else { return nil }
+        guard let preset = preset.map(FirmwarePatchSetCatalog.current) else { return nil }
         try Self.validateExecutionPrivilege(preset: preset, effectiveUID: geteuid())
 
         var available = patchSets
@@ -838,8 +838,8 @@ public final class FirmwarePipeline {
             patchSets: available,
             iOSBase: iOSBase,
             cloudOS: cloudOS,
-            blocked: blockedPatches,
-            allowed: allowedPatches,
+            blocked: Set(FirmwarePatchSetCatalog.currentExcludedIdentifiers(blockedPatches.sorted())),
+            allowed: Set(FirmwarePatchSetCatalog.currentIdentifiers(allowedPatches.sorted())),
             presets: FirmwarePatchSetCatalog.builtInPresets,
         )
 

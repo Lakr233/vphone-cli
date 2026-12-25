@@ -19,7 +19,9 @@ extension KernelCustomFirmwarePatcher {
 
     private static let sysent_max_entries = 558
     private static let sysent_entry_size = 24
-    private static let sysent_pac_diversity: UInt32 = 0xBCAD
+    /// `sy_call_t`: `int (struct proc *, void *, int *)`.
+    private static let systemCallType = KernelFunctionPointerType(returningIntWith: "PPP")
+    private static let sysent_pac_diversity = UInt32(systemCallType.discriminator)
 
     // kcall10 semantics
     private static let kcall10_narg: UInt16 = 8
@@ -41,6 +43,12 @@ extension KernelCustomFirmwarePatcher {
         }
 
         let entry439 = sysEntOff + 439 * Self.sysent_entry_size
+
+        // 2. The row number is an ABI, but only from the real start of the table.
+        guard isKasInfo(entry: entry439, table: sysEntOff) else {
+            log("  [-] sysent[439] is not kas_info, or the table does not begin at system call 0")
+            return false
+        }
 
         // 3. Find a reusable 8-arg munge32 helper.
         let (mungerTarget, _, matchCount) = findMunge32ForNarg(
@@ -191,6 +199,33 @@ extension KernelCustomFirmwarePatcher {
         }
         log("  [+] sysent table base at foff 0x\(String(format: "%X", bestBase)) (\(bestLen) entries)")
         return bestBase
+    }
+
+    /// Whether the table begins with `nosys`, `exit`, `fork`, `read`, `write` and
+    /// row 439 is `kas_info(int, void *, size_t *)` between two rows that are not.
+    private func isKasInfo(entry: Int, table: Int) -> Bool {
+        struct Shape: Equatable {
+            var returnType: UInt32
+            var arguments: UInt16
+            var argumentBytes: UInt16
+        }
+        func shape(_ number: Int) -> Shape? {
+            let row = table + number * Self.sysent_entry_size
+            guard row >= 0, row + Self.sysent_entry_size <= buffer.count else { return nil }
+            return Shape(
+                returnType: buffer.original.loadLE(UInt32.self, at: row + 16),
+                arguments: buffer.original.loadLE(UInt16.self, at: row + 20),
+                argumentBytes: buffer.original.loadLE(UInt16.self, at: row + 22),
+            )
+        }
+        // _SYSCALL_RET_NONE, _INT_T and _SSIZE_T
+        let exit = Shape(returnType: 0, arguments: 1, argumentBytes: 4)
+        let fork = Shape(returnType: 1, arguments: 0, argumentBytes: 0)
+        let readAndWrite = Shape(returnType: 6, arguments: 3, argumentBytes: 12)
+        let kasInfo = Shape(returnType: 1, arguments: 3, argumentBytes: 12)
+        return shape(1) == exit && shape(2) == fork && shape(3) == readAndWrite && shape(4) == readAndWrite
+            && shape(439) == kasInfo && shape(438) != kasInfo && shape(440) != kasInfo
+            && Self.systemCallType.signs(buffer.original.loadLE(UInt64.self, at: entry))
     }
 
     // MARK: - Munger Finder

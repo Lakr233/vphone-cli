@@ -366,7 +366,12 @@ nothing; a model with ProMotion on cloudOS 27.2 does. Solved since; see the next
 | --- | --- |
 | 26.4 (23E5207q) | found, measured above |
 | 26.5, 27.0, 27.1 | no record |
-| 27.2 (24B115) | not found |
+| 27.2 (24B115) | not found up to 3.4.5; found since 3.4.6 |
+
+*2026-12-25:* the three loads are there. They are `ldrh` and `ldr` with other offsets, from one base
+as before, and the search asked for one addressing form. Since 3.4.6 it asks for width, height and
+rate at d, d+2 and d+4 from one base just before the call: `0xfffffe0007f67984` in the 27.2 kernel.
+The rate itself was already 120 Hz there, see the next section.
 
 Do not take the vphoned RPC `display.modes` as proof of the rate. In a 27.2 guest
 without the patch it lists 0, 60 and 120. Count frames while something moves.

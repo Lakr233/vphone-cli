@@ -1,5 +1,14 @@
 # C21 `patch_cred_label_update_execve`
 
+## Correction in 3.4.6: a NULL `csflags` pointer
+
+The success cave tests the pointer it reads from the stack, and its `cbz x26` skipped
+`#0x10`, four instructions: past `ldr`, `and` and `orr`, onto `str w8, [x26]`. A caller
+that passes no flags would have written to address 0. The branch now goes to
+`mov w0, #0`, one instruction further. The bodies below show the old distance.
+It is the only word of the patch that changed; the deny cave and the three branches
+are the same on every kernel. `kernel-boot-amfi_execve` is merged into this patch.
+
 ## Scope
 
 - Kernel used for reverse engineering: `kernelcache.research.vphone600`.

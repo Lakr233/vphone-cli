@@ -74,6 +74,10 @@ public enum FirmwareBootChainPatchSet {
 
             // MARK: LLB
 
+            // LLB runs neither in a DFU restore (iBSS, iBEC) nor in a normal boot, where
+            // `vphone-hv` loads the kernel itself. The restore only writes the image to
+            // the guest's disk, so a guest that boots proves none of these patches.
+
             VPhonePatchDeclaration(
                 identifier: "llb-cfw-serial_label",
                 title: "LLB serial label",

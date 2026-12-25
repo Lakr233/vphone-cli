@@ -1,5 +1,15 @@
 # B12 `patch_dounmount`
 
+> **Withdrawn in 3.4.6.** The call this patch removed is `vnode_rele(coveredvp)`, as the
+> XNU source quoted below shows. It drops the use count that the mount took on the vnode
+> below it (`ldadd` of -1 on `v_usecount`, read in the callee on cloudOS 26.4 beta
+> `0xfffffe0008eabd98` and 27.2 `0xfffffe0008e93da0`). Without it every successful
+> unmount leaked one use count, and the vnode below stayed busy. Nothing in the unmount
+> path is a permission check, so the patch allowed nothing either.
+> `kernel-boot-dounmount` is no longer declared or applied. A plan, receipt, preset or
+> option that names it is still read, and the name is ignored
+> (`FirmwarePatchSetCatalog.withdrawnPatches`). The rest of this page is the old record.
+
 ## Goal
 
 Keep the jailbreak `dounmount` patch aligned with the known-good upstream design in `/Users/qaq/Desktop/patch_fw.py`.
