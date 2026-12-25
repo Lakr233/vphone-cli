@@ -147,7 +147,9 @@ answer (`waitUntilFrontmost`). `apps.foreground` reports the Kit's `verified`
 and `source` values. If no unique focal app can be confirmed,
 a newly started process is reported with `frontmost_verified=false` and a
 warning. A failed start or an already running app without foreground
-confirmation remains an error.
+confirmation remains an error. With a `url`, `apps.launch` waits the same way,
+because FrontBoard answers before the app is in front, and reports what it
+finds in `frontmost_verified`; up to 3.4.6 that field was always false then.
 
 `apps.open_url` and `apps.launch` with a `url` open it in the app of
 `bundle_id` through FrontBoard (icli 1.2: `-[FBSSystemService
