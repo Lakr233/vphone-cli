@@ -12,7 +12,7 @@ import VPhonePatchKit
 @Suite("kernel-boot-syscallmask")
 struct KernelSyscallmaskTests {
     private struct Site {
-        var kernel: SyntheticKernel
+        var kernel: KernelImageFixture
         var argument: Int
     }
 
@@ -20,7 +20,7 @@ struct KernelSyscallmaskTests {
 
     /// `argument` is the word before the epilogue that hands on the mask.
     private func site(argument: UInt32 = 0xAA13_03E2, setterChecksNull: Bool = true) throws -> Site {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let unix = kernel.string("failed to apply unix syscall mask")
         let mach = kernel.string("failed to apply mach trap mask")
         let mig = kernel.string("failed to apply kernel MIG routine mask")

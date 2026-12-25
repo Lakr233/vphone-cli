@@ -12,7 +12,7 @@ import VPhonePatchKit
 
 struct KernelVmMapEntryTests {
     private struct Map {
-        var kernel: SyntheticKernel
+        var kernel: KernelImageFixture
         let associate: Int
         /// The two tests of current execute in `vm_map_delete`.
         var gates: [Int] = []
@@ -27,7 +27,7 @@ struct KernelVmMapEntryTests {
     /// `vm_map_entry_cs_associate` and `vm_map_protect`, which calls it with
     /// `vmkf_remap_prot_copy`.
     private func map(_ layout: Layout, failureClears: UInt32? = nil) throws -> Map {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let panic = kernel.string("vm_map_protect(%p,0x%llx,0x%llx) new=0x%x wired=%x @%s:%d")
         let monitor = try kernel.function([
             0xD503_237F, // pacibsp

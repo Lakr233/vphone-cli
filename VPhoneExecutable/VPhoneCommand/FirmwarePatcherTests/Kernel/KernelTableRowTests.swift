@@ -36,8 +36,8 @@ struct KernelTableRowTests {
     ]
 
     /// A kernel with a Sandbox policy whose rows start `shift` rows late.
-    private func policyKernel(shift: Int = 0, empty: Set<Int> = []) throws -> (kernel: SyntheticKernel, table: Int) {
-        var kernel = SyntheticKernel()
+    private func policyKernel(shift: Int = 0, empty: Set<Int> = []) throws -> (kernel: KernelImageFixture, table: Int) {
+        var kernel = KernelImageFixture()
         _ = kernel.string("policy")
         let name = kernel.string("Sandbox")
         let fullName = kernel.string("Seatbelt sandbox policy")
@@ -52,7 +52,7 @@ struct KernelTableRowTests {
         ])
         var rows = [UInt64](repeating: 0, count: 320)
         for (row, type) in Self.hooks where !empty.contains(row) {
-            rows[row + shift] = SyntheticKernel.signed(hook, type)
+            rows[row + shift] = KernelImageFixture.signed(hook, type)
         }
         let table = kernel.data(rows)
         _ = kernel.data([UInt64(name), UInt64(fullName), 0, 0, UInt64(table)])
@@ -90,8 +90,8 @@ struct KernelTableRowTests {
     // MARK: - sysent
 
     /// A system call table whose row 439 is `kas_info` when `shift` is 0.
-    private func systemCallKernel(shift: Int = 0) throws -> (kernel: SyntheticKernel, row: Int) {
-        var kernel = SyntheticKernel()
+    private func systemCallKernel(shift: Int = 0) throws -> (kernel: KernelImageFixture, row: Int) {
+        var kernel = KernelImageFixture()
         let call = try kernel.function([
             0xD503_237F, // pacibsp
             0xD65F_0FFF, // retab
@@ -101,7 +101,7 @@ struct KernelTableRowTests {
             0xD65F_0FFF, // retab
         ])
         func row(_ returnType: UInt64, _ arguments: UInt64, _ bytes: UInt64) -> [UInt64] {
-            [SyntheticKernel.signed(call, 0xBCAD), SyntheticKernel.signed(munge, 0x1234), returnType | arguments << 32 | bytes << 48]
+            [KernelImageFixture.signed(call, 0xBCAD), KernelImageFixture.signed(munge, 0x1234), returnType | arguments << 32 | bytes << 48]
         }
         var rows = [[UInt64]](repeating: row(1, 0, 0), count: 558)
         rows[1] = row(0, 1, 4)

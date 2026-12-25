@@ -11,8 +11,8 @@ struct KernelBootPatchSiteTests {
     // MARK: - bsd_init
 
     /// `bsd_init` around its root authentication, `gates` times.
-    private func bsdInit(gates: Int = 1) throws -> (kernel: SyntheticKernel, gate: Int) {
-        var kernel = SyntheticKernel()
+    private func bsdInit(gates: Int = 1) throws -> (kernel: KernelImageFixture, gate: Int) {
+        var kernel = KernelImageFixture()
         let message = kernel.string("rootvp not authenticated after mounting @%s:%d")
         let panic = try kernel.function([
             0xD503_237F, // pacibsp
@@ -71,7 +71,7 @@ struct KernelBootPatchSiteTests {
     /// Two refusals of the role lookup are about the entitlement. The third is about
     /// its arguments, and the caller has to see that one.
     @Test func `the role lookup still refuses wrong arguments`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let entitlement = kernel.string("com.apple.apfs.get-dev-by-role")
         let needs = kernel.string("%s:%d: %s This operation needs entitlement\n")
         let denied = kernel.string("%s:%d: %s lookup takes place out of a volume group, but the source volume is in one\n")
@@ -123,7 +123,7 @@ struct KernelBootPatchSiteTests {
 
     /// The first guard keeps a NULL process from the function called after it.
     @Test func `the NULL check before the permission check stays`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let function = try kernel.function([
             0xD503_237F, // pacibsp
             0xF940_0E74, // ldr x20, [x19, #0x18]
@@ -147,7 +147,7 @@ struct KernelBootPatchSiteTests {
 
     /// A process without code signing flags has a NULL pointer to them.
     @Test func `the cave leaves a NULL flags pointer alone`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let killing = kernel.string("AMFI: hook..execve() killing %s (pid %u): %s\n")
         let body: [UInt32] = [
             0xD503_237F, // pacibsp

@@ -1,4 +1,4 @@
-// SyntheticKernel.swift — A kernelcache reduced to a few functions, strings and pointers.
+// KernelImageFixture.swift — A kernelcache reduced to a few functions, strings and pointers.
 //
 // The words of the functions are keystone 0.9.2 (Homebrew `kstool`, outside this
 // repository), assembled function by function at address 0. `pacibsp`, `autibsp`,
@@ -12,7 +12,7 @@ import Foundation
 import Testing
 import VPhonePatchKit
 
-struct SyntheticKernel {
+struct KernelImageFixture {
     static let baseAddress: UInt64 = 0xFFFF_FE00_0700_4000
     private static let strings = 0x1000
     private static let pointers = 0x4000

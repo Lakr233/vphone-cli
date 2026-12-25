@@ -25,7 +25,7 @@ struct KernelPatcherControlFlowTests {
     ]
 
     private func length(of function: [UInt32]) throws -> Int {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let start = try kernel.function(function)
         try kernel.function(Self.leaf)
         try kernel.function(Self.framed)
@@ -67,7 +67,7 @@ struct KernelPatcherControlFlowTests {
     }
 
     @Test func `a tail call leaves the function`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let start = try kernel.function([
             0xD503_237F, // pacibsp
             0xA9BF_7BFD, // stp x29, x30, [sp, #-0x10]!
@@ -111,7 +111,7 @@ struct KernelPatcherControlFlowTests {
     // MARK: - Panic
 
     /// `count` functions that hand `format` to `callee`.
-    private func callers(of callee: Int, format: Int, count: Int, in kernel: inout SyntheticKernel) throws {
+    private func callers(of callee: Int, format: Int, count: Int, in kernel: inout KernelImageFixture) throws {
         for _ in 0 ..< count {
             try kernel.function([
                 0xD503_237F, // pacibsp
@@ -124,7 +124,7 @@ struct KernelPatcherControlFlowTests {
     }
 
     @Test func `the function that takes the panic formats is found among busier ones`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let format = kernel.string("zone %p is not in zone_map @%s:%d")
         let message = kernel.string("%s:%d: entered")
         var functions: [Int] = []
@@ -142,7 +142,7 @@ struct KernelPatcherControlFlowTests {
 
     /// The most called functions say nothing: a patch that needs `_panic` must miss.
     @Test func `without the panic formats there is no panic function`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let message = kernel.string("%s:%d: entered")
         var functions: [Int] = []
         for _ in 0 ..< 4 {
@@ -157,7 +157,7 @@ struct KernelPatcherControlFlowTests {
     }
 
     @Test func `two functions with as many panic formats are none`() throws {
-        var kernel = SyntheticKernel()
+        var kernel = KernelImageFixture()
         let format = kernel.string("zone %p is not in zone_map @%s:%d")
         let first = try kernel.function(Self.framed)
         let second = try kernel.function(Self.framed)

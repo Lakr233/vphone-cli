@@ -9,8 +9,8 @@ import VPhonePatchKit
 @Suite("kernel-cfw-display_promotion")
 struct KernelParavirtDisplayRefreshTests {
     /// `createDisplayAttributes`, with the three loads of one mode in it.
-    private func kernel(loads: [UInt32]) throws -> (kernel: SyntheticKernel, refresh: Int) {
-        var kernel = SyntheticKernel()
+    private func kernel(loads: [UInt32]) throws -> (kernel: KernelImageFixture, refresh: Int) {
+        var kernel = KernelImageFixture()
         let name = kernel.string("createDisplayAttributes")
         let makeTiming = try kernel.function([
             0xD503_237F, // pacibsp
