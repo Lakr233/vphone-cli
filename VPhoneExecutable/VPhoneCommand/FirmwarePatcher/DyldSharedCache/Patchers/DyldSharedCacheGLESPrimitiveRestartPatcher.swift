@@ -57,6 +57,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
     public static func patch(
         chunksDirectory: URL,
         dryRun: Bool = false,
+        lowersFirst: Bool = false,
         captureUndo: Bool = false,
         onUndo: ((DyldSharedCacheUndoLog) -> Void)? = nil,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
@@ -64,7 +65,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         let chunks = try DyldSharedCacheChunkSet(directory: chunksDirectory, captureUndo: captureUndo)
         do {
             let resolver = try DyldSharedCacheSymbolResolver(chunks: chunks)
-            let result = try patch(chunks: chunks, resolver: resolver, dryRun: dryRun, log: log)
+            let result = try patch(chunks: chunks, resolver: resolver, dryRun: dryRun, lowersFirst: lowersFirst, log: log)
             if captureUndo, let undo = chunks.takeUndoLog() { onUndo?(undo) }
             return result
         } catch {
@@ -80,6 +81,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         chunks: DyldSharedCacheChunkSet,
         resolver: DyldSharedCacheSymbolResolver,
         dryRun: Bool = false,
+        lowersFirst: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
         let function = try resolver.address(of: symbolName, inImage: imagePath)
@@ -103,7 +105,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         }) else { throw PatcherError.invalidFormat("\(label) header padding is not executable") }
         let plan = try plan(site: site, fields: state, padding: padding) { try chunks.bytesAtVMA($0, length: $1) }
         log?("  [.] \(label) callback @ 0x\(String(function, radix: 16)); trampoline @ 0x\(String(plan.cave, radix: 16))")
-        if !dryRun { try requireLowered(site) }
+        try requireMovableEntry(site, lowersFirst: dryRun && lowersFirst)
         log?("  [\(plan.alreadyPatched ? "=" : dryRun ? "~" : "+")] disabled indexed strips use GLEngine primitive buffers\(plan.alreadyPatched ? " (already patched)" : "")")
         var reattestation: DyldSharedCacheReattestation?
         if !dryRun, !plan.alreadyPatched {
@@ -151,10 +153,14 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         )
     }
 
-    static func requireLowered(_ site: Site) throws {
-        guard !site.signsWithAddress else {
+    /// The trampoline runs the instruction it displaces, and a signature made
+    /// with the address of another place does not match on return. Such an entry
+    /// is refused, on a dry run as well, unless the cache's arm64e.x1
+    /// instructions are lowered between the dry run and the write.
+    static func requireMovableEntry(_ site: Site, lowersFirst: Bool) throws {
+        guard lowersFirst || !site.signsWithAddress else {
             throw PatcherError.patchSiteNotFound(
-                "\(label) entry still signs with its address (arm64e.x1); lower the cache first (dyld-cfw-arm64e_x1_cache)",
+                "\(label) entry signs with its own address (arm64e.x1), so it cannot run from a trampoline",
             )
         }
     }

@@ -171,20 +171,20 @@ extension FirmwarePipeline {
     /// original was kept, and is passed through untouched.
     func staleFirmwareError(component: String, underlying: any Error) -> any Error {
         guard let patcherError = underlying as? PatcherError,
-              case .patchSiteNotFound = patcherError
+              case let .patchSiteNotFound(site) = patcherError
         else { return underlying }
         return PatcherError.patchSiteNotFound(
             """
-            \(component): no patch site in a file this run had to take as unpatched.
+            \(site)
 
-            This VM was patched by a build that kept no copy of its original boot \
-            chain, so \(component) on disk is already patched and cannot be patched \
-            again. Nothing was changed.
+            \(component) was left as it was. This run had no copy of the original, so \
+            the file may already be patched. Early builds kept no copy, and what \
+            they patched cannot be patched again.
 
-            Delete the VM's *_Restore directory and run `vphone-cli fw prepare` again \
-            to lay down a clean boot chain. From then on every `fw patch` re-patches \
-            the originals kept in \(Self.originalsDirectoryName)/ and can be re-run \
-            as often as you like.
+            If such a build patched this VM, delete its *_Restore directory and run \
+            `vphone-cli fw prepare` again to lay down a clean boot chain. From then on \
+            every `fw patch` re-patches the originals kept in \
+            \(Self.originalsDirectoryName)/ and can be re-run as often as you like.
             """,
         )
     }

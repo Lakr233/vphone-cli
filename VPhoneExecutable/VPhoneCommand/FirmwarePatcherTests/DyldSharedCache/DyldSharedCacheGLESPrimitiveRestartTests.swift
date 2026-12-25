@@ -85,26 +85,60 @@ struct DyldSharedCacheGLESPrimitiveRestartTests {
     }
 
     /// The installer probes the cache before it lowers arm64e.x1 instructions,
-    /// so the probe has to know both forms. Only the lowered one may be written.
+    /// so the probe has to know both forms. Only the lowered one may be moved
+    /// into a trampoline.
     @Test(arguments: [0xDAC1_A7FE, 0xDAC1_87FE] as [UInt32]) // pacibsppc, pacnbibsppc
-    func `an entry that signs with its address is found and written only once lowered`(word: UInt32) throws {
+    func `an entry that signs with its address is found and moved only once lowered`(word: UInt32) throws {
         var original = entryFixture()
         original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
         let probed = try Patcher.findEntry(in: decode(original))
         #expect(probed.address == entry)
         #expect(probed.existingCave == nil)
-        #expect(throws: PatcherError.self) { try Patcher.requireLowered(probed) }
+        #expect(throws: PatcherError.self) { try Patcher.requireMovableEntry(probed, lowersFirst: false) }
+        try Patcher.requireMovableEntry(probed, lowersFirst: true)
 
         let signing = try #require(decode(original).first)
         original.replaceSubrange(0 ..< 4, with: try #require(try VPhoneArm64eX1Lowering.replacement(for: signing)))
         let lowered = try Patcher.findEntry(in: decode(original))
         #expect(original == entryFixture())
-        try Patcher.requireLowered(lowered)
+        try Patcher.requireMovableEntry(lowered, lowersFirst: false)
 
         // The rest of the entry is checked as before.
         original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
         original.replaceSubrange(4 ..< 8, with: ARM64.nop)
         #expect(throws: PatcherError.self) { try Patcher.findEntry(in: decode(original)) }
+    }
+
+    /// A dry run that accepts what the write refuses turns a missed patch into
+    /// a failed one, and an update stops at a failed one.
+    @Test func `a dry run refuses what the write would refuse`() throws {
+        let signing = ARM64.encodeU32(0xDAC1_A7FE) // pacibsppc
+        func cache(entry: Data) -> SyntheticDyldCache {
+            .init(images: [.init(installName: Patcher.imagePath, functions: [
+                (Patcher.symbolName, entry), (Patcher.stateSymbol, stateFixture()),
+            ], hasTextSegment: true)])
+        }
+        func patch(_ directory: URL, dryRun: Bool, lowersFirst: Bool = false) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
+            try Patcher.patch(chunksDirectory: directory, dryRun: dryRun, lowersFirst: lowersFirst, log: nil)
+        }
+        try cache(entry: signing + entryFixture().dropFirst(4)).withDirectory { directory in
+            // Nothing lowers the cache: on a Mac that runs arm64e.x1 itself, or
+            // with that patch off.
+            #expect {
+                _ = try patch(directory, dryRun: true)
+            } throws: { error in
+                guard case let .patchSiteNotFound(reason) = error as? PatcherError else { return false }
+                return reason.contains("signs with its own address") && !reason.contains("lower")
+            }
+            #expect(try patch(directory, dryRun: true, lowersFirst: true).sitesWritten == 0)
+            // The write looks at the instruction itself, whatever was expected.
+            #expect(throws: PatcherError.self) { try patch(directory, dryRun: false, lowersFirst: true) }
+        }
+        try cache(entry: entryFixture()).withDirectory { directory in
+            #expect(try patch(directory, dryRun: true).sitesWritten == 0)
+            #expect(try patch(directory, dryRun: false).sitesWritten == 2)
+            #expect(try patch(directory, dryRun: false).wasAlreadyPatched)
+        }
     }
 
     @Test func `admits only unused padding or its complete previous trampoline`() throws {

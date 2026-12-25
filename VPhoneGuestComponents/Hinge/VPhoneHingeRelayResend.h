@@ -1,5 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
+#include <mach-o/dyld.h>
 #include <objc/runtime.h>
 
 // MARK: - The relay's resend, in locationd
@@ -40,8 +41,8 @@ static void VPhoneHingeRelayFeedResending(id<VPhoneHingeRelay> relay, SEL select
 }
 
 /// The method `cls` itself implements for `selector`, if its return value and
-/// arguments are of the types in `shape` ("v@" returns nothing, takes an object).
-/// Reads the method list only, so the class is not initialized.
+/// arguments are of the types in `shape` ("v@" returns nothing, takes an object;
+/// NULL is any). Reads the method list only, so the class is not asked anything.
 static Method VPhoneHingeOwnMethod(Class cls, SEL selector, const char *shape) {
     unsigned count = 0;
     Method found = NULL;
@@ -50,7 +51,9 @@ static Method VPhoneHingeOwnMethod(Class cls, SEL selector, const char *shape) {
         if (method_getName(methods[index]) == selector)
             found = methods[index];
     free(methods);
-    if (!found || method_getNumberOfArguments(found) != strlen(shape) + 1)
+    if (!found || !shape)
+        return found;
+    if (method_getNumberOfArguments(found) != strlen(shape) + 1)
         return NULL;
     char type[64];
     method_getReturnType(found, type, sizeof(type));
@@ -62,48 +65,80 @@ static Method VPhoneHingeOwnMethod(Class cls, SEL selector, const char *shape) {
     return fits ? found : NULL;
 }
 
-/// The classes among `names` that take angles and hold the last one and an
-/// interpolator. A release has one, or none before 27.2. Looking at a class
-/// realizes it, and locationd has thousands, so only those called a relay are
-/// looked at, whatever the rest of the name.
-static NSArray<Class> *VPhoneHingeRelays(const char **names, unsigned count) {
+/// What a class says it is to the hinge.
+typedef NS_ENUM(NSInteger, VPhoneHingeRelayKind) {
+    VPhoneHingeRelayNone,
+    /// Takes angles and holds none, so it sends every value on, as 27.1's does.
+    VPhoneHingeRelaySendsAll,
+    /// Takes angles, holds the last one and has an interpolator.
+    VPhoneHingeRelaySkipsEqual,
+};
+
+static VPhoneHingeRelayKind VPhoneHingeKindOfRelay(Class cls) {
+    if (!VPhoneHingeOwnMethod(cls, @selector(_feedAngleUpdate:), "v@"))
+        return VPhoneHingeRelayNone;
+    if (!VPhoneHingeOwnMethod(cls, @selector(effectiveAngle), NULL))
+        return VPhoneHingeRelaySendsAll;
+    return VPhoneHingeOwnMethod(cls, @selector(effectiveAngle), "@") &&
+            VPhoneHingeOwnMethod(cls, @selector(interpolator), "@")
+        ? VPhoneHingeRelaySkipsEqual
+        : VPhoneHingeRelayNone;
+}
+
+/// The classes among `names` of one kind. Looking at a class realizes it, and
+/// locationd has thousands, so only those called a relay are looked at, whatever
+/// the rest of the name.
+static NSArray<Class> *VPhoneHingeRelays(const char **names, unsigned count, VPhoneHingeRelayKind kind) {
     NSMutableArray<Class> *relays = [NSMutableArray array];
     for (unsigned index = 0; index < count; index++) {
-        if (!strstr(names[index], "Relay"))
-            continue;
-        Class cls = objc_lookUpClass(names[index]);
-        if (VPhoneHingeOwnMethod(cls, @selector(_feedAngleUpdate:), "v@") &&
-            VPhoneHingeOwnMethod(cls, @selector(effectiveAngle), "@") &&
-            VPhoneHingeOwnMethod(cls, @selector(interpolator), "@"))
+        Class cls = strstr(names[index], "Relay") ? objc_lookUpClass(names[index]) : Nil;
+        if (cls && VPhoneHingeKindOfRelay(cls) == kind)
             [relays addObject:cls];
     }
     return relays;
 }
 
-/// Makes the only one of `relays` resend an unchanged angle, once. Returns what
-/// it did, for the log; the classes stay as they are in every other case.
-static NSString *VPhoneHingeInstallRelayResend(NSArray<Class> *relays, Class interpolator) {
+/// The class the relay declares its interpolator to be, if it takes an angle and
+/// a duration.
+static Class VPhoneHingeInterpolatorOfRelay(Class relay) {
+    objc_property_t property = class_getProperty(relay, "interpolator");
+    char *type = property ? property_copyAttributeValue(property, "T") : NULL;
+    NSString *name = type ? @(type) : nil;
+    free(type);
+    if (![name hasPrefix:@"@\""] || ![name hasSuffix:@"\""] || name.length < 4)
+        return Nil;
+    Class cls = objc_lookUpClass([name substringWithRange:NSMakeRange(2, name.length - 3)].UTF8String);
+    return VPhoneHingeOwnMethod(cls, @selector(interpolateToAngle:duration:), "vfd") ? cls : Nil;
+}
+
+/// Makes the only relay among `names` resend an unchanged angle, once. Returns
+/// what it did, for the log; the classes stay as they are in every other case.
+/// Only a relay that was found and holds no angle needs nothing. One that was
+/// not found is a miss.
+static NSString *VPhoneHingeInstallRelayResend(const char **names, unsigned count) {
     if (VPhoneHingeRelayFeed)
         return @"already installed";
-    if (!interpolator)
-        return @"not needed, the relay of this release sends every angle";
-    if (!VPhoneHingeOwnMethod(interpolator, @selector(interpolateToAngle:duration:), "vfd"))
-        return @"MISSING, the angle interpolator has another interface";
+    NSArray<Class> *relays = VPhoneHingeRelays(names, count, VPhoneHingeRelaySkipsEqual);
+    NSArray<Class> *older = VPhoneHingeRelays(names, count, VPhoneHingeRelaySendsAll);
+    if (relays.count == 0 && older.count == 1)
+        return [NSString stringWithFormat:@"not needed, %s sends every angle", class_getName(older.firstObject)];
     if (relays.count != 1)
         return [NSString stringWithFormat:@"MISSING, %lu classes fit the relay", (unsigned long)relays.count];
+    if (!VPhoneHingeInterpolatorOfRelay(relays.firstObject))
+        return [NSString stringWithFormat:@"MISSING, the angle interpolator of %s has another interface",
+                                          class_getName(relays.firstObject)];
     Method feed = VPhoneHingeOwnMethod(relays.firstObject, @selector(_feedAngleUpdate:), "v@");
     VPhoneHingeRelayFeed = method_getImplementation(feed);
     method_setImplementation(feed, (IMP)VPhoneHingeRelayFeedResending);
     return [NSString stringWithFormat:@"installed in %s", class_getName(relays.firstObject)];
 }
 
-/// Looks for the relay in the image that has the interpolator.
+/// Looks for the relay in the program itself: it is locationd's own class.
 static NSString *VPhoneHingeFindAndInstallRelayResend(void) {
-    Class interpolator = objc_lookUpClass("CMAngleInterpolator");
-    const char *image = interpolator ? class_getImageName(interpolator) : NULL;
     unsigned count = 0;
+    const char *image = _dyld_get_image_name(0);
     const char **names = image ? objc_copyClassNamesForImage(image, &count) : NULL;
-    NSString *result = VPhoneHingeInstallRelayResend(VPhoneHingeRelays(names, count), interpolator);
+    NSString *result = VPhoneHingeInstallRelayResend(names, count);
     free(names);
     return result;
 }
