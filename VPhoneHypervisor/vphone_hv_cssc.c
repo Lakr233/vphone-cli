@@ -215,9 +215,36 @@ __asm__(
     ".text\n"
 );
 
+/* Vector 0 (synchronous, from the kernel on a thread's stack), on the exception stack. The kernel's handler
+ * begins with the same push, so it is entered one instruction in, with x0 and x1 as they came. */
+__asm__(
+    ".section __TEXT,__const\n"
+    ".p2align 5\n"
+    ".globl _vphone_hv_read_guard_code, _vphone_hv_read_guard_read, _vphone_hv_read_guard_to_kernel\n"
+    ".globl _vphone_hv_read_guard_resume, _vphone_hv_read_guard_end\n"
+    "_vphone_hv_read_guard_code:\n"
+    "    stp   x0, x1, [sp, #-16]!\n"
+    "    mrs   x0, elr_el1\n"
+    "_vphone_hv_read_guard_read:\n"
+    "    adr   x1, .\n"                    /* the read */
+    "    cmp   x0, x1\n"
+    "    b.eq  1f\n"
+    "    ldp   x0, x1, [sp]\n"
+    "_vphone_hv_read_guard_to_kernel:\n"
+    "    b     .\n"                        /* vector 0's handler, after its push */
+    "_vphone_hv_read_guard_resume:\n"
+    "1:  adr   x0, .\n"                    /* where to go on without the read */
+    "    msr   elr_el1, x0\n"
+    "    ldp   x0, x1, [sp], #16\n"
+    "    eret\n"
+    "_vphone_hv_read_guard_end:\n"
+    ".text\n"
+);
+
 enum {
     VECTOR_SLOT_WORDS = 32,
     VECTOR_TABLE_BYTES = 0x800,
+    SLOT_KERNEL_FAULT = 0,
     SLOT_FAULT = 4,
     SLOT_PROGRAM = 8,
     INSN_NOP = 0xd503201fU,
@@ -247,6 +274,14 @@ static bool encode_branch(size_t from, size_t to, uint32_t *out) {
     return true;
 }
 
+/* `adr` in the register that `insn` names. */
+static bool encode_adr(uint32_t insn, size_t from, size_t to, uint32_t *out) {
+    int64_t rel = (int64_t)to - (int64_t)from;
+    if (rel < -(1LL << 20) || rel >= (1LL << 20)) return false;
+    *out = 0x10000000U | (((uint32_t)rel & 3U) << 29) | ((((uint32_t)rel >> 2) & 0x7ffffU) << 5) | (insn & 0x1fU);
+    return true;
+}
+
 /* The kernel's vectors: the four entries from a program branch to handlers that push x0 and x1, and the
  * rest of each slot is padding. */
 static bool is_vector_table(const uint8_t *text, size_t size, size_t off) {
@@ -260,6 +295,17 @@ static bool is_vector_table(const uint8_t *text, size_t size, size_t off) {
     return fault != SIZE_MAX && word_at(text, fault) == INSN_GIVE_UP_X18;
 }
 
+/* The only vector table in the text, or SIZE_MAX. */
+static size_t find_vector_table(const uint8_t *text, size_t size) {
+    size_t table = SIZE_MAX;
+    for (size_t o = 0; o + VECTOR_TABLE_BYTES <= size; o += VECTOR_TABLE_BYTES) {
+        if (!is_vector_table(text, size, o)) continue;
+        if (table != SIZE_MAX) return SIZE_MAX;
+        table = o;
+    }
+    return table;
+}
+
 static bool find_cave(const uint8_t *text, size_t size, size_t bytes, size_t *out) {
     for (size_t o = size >= bytes ? (size - bytes) & ~(size_t)31 : 0; o >= size / 2 && o > 0; o -= 32) {
         size_t k = 0;
@@ -271,12 +317,8 @@ static bool find_cave(const uint8_t *text, size_t size, size_t bytes, size_t *ou
 
 bool vphone_hv_cssc_install(uint8_t *text, size_t size, size_t eret_off) {
     const size_t bytes = (size_t)(vphone_hv_cssc_end - vphone_hv_cssc_code) * 4U;
-    size_t table = SIZE_MAX, cave = 0;
-    for (size_t o = 0; o + VECTOR_TABLE_BYTES <= size; o += VECTOR_TABLE_BYTES) {
-        if (!is_vector_table(text, size, o)) continue;
-        if (table != SIZE_MAX) return false;
-        table = o;
-    }
+    const size_t table = find_vector_table(text, size);
+    size_t cave = 0;
     if (table == SIZE_MAX || !find_cave(text, size, bytes, &cave)) return false;
 
     const size_t program_slot = table + SLOT_PROGRAM * VECTOR_SLOT_WORDS * 4U;
@@ -296,6 +338,30 @@ bool vphone_hv_cssc_install(uint8_t *text, size_t size, size_t eret_off) {
         if (!encode_branch(branches[i].from, branches[i].to, &encoded[i])) return false;
     memcpy(text + cave, vphone_hv_cssc_code, bytes);
     for (size_t i = 0; i < BRANCHES; i++) memcpy(text + branches[i].from, &encoded[i], 4);
+    return true;
+}
+
+// MARK: - Reads Of A Program's Instruction Inside The Kernel
+
+size_t vphone_hv_read_guard_bytes(void) { return (size_t)(vphone_hv_read_guard_end - vphone_hv_read_guard_code) * 4U; }
+
+bool vphone_hv_read_guard_install(uint8_t *text, size_t size, size_t at, size_t read_off, size_t resume_off) {
+    const size_t table = find_vector_table(text, size), bytes = vphone_hv_read_guard_bytes();
+    if (table == SIZE_MAX || (at & 3U) || at > size || size - at < bytes) return false;
+    const size_t slot = table + SLOT_KERNEL_FAULT * VECTOR_SLOT_WORDS * 4U, handler = branch_target(text, size, slot);
+    if (handler == SIZE_MAX || word_at(text, handler) != INSN_PUSH_X0_X1) return false;
+#define IN_GUARD(label) (at + (size_t)((label) - vphone_hv_read_guard_code) * 4U)
+    uint32_t to_code, to_kernel, read, resume;
+    if (!encode_branch(slot, at, &to_code) ||
+        !encode_branch(IN_GUARD(vphone_hv_read_guard_to_kernel), handler + 4U, &to_kernel) ||
+        !encode_adr(*vphone_hv_read_guard_read, IN_GUARD(vphone_hv_read_guard_read), read_off, &read) ||
+        !encode_adr(*vphone_hv_read_guard_resume, IN_GUARD(vphone_hv_read_guard_resume), resume_off, &resume)) return false;
+    memcpy(text + at, vphone_hv_read_guard_code, bytes);
+    memcpy(text + IN_GUARD(vphone_hv_read_guard_to_kernel), &to_kernel, 4);
+    memcpy(text + IN_GUARD(vphone_hv_read_guard_read), &read, 4);
+    memcpy(text + IN_GUARD(vphone_hv_read_guard_resume), &resume, 4);
+    memcpy(text + slot, &to_code, 4);
+#undef IN_GUARD
     return true;
 }
 

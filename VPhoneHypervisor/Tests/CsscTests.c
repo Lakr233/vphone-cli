@@ -14,9 +14,9 @@
 
 // MARK: - Running The Code
 
-enum { TO_KERNEL = 1, TO_FAULT_HANDLER, TO_PROGRAM };
+enum { TO_KERNEL = 1, TO_FAULT_HANDLER, TO_PROGRAM, GUARD_TO_KERNEL, GUARD_TO_RESUME };
 enum { ELR_LITERAL = 1000, SPSR_LITERAL = 1002, ESR_LITERAL = 1004, EXIT_LITERAL = 1006, X16_LITERAL = 1008,
-       ENTRY = 890, FAULT_ENTRY = 892, EXITS = 900 }; /* words */
+       GUARD = 800, GUARD_ENTRY = 888, ENTRY = 890, FAULT_ENTRY = 892, EXITS = 900 }; /* words */
 enum { REG_X18 = 18, WORDS = 1024, STACK = 0x4000 };
 static const uint64_t k_undefined = 0x2000000ULL;
 
@@ -57,6 +57,7 @@ __asm__(
 );
 
 static size_t word_of(const uint32_t *label) { return (size_t)(label - vphone_hv_cssc_code); }
+static size_t guard_word_of(const uint32_t *label) { return (size_t)(label - vphone_hv_read_guard_code); }
 static uint32_t load_literal(uint32_t rt, size_t from, size_t literal) {
     return 0x58000000U | (uint32_t)(((literal - from) & 0x7ffffU) << 5) | rt;
 }
@@ -65,7 +66,7 @@ static uint32_t branch(size_t from, size_t to) { return 0x14000000U | ((uint32_t
 static void prepare(void) {
     size_t n = word_of(vphone_hv_cssc_end), replaced = 0;
     g_code = mmap(NULL, WORDS * 4U, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
-    assert(g_code != MAP_FAILED && n < ENTRY);
+    assert(g_code != MAP_FAILED && n < GUARD && GUARD + vphone_hv_read_guard_bytes() / 4U < GUARD_ENTRY);
     pthread_jit_write_protect_np(0);
     for (size_t i = 0; i < n; i++) {
         uint32_t w = vphone_hv_cssc_code[i], sub = w;
@@ -86,13 +87,22 @@ static void prepare(void) {
         g_code[i] = sub;
     }
     assert(replaced == 11);
-    const struct { const uint32_t *from; uint32_t kind; } ways[] = {
-        {vphone_hv_cssc_to_kernel, TO_KERNEL}, {vphone_hv_cssc_to_fault_handler, TO_FAULT_HANDLER},
-        {vphone_hv_cssc_to_program, TO_PROGRAM},
+    for (size_t i = 0; i < vphone_hv_read_guard_bytes() / 4U; i++) {
+        uint32_t w = vphone_hv_read_guard_code[i];
+        if (w == 0xd5384020U) w = load_literal(0, GUARD + i, ELR_LITERAL); /* mrs x0, elr_el1 */
+        else if (w == 0xd5184020U) w = 0xf81d83e0U;                        /* msr elr_el1, x0: [sp, #-40] */
+        g_code[GUARD + i] = w;
+    }
+    const size_t guard_return = GUARD + vphone_hv_read_guard_bytes() / 4U - 1U;
+    assert(g_code[guard_return] == 0xd69f03e0U); /* eret */
+    const struct { size_t from; uint32_t kind; } ways[] = {
+        {word_of(vphone_hv_cssc_to_kernel), TO_KERNEL}, {word_of(vphone_hv_cssc_to_fault_handler), TO_FAULT_HANDLER},
+        {word_of(vphone_hv_cssc_to_program), TO_PROGRAM},
+        {GUARD + guard_word_of(vphone_hv_read_guard_to_kernel), GUARD_TO_KERNEL}, {guard_return, GUARD_TO_RESUME},
     };
-    for (size_t i = 0, at = EXITS; i < 3; i++) {
-        assert(*ways[i].from == 0x14000000U);
-        g_code[word_of(ways[i].from)] = branch(word_of(ways[i].from), at);
+    for (size_t i = 0, at = EXITS; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        assert(g_code[ways[i].from] == 0x14000000U || ways[i].kind == GUARD_TO_RESUME);
+        g_code[ways[i].from] = branch(ways[i].from, at);
         if (ways[i].kind == TO_PROGRAM) g_code[at++] = 0xa9408400U; /* ldp x0, x1, [x0, #8], as before the return */
         g_code[at++] = 0xd11003ffU;                                 /* sub sp, sp, #0x400 */
         g_code[at++] = 0xa90047f0U;                                 /* stp x16, x17, [sp] */
@@ -101,10 +111,12 @@ static void prepare(void) {
         g_code[at++] = 0xd2800011U | (ways[i].kind << 5);           /* mov x17, #kind */
         g_code[at++] = 0xd61f0200U;                                 /* br x16 */
     }
-    const struct { size_t stub; const uint32_t *to; } entries[] = {{ENTRY, vphone_hv_cssc_code}, {FAULT_ENTRY, vphone_hv_cssc_fault}};
-    for (size_t i = 0; i < 2; i++) {
+    const struct { size_t stub, to; } entries[] = {
+        {ENTRY, 0}, {FAULT_ENTRY, word_of(vphone_hv_cssc_fault)}, {GUARD_ENTRY, GUARD},
+    };
+    for (size_t i = 0; i < 3; i++) {
         g_code[entries[i].stub] = load_literal(16, entries[i].stub, X16_LITERAL);
-        g_code[entries[i].stub + 1U] = branch(entries[i].stub + 1U, word_of(entries[i].to));
+        g_code[entries[i].stub + 1U] = branch(entries[i].stub + 1U, entries[i].to);
     }
     void (*exit_to)(void) = leave;
     memcpy(g_code + EXIT_LITERAL, &exit_to, 8);
@@ -292,6 +304,23 @@ static void test_page_gone(void) {
     puts("ok: a page that goes away before the read is left to the kernel");
 }
 
+static void test_guarded_read(void) {
+    /* Not filled in, `adr` gives its own address: the read is then at that word, and so is the place to go on. */
+    const uint64_t read = (uint64_t)(g_code + GUARD + guard_word_of(vphone_hv_read_guard_read));
+    const uint64_t resume = (uint64_t)(g_code + GUARD + guard_word_of(vphone_hv_read_guard_resume));
+    cpu_t in = random_cpu();
+    assert(run(&in, GUARD_ENTRY, 0, read, 0) == GUARD_TO_RESUME);
+    assert(g_cpu.sp == in.sp && stack_word(in.sp - 16U, -40) == resume);
+    same_registers(&in, 0, 31);
+    for (int64_t off = -8; off <= 8; off += 4) {
+        if (off == 0) continue;
+        assert(run(&in, GUARD_ENTRY, 0, read + (uint64_t)off, 0) == GUARD_TO_KERNEL);
+        check_kernel_entry(&in);
+        same_registers(&in, 0, 31);
+    }
+    puts("ok: a fault of the guarded read goes on after it, and every other one goes to the kernel");
+}
+
 static void put(uint8_t *text, size_t off, uint32_t w) { memcpy(text + off, &w, 4); }
 static uint32_t get(const uint8_t *text, size_t off) { uint32_t w; memcpy(&w, text + off, 4); return w; }
 
@@ -348,6 +377,52 @@ static void test_install(void) {
     puts("ok: the code goes into a cave, and unknown vectors stay as they are");
 }
 
+static size_t adr_target(const uint8_t *text, size_t off, uint32_t rt) {
+    uint32_t w = get(text, off);
+    assert((w & 0x9f00001fU) == (0x10000000U | rt));
+    int32_t rel = (int32_t)((((w >> 5) & 0x7ffffU) << 2) | ((w >> 29) & 3U));
+    return off + (size_t)((int32_t)((uint32_t)rel << 11) >> 11);
+}
+
+static void test_guard_install(void) {
+    enum { SIZE = 0x20000, TABLE = 0x3000, AT = 0x10004, READ = 0x18008, RESUME = 0x7004, HANDLER = TABLE + 0x1000 };
+    const size_t bytes = vphone_hv_read_guard_bytes();
+    uint8_t *text = malloc(SIZE), *before = malloc(SIZE);
+    assert(text && before);
+    memset(text, 0x55, SIZE);
+    memcpy(before, text, SIZE);
+    assert(!vphone_hv_read_guard_install(text, SIZE, AT, READ, RESUME) && !memcmp(text, before, SIZE)); /* no table */
+    put_table(text, TABLE);
+    put(text, HANDLER, 0xd503201fU);
+    memcpy(before, text, SIZE);
+    assert(!vphone_hv_read_guard_install(text, SIZE, AT, READ, RESUME) && !memcmp(text, before, SIZE)); /* another handler */
+    put(text, HANDLER, 0xa9bf07e0U);
+    memcpy(before, text, SIZE);
+    assert(!vphone_hv_read_guard_install(text, SIZE, SIZE - bytes + 4U, READ, RESUME)); /* no room */
+    assert(!vphone_hv_read_guard_install(text, SIZE, AT, READ + 0x200000U, RESUME));    /* out of reach */
+    assert(!memcmp(text, before, SIZE));
+
+    assert(vphone_hv_read_guard_install(text, SIZE, AT, READ, RESUME));
+    const size_t read = AT + guard_word_of(vphone_hv_read_guard_read) * 4U, resume = AT + guard_word_of(vphone_hv_read_guard_resume) * 4U;
+    const size_t to_kernel = AT + guard_word_of(vphone_hv_read_guard_to_kernel) * 4U;
+    assert(get(text, TABLE) == branch(TABLE / 4U, AT / 4U) && get(text, to_kernel) == branch(to_kernel / 4U, HANDLER / 4U + 1U));
+    assert(adr_target(text, read, 1) == READ && adr_target(text, resume, 0) == RESUME);
+    put(text, read, *vphone_hv_read_guard_read);
+    put(text, resume, *vphone_hv_read_guard_resume);
+    put(text, to_kernel, *vphone_hv_read_guard_to_kernel);
+    assert(!memcmp(text + AT, vphone_hv_read_guard_code, bytes));
+    /* Nothing else changed. */
+    memcpy(text + AT, before + AT, bytes);
+    put(text, TABLE, get(before, TABLE));
+    assert(!memcmp(text, before, SIZE));
+
+    /* After the code for CSSC, as in a guest. */
+    memset(text + SIZE - 0x1000U, 0, 0x800U);
+    assert(vphone_hv_cssc_install(text, SIZE, 0x6000U) && vphone_hv_read_guard_install(text, SIZE, AT, READ, RESUME));
+    free(text); free(before);
+    puts("ok: the guard goes where it is told to, and unknown vectors stay as they are");
+}
+
 /* The copy for programs without pointer authentication is the same code with other ways out. */
 static void test_nopac(void) {
     enum { TABLE_BYTES = 0x800, SLOT_8 = 8 * 0x80, SLOT_4 = 4 * 0x80, ENTRY_WORDS = 15 };
@@ -395,7 +470,9 @@ int main(void) {
     test_instructions();
     test_other_exceptions();
     test_page_gone();
+    test_guarded_read();
     test_install();
+    test_guard_install();
     test_nopac();
     return 0;
 }

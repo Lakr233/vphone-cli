@@ -979,9 +979,10 @@ static void patch_images_in_buffers(
         if (kc_site_cnt > 0U || want_el0_tramp) {
             uint32_t use_kc_cnt = kc_site_cnt;
             size_t stub_bytes = 0U, cave_bytes = 0U, cave_off = 0U;
+            const size_t el0_tramp_bytes = want_el0_tramp ? 40U * 4U + vphone_hv_read_guard_bytes() : 0U;
             bool cave_found = false;
             for (;;) {
-                stub_bytes = (((size_t)use_kc_cnt * 6U + (want_el0_tramp ? 40U : 0U)) * 4U + 31U) & ~(size_t)31U;
+                stub_bytes = ((size_t)use_kc_cnt * 6U * 4U + el0_tramp_bytes + 31U) & ~(size_t)31U;
                 cave_bytes = stub_bytes + VPHONE_FAST_STATE_SZ;
                 if (find_zero_cave_backward(krx, (size_t)kc_rx_sz, (size_t)kc_rx_sz / 2U, cave_bytes, 32U, &cave_off)) {
                     cave_found = true;
@@ -1043,6 +1044,8 @@ static void patch_images_in_buffers(
                         tr[n++] = 0xd5033fdfU;                              /* isb */
                         tr[n++] = 0xd538740bU;                              /* mrs x11, par_el1 */
                         uint32_t i_par = n++;                               /* tbnz x11, #0, slow_hvc */
+                        /* The page can lose its access flag after the check above. That fault ends in slow_hvc: the read guard. */
+                        uint32_t i_read = n;
                         tr[n++] = 0xb840092aU;                              /* ldtr w10, [x9] */
                         tr[n++] = enc_movz_32(12U, 0xf78dU, 0U);            /* movz w12, #0xf78d */
                         tr[n++] = enc_movk_32(12U, 0x06a9U, 1U);            /* movk w12, #0x06a9, lsl #16 (0xd53ef1a0>>5) */
@@ -1080,7 +1083,9 @@ static void patch_images_in_buffers(
                             rel_sign  >= -(1LL << 25) && rel_sign  < (1LL << 25) &&
                             rel_ret   >= -(1LL << 25) && rel_ret   < (1LL << 25) &&
                             rel_after >= -(1LL << 25) && rel_after < (1LL << 25) &&
-                            adr_delta >= -(1LL << 20) && adr_delta < (1LL << 20)) {
+                            adr_delta >= -(1LL << 20) && adr_delta < (1LL << 20) &&
+                            vphone_hv_read_guard_install(krx, (size_t)kc_rx_sz, toff + sizeof(tr),
+                                                         toff + (size_t)i_read * 4U, toff + (size_t)i_slow * 4U)) {
                             tr[i_tb0]     = enc_tbnz(9U, 0U, (int64_t)i_slow - (int64_t)i_tb0);
                             tr[i_tb1]     = enc_tbnz(9U, 1U, (int64_t)i_slow - (int64_t)i_tb1);
                             tr[i_bhs]     = enc_bcond(0x2U, (int64_t)i_slow - (int64_t)i_bhs);
@@ -1095,6 +1100,8 @@ static void patch_images_in_buffers(
                             memcpy(krx + hoff, &br, 4);
                             vctx->el0_ec0_hvc_va = vctx->kc_rx_va + toff + (size_t)i_slow * 4U;
                             any_used = true;
+                        } else {
+                            fprintf(stderr, "[VMM] WARN: reads of S3_6_C15_C1_5 by programs stay with the VMM\n");
                         }
                     }
                 }
@@ -1486,7 +1493,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   7U
+#define VPHONE_AOT_ABI_VER   8U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 
