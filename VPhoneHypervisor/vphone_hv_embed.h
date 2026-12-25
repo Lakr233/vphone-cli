@@ -133,6 +133,10 @@ void                 vphone_hv_session_usb_ip_status(vphone_hv_session_t *s, boo
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
 bool                 vphone_hv_session_get_net_link(vphone_hv_session_t *s);
 int                  vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd);
+/* The host link vphone_hv_session_set_net_fd puts between its socket and the NIC from now on, as in
+ * vphone_hv_config_t (port 0: none). The link keeps the port it first listened on. */
+void                 vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint32_t mac_address,
+                                                     uint32_t server_address, uint8_t prefix_length);
 
 /* Synthetic battery / power source (AvpPowerSourceDevice 0x106b:0x1a07) */
 void                 vphone_hv_session_set_battery(

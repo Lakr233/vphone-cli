@@ -412,8 +412,17 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     /// Points the guest's NIC at another datagram socket (or none, with nil)
     /// without detaching the device, so a running guest can change networks.
-    func setNetworkBackend(fd: Int32?) throws {
+    /// With `hostLink` the NIC talks to the host link's switch, and the switch
+    /// to `fd`, as at launch.
+    func setNetworkBackend(fd: Int32?, hostLink: VPhoneNetworkPlan.HostLink?) throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        vphone_hv_session_set_host_link(
+            session,
+            hostLink?.port ?? 0,
+            hostLink?.macAddress.raw ?? 0,
+            hostLink?.serverAddress.raw ?? 0,
+            UInt8(hostLink?.prefixLength ?? 0),
+        )
         let rc = vphone_hv_session_set_net_fd(session, fd ?? -1)
         guard rc == 0 else { throw BackendError.networkBackendFailed(rc) }
         lifecycleLock.withLock { $0.hasNetworkDevice = fd != nil }

@@ -428,7 +428,25 @@ bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
 }
 
 int vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd) {
-    return (s && vphone_hv_g_pci) ? vphone_pci_net_set_fd(vphone_hv_g_pci, fd) : -1;
+    if (!s || !vphone_hv_g_pci) return -1;
+    /* With a host link the NIC talks to its switch, as at launch (vphone_hv_init_engine); with no
+     * network the switch lets go of both ends and the adapter stays plugged in. */
+    int link_fd = fd >= 0 ? vphone_host_link_attach(fd, vphone_hv_g_mac, &vphone_hv_g_host_link) : -1;
+    if (link_fd < 0) vphone_host_link_detach();
+    int rc = vphone_pci_net_set_fd(vphone_hv_g_pci, link_fd >= 0 ? link_fd : fd);
+    if (link_fd >= 0) close(link_fd); /* the NIC has its own copy */
+    return rc;
+}
+
+void vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint32_t mac_address,
+                                     uint32_t server_address, uint8_t prefix_length) {
+    if (!s) return;
+    vphone_hv_g_host_link = (vphone_host_link_config_t){
+        .port = port,
+        .mac_address = mac_address,
+        .server_address = server_address,
+        .prefix_length = prefix_length,
+    };
 }
 
 void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,

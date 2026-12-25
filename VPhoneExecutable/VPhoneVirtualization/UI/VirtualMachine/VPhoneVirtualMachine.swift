@@ -650,11 +650,11 @@ class VPhoneVirtualMachine: NSObject {
                 // Bounce the carrier so the guest observes the backend change,
                 // drops stale sockets, and renews DHCP if its settings changed.
                 try hypervisorBackend.setNetworkLink(up: false)
-                try hypervisorBackend.setNetworkBackend(fd: guestFD)
+                try hypervisorBackend.setNetworkBackend(fd: guestFD, hostLink: plan.hostLink)
                 try? await Task.sleep(for: .milliseconds(150))
                 try hypervisorBackend.setNetworkLink(up: true)
             } else {
-                try hypervisorBackend.setNetworkBackend(fd: network == nil ? nil : guestFD)
+                try hypervisorBackend.setNetworkBackend(fd: network == nil ? nil : guestFD, hostLink: plan.hostLink)
                 try hypervisorBackend.setNetworkLink(up: network != nil)
             }
         } catch {
@@ -662,7 +662,10 @@ class VPhoneVirtualMachine: NSObject {
             // stopping the failed replacement, unless the VM was torn down while
             // we suspended.
             if userspaceNetwork === old {
-                try? hypervisorBackend.setNetworkBackend(fd: old?.guestSocketFileDescriptor)
+                try? hypervisorBackend.setNetworkBackend(
+                    fd: old?.guestSocketFileDescriptor,
+                    hostLink: networkPlan?.hostLink,
+                )
                 try? hypervisorBackend.setNetworkLink(up: old != nil && wasLinkUp)
             }
             network?.stop()

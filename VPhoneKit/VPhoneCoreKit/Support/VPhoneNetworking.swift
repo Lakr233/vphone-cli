@@ -867,8 +867,10 @@ public enum VPhoneNetworking {
         guard (1 ... 65535).contains(port) else {
             throw VPhoneNetworkingError.invalidHostLinkPort(String(port))
         }
-        guard mode == .nat || mode == .tunnel else {
-            throw VPhoneNetworkingError.hostLinkUnsupported(mode: mode == .off ? "none" : mode.rawValue)
+        // Mode none has no network for the adapter, but keeps the port so
+        // turning the network back on plugs the adapter in again.
+        guard mode == .nat || mode == .tunnel || mode == .off else {
+            throw VPhoneNetworkingError.hostLinkUnsupported(mode: mode.rawValue)
         }
         // The adapter listens on 127.0.0.1, which a forward on every address takes too.
         let taken = forwards.contains { forward in

@@ -870,10 +870,20 @@ struct NetworkPlanTests {
         #expect(try hostLink(NetworkConfig(mode: .nat, macAddress: "")) == nil)
     }
 
-    @Test func `the host link is refused where it cannot work`() throws {
-        #expect(throws: VPhoneNetworkingError.hostLinkUnsupported(mode: "none")) {
-            _ = try VPhoneNetworking.plan(NetworkConfig(mode: .off, macAddress: "", hostLinkPort: 3241))
+    @Test func `the host link waits while the network is off`() throws {
+        let off = NetworkConfig(mode: .off, macAddress: "", hostLinkPort: 3241)
+        #expect(try hostLink(off) == nil)
+        let back = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(mode: .tunnel))
+        #expect(try hostLink(back)?.port == 3241)
+        // Its port is still checked while the network is off.
+        #expect(throws: VPhoneNetworkingError.hostLinkPortTaken(3241)) {
+            _ = try VPhoneNetworking.plan(NetworkConfig(
+                mode: .off, macAddress: "", portForwards: [VPhoneNetworking.parsePortForward("tcp:3241:22")], hostLinkPort: 3241,
+            ))
         }
+    }
+
+    @Test func `the host link is refused where it cannot work`() throws {
         #expect(throws: VPhoneNetworkingError.invalidHostLinkPort("70000")) {
             _ = try VPhoneNetworking.plan(NetworkConfig(mode: .nat, macAddress: "", hostLinkPort: 70000))
         }
@@ -902,12 +912,11 @@ struct NetworkPlanTests {
         let on = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(hostLinkPort: .some(3241)))
         #expect(on.hostLinkPort == 3241)
         #expect(VPhoneNetworking.describe(on) == "nat, host-link 127.0.0.1:3241")
-        // Other edits leave it alone; switching to none with it on is refused.
+        // Other edits leave it alone, a switch to none too.
         let forwarded = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(addForwards: [PortForward(hostPort: 8022, guestPort: 22)]))
         #expect(forwarded.hostLinkPort == 3241)
-        #expect(throws: VPhoneNetworkingError.hostLinkUnsupported(mode: "none")) {
-            _ = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(mode: .off))
-        }
+        let none = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(mode: .off))
+        #expect(none.hostLinkPort == 3241)
         let off = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(hostLinkPort: .some(nil)))
         #expect(off.hostLinkPort == nil)
         let written = try PropertyListEncoder().encode(on)

@@ -191,6 +191,10 @@ extension VPhoneVirtualMachineAppDelegate {
             throw error
         }
         applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+        // A machine that started in mode none plugs its adapter in now.
+        if let hostLink = plan.hostLink {
+            VPhoneHostLinkClient.shared.start(port: hostLink.port)
+        }
         menuController?.updateNetworkMenu()
         windowController?.refreshSubtitle()
         if interceptResolution.proxyingDisabled {

@@ -14,7 +14,7 @@ In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`
 
 While the VM runs, choose **Features → Network → Network Mode** and pick a mode. The guest keeps its network device and moves to the new network without restarting. The choice is saved for the next launch. A mode set in Launchpad or with `vm config` applies at the next start.
 
-In `none` the guest keeps its network card with the link down. Port forwards are not served in `none` and come back when `nat` or `tunnel` is chosen again.
+In `none` the guest keeps its network card with the link down. Port forwards and the [host link](host-link.md) are not served in `none` and come back when `nat` or `tunnel` is chosen again.
 
 ## Choose a mode
 

@@ -50,6 +50,14 @@ virtio-net itself is unchanged and the link is absent without a port.
 - One thread runs the sockets, the protocol and the switch. The adapter
   survives a guest reboot: `vphone_host_link_detach()` and the next attach swap
   the switch's sockets while the USB/IP client stays connected.
+- A network mode switch while the guest runs (`vm network --mode`) takes the
+  same path. `vphone_hv_session_set_net_fd` attaches the new userspace network
+  to the switch and points virtio-net at the switch's new socket; mode none
+  detaches the switch and leaves the adapter plugged in. The port stays in
+  `config.plist` in mode none, as port forwards do, and a machine that started
+  in none starts the switch and the client when it gets a network. nat and
+  tunnel use one subnet for one configuration, so the Mac's address does not
+  change with the mode.
 
 ## Attaching at launch
 
@@ -105,6 +113,8 @@ guest 0` in the VM log).
 | 100 MB over ssh, guest to Mac | 53.9 and 55.6 MB/s on the link, 53.0 and 55.2 MB/s through `--forward` |
 | Unplug and plug the client | The interface goes and comes back with the same address |
 | Guest reboot (`system.reboot`) | The interface stays; ssh answers again 16 to 17 s after the guest's boot time |
+| `vm network --mode` nat → tunnel → none → nat | The interface and `192.168.127.2` stay throughout; ping and ssh work in nat and tunnel, nothing answers in none |
+| Started in none, then `vm network --mode nat` | The switch starts listening at the switch of mode; the adapter plugged in then reaches the guest |
 | Two machines on `192.168.127.0/24` and `192.168.128.0/24` | `en7` and `en8`, one route each, ssh and guest internet on both |
 
 ## Limits
