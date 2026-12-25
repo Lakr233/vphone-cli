@@ -84,6 +84,29 @@ struct DyldSharedCacheGLESPrimitiveRestartTests {
         #expect(throws: (any Error).self) { try Patcher.findEntry(in: decode(wrongEntry)) }
     }
 
+    /// The installer probes the cache before it lowers arm64e.x1 instructions,
+    /// so the probe has to know both forms. Only the lowered one may be written.
+    @Test(arguments: [0xDAC1_A7FE, 0xDAC1_87FE] as [UInt32]) // pacibsppc, pacnbibsppc
+    func `an entry that signs with its address is found and written only once lowered`(word: UInt32) throws {
+        var original = entryFixture()
+        original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
+        let probed = try Patcher.findEntry(in: decode(original))
+        #expect(probed.address == entry)
+        #expect(probed.existingCave == nil)
+        #expect(throws: PatcherError.self) { try Patcher.requireLowered(probed) }
+
+        let signing = try #require(decode(original).first)
+        original.replaceSubrange(0 ..< 4, with: try #require(try VPhoneArm64eX1Lowering.replacement(for: signing)))
+        let lowered = try Patcher.findEntry(in: decode(original))
+        #expect(original == entryFixture())
+        try Patcher.requireLowered(lowered)
+
+        // The rest of the entry is checked as before.
+        original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
+        original.replaceSubrange(4 ..< 8, with: ARM64.nop)
+        #expect(throws: PatcherError.self) { try Patcher.findEntry(in: decode(original)) }
+    }
+
     @Test func `admits only unused padding or its complete previous trampoline`() throws {
         let fields = try Patcher.stateFields(in: decode(stateFixture()))
         let site = try Patcher.findEntry(in: decode(entryFixture()))

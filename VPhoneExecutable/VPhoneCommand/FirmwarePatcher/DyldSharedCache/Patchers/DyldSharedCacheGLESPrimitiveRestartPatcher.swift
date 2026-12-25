@@ -39,6 +39,11 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
     struct Site {
         let address: UInt64
         let existingCave: UInt64?
+        /// The entry signs LR with its own address too (arm64e.x1), and the
+        /// function's returns authenticate against that address. The trampoline
+        /// signs elsewhere, so it fits only after `dyld-cfw-arm64e_x1_cache`
+        /// has made these `pacibsp` and `retab`.
+        var signsWithAddress = false
     }
 
     struct Plan {
@@ -98,6 +103,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         }) else { throw PatcherError.invalidFormat("\(label) header padding is not executable") }
         let plan = try plan(site: site, fields: state, padding: padding) { try chunks.bytesAtVMA($0, length: $1) }
         log?("  [.] \(label) callback @ 0x\(String(function, radix: 16)); trampoline @ 0x\(String(plan.cave, radix: 16))")
+        if !dryRun { try requireLowered(site) }
         log?("  [\(plan.alreadyPatched ? "=" : dryRun ? "~" : "+")] disabled indexed strips use GLEngine primitive buffers\(plan.alreadyPatched ? " (already patched)" : "")")
         var reattestation: DyldSharedCacheReattestation?
         if !dryRun, !plan.alreadyPatched {
@@ -125,9 +131,12 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
 
     // MARK: - Source-derived ABI and state fields
 
+    /// Mnemonics that sign LR with SP and the instruction's own address.
+    static let addressSigning: Set<String> = ["pacibsppc", "pacnbibsppc"]
+
     static func findEntry(in code: [ARM64Instruction]) throws -> Site {
         guard code.count >= 24, let first = code.first,
-              first.mnemonic == "pacibsp" || target(first) != nil,
+              first.mnemonic == "pacibsp" || addressSigning.contains(first.mnemonic) || target(first) != nil,
               code[1].mnemonic == "sub", let stack = code[1].detail?.operands,
               stack.count == 3, stack[0].reg == .sp, stack[1].reg == .sp,
               stack[2].type == .immediate, stack[2].imm > 0,
@@ -136,7 +145,18 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
               code[12 ..< 24].contains(where: { move($0, source: .x(5)) }),
               code[12 ..< 24].contains(where: { move($0, source: .x(7)) })
         else { throw PatcherError.patchSiteNotFound("\(label) fast-draw entry has an unfamiliar ABI/prologue") }
-        return Site(address: first.address, existingCave: target(first))
+        return Site(
+            address: first.address, existingCave: target(first),
+            signsWithAddress: addressSigning.contains(first.mnemonic),
+        )
+    }
+
+    static func requireLowered(_ site: Site) throws {
+        guard !site.signsWithAddress else {
+            throw PatcherError.patchSiteNotFound(
+                "\(label) entry still signs with its address (arm64e.x1); lower the cache first (dyld-cfw-arm64e_x1_cache)",
+            )
+        }
     }
 
     static func move(_ instruction: ARM64Instruction, source: ARM64Register) -> Bool {

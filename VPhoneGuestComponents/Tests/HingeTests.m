@@ -16,12 +16,14 @@
 #include <mach/mach_time.h>
 #include <stdio.h>
 
-// Stand-ins for iOS 27.2's relay and its interpolator, recording what reaches
-// each, and for 27.1's relay, which has neither an angle nor an interpolator.
-@interface VPhoneTestInterpolator : NSObject
+// Stand-ins for the relay of iOS 27.2 and later and its interpolator, recording
+// what reaches each, and for 27.1's relay, which has neither an angle nor an
+// interpolator. The interpolator has Apple's name, the relay has one that no
+// release uses.
+@interface CMAngleInterpolator : NSObject
 @property (nonatomic, strong) NSMutableArray<NSArray<NSNumber *> *> *calls;
 @end
-@implementation VPhoneTestInterpolator
+@implementation CMAngleInterpolator
 - (instancetype)init {
     self = [super init];
     _calls = [NSMutableArray array];
@@ -34,13 +36,13 @@
 
 @interface VPhoneTestRelay : NSObject
 @property (nonatomic, strong) NSNumber *effectiveAngle;
-@property (nonatomic, strong) VPhoneTestInterpolator *interpolator;
+@property (nonatomic, strong) CMAngleInterpolator *interpolator;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *fed;
 @end
 @implementation VPhoneTestRelay
 - (instancetype)init {
     self = [super init];
-    _interpolator = [VPhoneTestInterpolator new];
+    _interpolator = [CMAngleInterpolator new];
     _fed = [NSMutableArray array];
     return self;
 }
@@ -53,6 +55,23 @@
 @end
 @implementation VPhoneTestOlderRelay
 - (void)_feedAngleUpdate:(NSNumber *)angle {
+}
+@end
+
+// Relays whose methods have the names but another interface.
+@interface VPhoneTestFloatRelay : NSObject
+@property (nonatomic, strong) NSNumber *effectiveAngle;
+@property (nonatomic, strong) CMAngleInterpolator *interpolator;
+@end
+@implementation VPhoneTestFloatRelay
+- (void)_feedAngleUpdate:(float)angle {
+}
+@end
+
+@interface VPhoneTestFloatInterpolator : NSObject
+@end
+@implementation VPhoneTestFloatInterpolator
+- (void)interpolateToAngle:(float)angle duration:(float)duration {
 }
 @end
 
@@ -180,11 +199,30 @@ int main(void) {
         assert(ackPid == 4242 && fabs(ackAngle - 100.25) < 0.011 && ackGen == 19);
         assert(!VPhoneHingeAckUnpack(0, &ackPid, &ackAngle, &ackGen));
 
-        // 27.1's relay has no interpolator and is left as it is.
-        assert(!VPhoneHingeInstallRelayResend(Nil, VPhoneTestInterpolator.class));
-        assert(!VPhoneHingeInstallRelayResend(VPhoneTestOlderRelay.class, VPhoneTestInterpolator.class));
-        assert(VPhoneHingeInstallRelayResend(VPhoneTestRelay.class, VPhoneTestInterpolator.class));
-        assert(!VPhoneHingeInstallRelayResend(VPhoneTestRelay.class, VPhoneTestInterpolator.class));
+        // Only the class that takes an angle as an object and has the last one
+        // and an interpolator is a relay. 27.1's has neither.
+        unsigned classCount = 0;
+        const char **classNames = objc_copyClassNamesForImage(class_getImageName(CMAngleInterpolator.class), &classCount);
+        assert(classCount >= 5);
+        assert([VPhoneHingeRelays(classNames, classCount) isEqual:@[VPhoneTestRelay.class]]);
+        assert(VPhoneHingeRelays(NULL, 0).count == 0);
+        free(classNames);
+
+        // Nothing changes where the relay is absent, ambiguous or different.
+        IMP feed = [VPhoneTestRelay instanceMethodForSelector:@selector(_feedAngleUpdate:)];
+        assert([VPhoneHingeInstallRelayResend(@[], Nil) hasPrefix:@"not needed"]);
+        assert([VPhoneHingeInstallRelayResend(@[], CMAngleInterpolator.class) hasPrefix:@"MISSING, 0 classes"]);
+        assert([VPhoneHingeInstallRelayResend(@[VPhoneTestRelay.class, VPhoneTestRelay.class], CMAngleInterpolator.class)
+            hasPrefix:@"MISSING, 2 classes"]);
+        assert([VPhoneHingeInstallRelayResend(@[VPhoneTestRelay.class], VPhoneTestFloatInterpolator.class)
+            hasPrefix:@"MISSING, the angle interpolator"]);
+        assert([VPhoneTestRelay instanceMethodForSelector:@selector(_feedAngleUpdate:)] == feed);
+
+        assert([VPhoneHingeFindAndInstallRelayResend() isEqual:@"installed in VPhoneTestRelay"]);
+        assert(VPhoneHingeRelayFeed == feed);
+        // A second run must not store the hook as its own original.
+        assert([VPhoneHingeFindAndInstallRelayResend() isEqual:@"already installed"]);
+        assert(VPhoneHingeRelayFeed == feed);
         VPhoneTestRelay *relay = [VPhoneTestRelay new];
         // Before the relay has an angle, and for a different one, its own path.
         [relay _feedAngleUpdate:@180];
