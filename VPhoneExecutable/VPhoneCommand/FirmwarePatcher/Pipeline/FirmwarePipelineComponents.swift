@@ -116,9 +116,9 @@ extension FirmwarePipeline {
         // make a 26.x kernel behave the way a 27 kernel already does (DiskImages2 ABI
         // 9 vs 11, the 6 GiB shared region, ARM64E_X1 subtype admission, the deleted
         // container-manager upcall, the 0x588 IOMFB SwapEnd gates, sandbox ops[124],
-        // the fpfs trampoline's vphone600 struct offsets). On a 27 kernel they have
-        // nothing to match, so requiring them fails the run, and applying the half
-        // that still matches patches a kernel that was never wrong.
+        // the fpfs trampoline). On a 27 kernel they have nothing to match, so
+        // requiring them fails the run, and applying the half that still matches
+        // patches a kernel that was never wrong.
         //
         // The condition is the kernel's major, not an exact 26.4, so every cloudOS
         // this ever ran against keeps the behaviour it had when `applyIOS27` alone
