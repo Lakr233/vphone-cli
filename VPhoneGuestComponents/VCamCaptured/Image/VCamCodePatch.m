@@ -235,27 +235,3 @@ int vcc_patch_word(uintptr_t pc,
   }
   return result;
 }
-
-// Scan the image's __text for every occurrence of `needle` and rewrite
-// each to `replacement` via vcc_patch_word. Replaces hardcoded image
-// VMAs for patches whose addresses we don't know per-build but whose
-// instruction encoding is a stable fingerprint (e.g. `mov w20, #-12783`
-// MOVN encodings used for error-prep). Returns the count patched.
-unsigned vcc_scan_and_patch(const vcc_image_t *img,
-                            uint32_t needle,
-                            uint32_t replacement,
-                            const char *what) {
-  if (!img->text || !img->text_words) return 0;
-  unsigned hits = 0;
-  for (size_t i = 0; i < img->text_words; i++) {
-    if (img->text[i] != needle) continue;
-    uintptr_t pc = (uintptr_t)&img->text[i];
-    if (vcc_patch_word(pc, needle, replacement)) hits++;
-  }
-  vcc_log(@"  scan_and_patch %s (0x%08x -> 0x%08x): %u hit(s)",
-          what ? what : "?",
-          needle,
-          replacement,
-          hits);
-  return hits;
-}

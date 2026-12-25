@@ -16,7 +16,7 @@
 // `-[BWFigCaptureDevice _copyProperty:requireSupported:error:]` (where the
 // inherited body would deref the NULL figCaptureDevice via
 // CMBaseObjectGetVTable), we OVERRIDE the public ObjC wrappers
-// (-copyProperty:error:, -getProperty:error:, -copyPropertyIfSupported:error:)
+// (-copyProperty:error:, -getProperty:error: and their IfSupported forms)
 // in our subclass so they never call _copyProperty:. Each override returns
 // canned values for known properties and sets *err=-12787 ("property not
 // supported") for everything else.
@@ -105,11 +105,17 @@ static id vcc_synth_copy_property_if_supported(id self,
   return nil;
 }
 
-static int vcc_synth_get_property(id self, SEL _cmd, id property, int *err) {
+static id vcc_synth_get_property(id self, SEL _cmd, id property, int *err) {
   NSString *propStr = [property description];
   if (err) *err = -12787;
-  vcc_log(@"  [SynthDev getProperty:%@] -> 0 (err=-12787)", propStr);
-  return 0;
+  vcc_log(@"  [SynthDev getProperty:%@] -> nil (err=-12787)", propStr);
+  return nil;
+}
+
+static id vcc_synth_get_property_if_supported(id self, SEL _cmd, id property, int *err) {
+  if (err) *err = 0;
+  vcc_log(@"  [SynthDev getPropertyIfSupported:%@] -> nil", [property description]);
+  return nil;
 }
 
 static id vcc_synth_supported_properties(id self, SEL _cmd) {
@@ -167,14 +173,19 @@ static void vcc_init_synth_device_class(void) {
     return;
   }
 
-  class_addMethod(cls, @selector(copyProperty:error:),
-                  (IMP)vcc_synth_copy_property, "@@:@^i");
-  class_addMethod(cls, @selector(copyPropertyIfSupported:error:),
-                  (IMP)vcc_synth_copy_property_if_supported, "@@:@^i");
-  class_addMethod(cls, @selector(getProperty:error:),
-                  (IMP)vcc_synth_get_property, "i@:@^i");
-  class_addMethod(cls, @selector(supportedProperties),
-                  (IMP)vcc_synth_supported_properties, "@@:");
+  static const vcc_override_t overrides[] = {
+      {"copyProperty:error:", (IMP)vcc_synth_copy_property, "ppp"},
+      {"copyPropertyIfSupported:error:",
+       (IMP)vcc_synth_copy_property_if_supported, "ppp"},
+      {"getProperty:error:", (IMP)vcc_synth_get_property, "ppp"},
+      {"getPropertyIfSupported:error:",
+       (IMP)vcc_synth_get_property_if_supported, "ppp"},
+      {"supportedProperties", (IMP)vcc_synth_supported_properties, "p"},
+  };
+  if (!vcc_add_overrides(cls, overrides, sizeof(overrides) / sizeof(overrides[0]))) {
+    objc_disposeClassPair(cls);
+    return;
+  }
   class_addMethod(cls, @selector(uniqueID),
                   (IMP)vcc_synth_unique_id, "@@:");
   class_addMethod(cls, NSSelectorFromString(@"dealloc"),
