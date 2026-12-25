@@ -91,7 +91,7 @@ Robustness notes vs. a naive scan:
 ## 26.4 Static Validation
 
 Kernel: `ipsws/c0ecdb4b…/kernelcache.research.vphone600`.
-`patch-component --component kernel-jb --target-os 26.4 --frida` emits exactly two
+`patch-component --component kernel-cfw --frida` emits exactly two
 `kernelcache_frida.vm_map_delete_immutable_code` records:
 
 ```text

@@ -157,7 +157,9 @@ it was not ("Invalid root hash", `apfs_sealvolume` exit 65 in
 
   So `fw prepare` and `fw patch` refuse a restore image (`minimal`) for an
   iPhone or iPad iOS 27 base on a cloudOS 26 kernel
-  (`FirmwareRestoreImagePatchSet.cloudOSRefusal`). The refusal names the
+  (`FirmwareRestoreImagePatchSet.kernelRefusal`). Since 2026-12-25 the two
+  kernels decide this instead of the versions: the guest's own kernel has a
+  larger shared region than the cloudOS one. The refusal names the
   release's own research board cloudOS and its URL when the catalog has one
   (27.2 → cloudOS 27.2, 24B115), or else `standard`. Launchpad still
   recommends cloudOS 26.4 for iOS 27.2, which `standard` needs, so a

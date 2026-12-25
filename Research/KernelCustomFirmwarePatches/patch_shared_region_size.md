@@ -26,9 +26,11 @@
 - Patcher: `KernelCustomFirmwarePatcher.patchSharedRegionSize()` in
   `VPhoneExecutable/VPhoneCommand/FirmwarePatcher/Kernel/CustomFirmwarePatches/Memory/KernelCustomFirmwarePatchSharedRegionSize.swift`
 - Declaration: `FirmwareKernelCustomFirmwarePatchSet`
-  (`com.vphone.patchset.kernel.cfw`), `bootEssential`, applicability
-  `iOSBase: .major(27)` — the same gate `applyIOS27` already uses. On a 26.x /
-  18.x base the patch never runs and the kernel stays byte-identical.
+  (`com.vphone.patchset.kernel.cfw`), `bootEssential`. It is
+  written when the guest's own kernel has a larger shared region than this one,
+  so a guest of iOS 26 or 18 keeps the stock value. See
+  [kernels.md](../0_binary_patch_comparison/kernels.md), "Which patches a guest
+  needs is read from two kernels".
 - Analysis date: 2026-10-06
 - Analyst note: static analysis plus a full guest validation the same day
   (§14). Both vphone600 26.4 variants verified byte-exactly, and the patched

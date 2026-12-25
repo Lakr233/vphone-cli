@@ -150,6 +150,12 @@ checking a box changes the selection, never the applicability.
 A patch that would hit the wrong shape on another release needs a stricter
 finder, not a gate. One that most people want off is blocked in the preset.
 
+A kernel patch that makes the kernel suit a newer userland needs a value both
+kernels carry. Add its reader to `KernelUserlandInterface`, which runs on the
+kernel being patched and on the guest's own, and the comparison to
+`KernelGuestNeeds`. Run the reader on every kernel of the table in
+`Research/0_binary_patch_comparison/kernels.md` and add a column there.
+
 Do **not** add a boolean flag to `FirmwarePipeline` or a `--force-something` CLI
 flag for this. The patches behind `--frida`, `--force-exc-guard` and
 `--force-dsc-maxslide` are declarations now, and all three flags are gone.

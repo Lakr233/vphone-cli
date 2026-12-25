@@ -25,15 +25,8 @@ import Foundation
 import VPhonePatchKit
 
 extension KernelCustomFirmwarePatcher {
-    private static let c1avTag: UInt32 = 0x6331_6176 // 'c1av'
-    private static let c1dvTag: UInt32 = 0x6331_6476 // 'c1dv'
-    private static let c1maTag: UInt32 = 0x6331_6D61 // 'c1ma'
-    private static let c1mdTag: UInt32 = 0x6331_6D64 // 'c1md'
-
-    private static let vma2ChipName = "CHIP_CRYPTEX1_MOBILE_ASSET_VMA2"
-    private static let dfuVma2ChipName = "CHIP_CRYPTEX1_MOBILE_ASSET_DFU_VMA2"
-
-    // MARK: - Shared Helpers
+    /// AppleImage4's VMA2 MobileAsset chips: where each descriptor is, and its tag.
+    typealias MobileAssetChipTags = (vma2: (offset: Int, tag: UInt32), dfu: (offset: Int, tag: UInt32))
 
     /// Find every exact NUL-bounded C-string occurrence in the working buffer.
     func findExactCStringOffsets(_ string: String) -> [Int] {
@@ -52,7 +45,7 @@ extension KernelCustomFirmwarePatcher {
 
     /// Decode an ARM64E_KERNEL plain non-auth chained rebase pointer (or raw
     /// unchained kernel VA) to a file offset.
-    private func decodeNonAuthRebaseFileOffset(_ raw: UInt64) -> Int? {
+    func decodeNonAuthRebaseFileOffset(_ raw: UInt64) -> Int? {
         guard raw != 0 else { return nil }
         if (raw >> 48) == 0xFFFF {
             return vaToFileOffset(raw)
@@ -65,6 +58,42 @@ extension KernelCustomFirmwarePatcher {
         return vaToFileOffset(targetVA)
     }
 
+    /// Both chip descriptors, found by the names they point at, or nil when they are
+    /// not there or not unique.
+    func mobileAssetChipTags() -> MobileAssetChipTags? {
+        let vma2Names = findExactCStringOffsets("CHIP_CRYPTEX1_MOBILE_ASSET_VMA2")
+        let dfuNames = findExactCStringOffsets("CHIP_CRYPTEX1_MOBILE_ASSET_DFU_VMA2")
+        guard vma2Names.count == 1, dfuNames.count == 1 else {
+            log("  [-] VMA2 MobileAsset chip name strings not unique (vma2=\(vma2Names.count), dfu=\(dfuNames.count))")
+            return nil
+        }
+        var vma2Hits: [Int] = []
+        var dfuHits: [Int] = []
+        for segment in segments where segment.name.hasSuffix("DATA_CONST") {
+            let start = Int(segment.fileOffset)
+            for off in stride(from: start, to: min(start + Int(segment.fileSize), buffer.count) - 0x57, by: 8)
+                where buffer.readU32(at: off + 0x04) == 0 && buffer.readU64(at: off + 0x10) == 1
+            {
+                let name = decodeNonAuthRebaseFileOffset(buffer.readU64(at: off + 0x08))
+                if name == vma2Names[0] {
+                    vma2Hits.append(off)
+                } else if name == dfuNames[0] {
+                    dfuHits.append(off)
+                }
+            }
+        }
+        guard vma2Hits.count == 1, dfuHits.count == 1 else {
+            log("  [-] VMA2 MobileAsset chip descriptors not unique (vma2=\(vma2Hits.count), dfu=\(dfuHits.count))")
+            return nil
+        }
+        return ((vma2Hits[0], buffer.readU32(at: vma2Hits[0])), (dfuHits[0], buffer.readU32(at: dfuHits[0])))
+    }
+
+    private static let c1avTag: UInt32 = 0x6331_6176 // 'c1av'
+    private static let c1dvTag: UInt32 = 0x6331_6476 // 'c1dv'
+    private static let c1maTag: UInt32 = 0x6331_6D61 // 'c1ma'
+    private static let c1mdTag: UInt32 = 0x6331_6D64 // 'c1md'
+
     // MARK: - Patch
 
     @discardableResult
@@ -74,50 +103,9 @@ extension KernelCustomFirmwarePatcher {
 
         log("\n[CFW]AppleImage4 VMA2 Cryptex1 MobileAsset FourCCs c1av/c1dv -> c1ma/c1md (iOS 27)")
 
-        guard let dataConst = segments.first(where: { $0.name == "__DATA_CONST" }),
-              dataConst.fileSize >= 0x58
-        else {
-            log("  [-] no __DATA_CONST segment")
-            return false
-        }
-
-        let vma2Names = findExactCStringOffsets(Self.vma2ChipName)
-        let dfuNames = findExactCStringOffsets(Self.dfuVma2ChipName)
-        guard vma2Names.count == 1, dfuNames.count == 1 else {
-            log("  [-] VMA2 MobileAsset chip name strings not unique (vma2=\(vma2Names.count), dfu=\(dfuNames.count))")
-            return false
-        }
-        let vma2NameOff = vma2Names[0]
-        let dfuNameOff = dfuNames[0]
-
-        let start = Int(dataConst.fileOffset)
-        let end = start + Int(dataConst.fileSize)
-        var vma2Hits: [Int] = []
-        var dfuHits: [Int] = []
-        var off = start
-        while off + 0x58 <= end {
-            if buffer.readU32(at: off + 0x04) == 0,
-               buffer.readU64(at: off + 0x10) == 1,
-               let nameOff = decodeNonAuthRebaseFileOffset(buffer.readU64(at: off + 0x08))
-            {
-                if nameOff == vma2NameOff {
-                    vma2Hits.append(off)
-                } else if nameOff == dfuNameOff {
-                    dfuHits.append(off)
-                }
-            }
-            off += 8
-        }
-
-        guard vma2Hits.count == 1, dfuHits.count == 1 else {
-            log("  [-] VMA2 MobileAsset chip descriptors not unique (vma2=\(vma2Hits.count), dfu=\(dfuHits.count))")
-            return false
-        }
-
-        let vma2Off = vma2Hits[0]
-        let dfuOff = dfuHits[0]
-        let vma2Tag = buffer.readU32(at: vma2Off)
-        let dfuTag = buffer.readU32(at: dfuOff)
+        guard let chips = mobileAssetChipTags() else { return false }
+        let (vma2Off, vma2Tag) = chips.vma2
+        let (dfuOff, dfuTag) = chips.dfu
 
         if vma2Tag == Self.c1maTag, dfuTag == Self.c1mdTag {
             log("  [*] AppleImage4 already uses unified c1ma/c1md VMA2 tags; skipping")

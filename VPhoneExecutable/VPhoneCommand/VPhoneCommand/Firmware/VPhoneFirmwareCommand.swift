@@ -445,6 +445,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
                     cloudOS: pipeline.cloudOSProductVersion,
                     notApplicablePatches: pipeline.notApplicablePatches,
                     unplacedPatches: pipeline.unplacedPatches,
+                    guestKernel: pipeline.guestKernel,
                 ),
                 forVM: directory,
             )

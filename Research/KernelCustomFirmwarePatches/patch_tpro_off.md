@@ -3,7 +3,7 @@
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset
-but `experimental`, gated to cloudOS 26.4+. Port of `tpro-off` from
+but `experimental`. It is written on every kernel that has the site. Port of `tpro-off` from
 [mowisec/frida_patches_srd](https://github.com/mowisec/frida_patches_srd)
 (Apache-2.0), which derived it on an iOS 27 Security Research Device.
 
@@ -41,7 +41,8 @@ is resolved from it:
    `adrp xA` / `ldr wA, [xA, #off]` (same register) / `cbz wA, skip` /
    `ldr` / `cmp` / `b.lo skip` (same target as the `cbz`) /
    `ldrh wF, [xN, #f]` / `orr wF, wF, #2` / `strh wF, [xN, #f]` (same register
-   and memory operand as the `ldrh`).
+   and memory operand as the `ldrh`). cloudOS 26.1 keeps these flags in a byte, so
+   an `ldrb` / `strb` pair is taken as well.
 3. Exactly one window must match; otherwise fail closed.
 4. Flag VA = ADRP page + LDR displacement. It must resolve to a file offset inside
    `__DATA_CONST` and hold 1; otherwise fail closed.
@@ -50,7 +51,7 @@ is resolved from it:
 ## 26.4 Static Validation
 
 Kernel: `kernelcache.research.vphone600` from cloudOS 26.4
-(`c0ecdb4b…`). `patch-component --component kernel-cfw --target-os 26.5 --frida`
+(`c0ecdb4b…`). `patch-component --component kernel-cfw --frida`
 emits one record:
 
 ```text

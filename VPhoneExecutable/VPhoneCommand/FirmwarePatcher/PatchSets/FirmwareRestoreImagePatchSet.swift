@@ -94,36 +94,36 @@ public enum FirmwareRestoreImagePatchSet {
     /// Why a restore image cannot run on this pairing, or nil when it can.
     ///
     /// The restore image runs on a stock kernel (plus `kernel-boot-arm64e_x1` on
-    /// `arm64e.x1` guests), and an iOS 27 userland does not boot on a stock
-    /// cloudOS 26 kernel (2026-11-24, Research 0_binary_patch_comparison.md, the
-    /// `minimal` notes). iPhone17,3 27.2's shared cache spans 0x18FC94000, more
-    /// than the kernel's 6 GiB region at any slide. iPad16,1 27.0.1's maps with
-    /// its slide zeroed, and then launchd aborts, as on every iOS 27 userland
-    /// whose libSystem queries the lockdown-mode sysctl that kernel lacks.
-    /// `standard` patches the kernel for both. iPhone and iPad only: no other
-    /// guest was tried.
-    public static func cloudOSRefusal(
+    /// `arm64e.x1` guests), and a userland built for a larger shared region does not
+    /// boot on a kernel with the smaller one (2026-11-24, Research
+    /// 0_binary_patch_comparison.md, the `minimal` notes). iPhone17,3 27.2's shared
+    /// cache spans 0x18FC94000, more than the 6 GiB region of a cloudOS 26 kernel at
+    /// any slide. iPad16,1 27.0.1's maps with its slide zeroed, and then launchd
+    /// aborts, as on every userland of that generation: its libSystem queries the
+    /// lockdown-mode sysctl, which those kernels lack. `standard` patches the kernel
+    /// for both. iPhone and iPad only: no other guest was tried.
+    static func kernelRefusal(
         plan: VPhonePatchPlan,
-        family: VPhoneGuestDevice.Family,
+        device: VPhoneGuestDevice,
+        needs: KernelGuestNeeds,
         iOSBase: VPhoneVersion?,
         cloudOS: VPhoneVersion?,
-        device: VPhoneGuestDevice? = nil,
     ) -> String? {
-        guard plan.isEnabled(cryptexMerge),
-              family == .iPhone || family == .iPad,
-              let iOSBase, iOSBase.major >= 27,
-              let cloudOS, cloudOS.major < 27
+        guard plan.isEnabled(cryptexMerge), device.family == .iPhone || device.family == .iPad,
+              needs.sharedRegionSize == .needed
         else { return nil }
-        let reason = "The \(plan.presetIdentifier) preset restores a resealed system without the iOS 27 legacy-kernel "
-            + "compatibility patches, and \(family.osName) \(iOSBase) does not boot on the cloudOS \(cloudOS) kernel: "
-            + "its shared cache does not fit that kernel's shared region, and its launchd needs a "
+        let system = "\(device.family.osName) \(iOSBase?.description ?? "")".trimmingCharacters(in: .whitespaces)
+        let kernel = "cloudOS \(cloudOS?.description ?? "")".trimmingCharacters(in: .whitespaces)
+        let reason = "The \(plan.presetIdentifier) preset restores a resealed system without the patches that make an "
+            + "older kernel suit a newer system, and \(system) does not boot on the \(kernel) kernel: "
+            + "it was built for a kernel with a larger shared cache region, and its launchd needs a "
             + "lockdown-mode sysctl that kernel lacks."
-        guard let own = VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: iOSBase.description) else {
-            return reason + " Use the standard preset, which patches the kernel for iOS \(iOSBase.major)."
+        guard let iOSBase, let own = VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: iOSBase.description) else {
+            return reason + " Use the standard preset, which patches the kernel."
         }
-        if device?.hasArm64eX1Userland == true {
+        if device.hasArm64eX1Userland {
             return reason + " Use its own \(own.name): --cloudos-source \(own.url). "
-                + "Or use the standard preset, which patches the cloudOS \(cloudOS) kernel."
+                + "Or use the standard preset, which patches the \(kernel) kernel."
         }
         return reason + " Use its own \(own.name), whose research board kernel needs no patch: "
             + "--cloudos-source \(own.url). Or use the standard preset, which patches the kernel."

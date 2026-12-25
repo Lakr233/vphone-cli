@@ -1,6 +1,7 @@
 @testable import FirmwarePatcher
 import Foundation
 import Testing
+import VPhoneCoreKit
 import VPhonePatchKit
 
 @Suite("kernel-boot-arm64e_x1")
@@ -39,14 +40,58 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         return (patcher, gradeOffset, execOffset)
     }
 
-    static func fixture(duplicateExec: Bool = false, cave: Bool = true) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
+    /// Where the accepting side of the shared region gate gives the register its 2.
+    enum RegionLayout {
+        /// 26.4: three instructions before the reject block.
+        case selectsBeforeReject
+        /// 26.1 to 26.3: in a block of another path, after the reject block.
+        case selectsFurtherOn
+        /// No kernel: one path of the accepting side goes on without it.
+        case leavesOnePathOut
+        /// No kernel: one path of the accepting side ends at the reject block.
+        case rejectsOnePath
+    }
+
+    /// The gate with the two branches that lead out of the excerpt closed.
+    static func sharedRegion(_ layout: RegionLayout) throws -> Data {
+        var region = shared
+        func write(_ data: Data?, at offset: Int) throws {
+            try region.replaceSubrange(offset ..< offset + 4, with: #require(data))
+        }
+        let reject = 0x78
+        region.append(ARM64.ret)
+        let far = region.count
+        try region.append(#require(ARM64Encoder.encodeMovzW(rd: 25, imm16: 2)))
+        try region.append(#require(ARM64Encoder.encodeB(from: far + 4, to: reject + 0xC)))
+        let decoder = ARM64Disassembler()
+        #expect(decoder.disassembleOne(in: region, at: 0x1C)?.mnemonic == "tbnz")
+        #expect(decoder.disassembleOne(in: region, at: 0x24)?.mnemonic == "cbz")
+        #expect(decoder.disassembleOne(in: region, at: 0x6C)?.mnemonic == "mov")
+        let other = switch layout {
+        case .selectsBeforeReject, .selectsFurtherOn: far
+        case .leavesOnePathOut: reject + 0xC
+        case .rejectsOnePath: reject
+        }
+        try write(ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 8, bit: 3, from: 0x1C, to: other), at: 0x1C)
+        try write(ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: 0x24, to: far, width64: true), at: 0x24)
+        if layout == .selectsFurtherOn {
+            try write(ARM64Encoder.encodeB(from: 0x64, to: far), at: 0x64)
+            for offset in [0x68, 0x6C, 0x70, 0x74] {
+                try write(ARM64.nop, at: offset)
+            }
+        }
+        return region
+    }
+
+    static func fixture(duplicateExec: Bool = false, cave: Bool = true, layout: RegionLayout = .selectsBeforeReject) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
+        let sharedRegion = try Self.sharedRegion(layout)
         var block = grade + Data(repeating: 0xD4, count: 32)
         let execRelative = block.count
         block += exec
         if duplicateExec { block += Data(repeating: 0xD4, count: 32) + exec }
         block += Data(repeating: 0xD4, count: 0x300 - block.count)
-        block += shared
-        block += Data(repeating: 0xD4, count: 0x100)
+        block += sharedRegion
+        block += Data(repeating: 0xD4, count: 0x100 - (sharedRegion.count - shared.count))
         if cave { block += Data(repeating: 0, count: 64) }
         var (image, gradeOffset) = KernelCustomFirmwarePatchSharedRegionSizeTests.kernel(withBlock: Array(block))
         let execOffset = gradeOffset + execRelative
@@ -87,6 +132,21 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         }
     }
 
+    @Test func `finds the shared region gate wherever the compiler selects the arm64e region`() throws {
+        let (patcher, grade, _) = try Self.fixture(layout: .selectsFurtherOn)
+        #expect(patcher.patchArm64eX1Admission())
+        #expect(patcher.patches.count == 6)
+        #expect(patcher.patches.contains { $0.patchID == "kernel-boot-arm64e_x1.exec_shared_region" && $0.fileOffset == grade + 0x308 })
+    }
+
+    @Test(arguments: [RegionLayout.leavesOnePathOut, .rejectsOnePath])
+    func `refuses a gate whose accepting side does not always select the arm64e region`(_ layout: RegionLayout) throws {
+        let (patcher, _, _) = try Self.fixture(layout: layout)
+        #expect(!patcher.patchArm64eX1Admission())
+        #expect(patcher.patches.isEmpty)
+        #expect(patcher.patchedData == patcher.buffer.original)
+    }
+
     @Test func `ambiguous exec and missing cave leave the entire kernel unchanged`() throws {
         for (duplicate, cave) in [(true, true), (false, false)] {
             let (patcher, _, _) = try Self.fixture(duplicateExec: duplicate, cave: cave)
@@ -120,9 +180,12 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
         #expect(patcher.patches.isEmpty)
     }
 
-    @Test func `standard enables the complete X1 path only for its iOS gate`() throws {
+    /// The kernel's part goes by the guest, not by a release: `resolveFirmwareApplicability`
+    /// drops it for a device whose userland is not ARM64E_X1. The guest files still have
+    /// a gate each.
+    @Test(arguments: [("26.4", false), ("27.0.1", true), ("28.0", false)])
+    func `standard selects the kernel part on every release`(base: String, guestFiles: Bool) throws {
         let identifiers = [
-            "kernel-boot-arm64e_x1",
             FirmwareGuestSystemPatchSet.arm64eX1DyldBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining,
@@ -130,14 +193,30 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
             FirmwareGuestSystemPatchSet.arm64eX1FsckBootstrap,
             FirmwareGuestSystemPatchSet.arm64eX1MountBootstrap,
         ]
-        for base in ["26.4", "27.0.1", "28.0"] {
-            for cloud in ["26.4", "27.2"] {
-                let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
-                    patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
-                for identifier in identifiers {
-                    #expect(standard.isEnabled(identifier) == base.hasPrefix("27."))
-                }
+        for cloud in ["26.4", "27.2"] {
+            let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
+                patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
+            #expect(standard.isEnabled("kernel-boot-arm64e_x1"))
+            for identifier in identifiers {
+                #expect(standard.isEnabled(identifier) == guestFiles)
             }
+        }
+    }
+
+    @Test(arguments: [(VPhoneGuestDevice.iPhone17_3, false), (.iPhone19_4, true)])
+    func `the device decides whether the kernel part applies`(device: VPhoneGuestDevice, applies: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try VPhoneVirtualMachineManifest.newVM().updating(guestDevice: device).write(to: folder.appendingPathComponent("config.plist"))
+        try RestoreTreeFixture.write(to: folder)
+        let pipeline = FirmwarePipeline(vmDirectory: folder, variant: .jb, verbose: false, preset: FirmwarePatchSetCatalog.standardPreset)
+        for (base, cloud) in [("26.4", "26.4"), ("27.2", "26.4"), ("27.2", "27.2")] {
+            let plan = try #require(try pipeline.resolvePlan(iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud)))
+            try pipeline.resolveFirmwareApplicability(
+                restoreDir: folder, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud), plan: plan,
+            )
+            #expect(pipeline.notApplicablePatches.contains("kernel-boot-arm64e_x1") == !applies)
         }
     }
 

@@ -218,6 +218,30 @@ matches; non-X1 Mach-O inputs are unchanged.
 | `dyld-boot-arm64e_x1_bootstrap` | 38 shared-cache images | Lower the measured pre-handler and pre-fork closure; re-attest pages and refresh corecrypto's FIPS HMAC |
 | `restoreramdisk-boot-apfs_sha3_hash` | RestoreRamDisk and RestoreTrustCache | Select the iOS 27 root-hash algorithm and admit the re-attested sealing tool |
 
+`kernel-boot-arm64e_x1` finds the shared-region gate by its two sides. The
+rejecting side gives the CPU subtype register 0. On the accepting side every path
+has to give it 2, the arm64e region, before it returns or reaches the rejecting
+side. Before 3.4.6 the finder wanted `mov wS, #2` three instructions before the
+reject. That is where the compiler put it from 26.4 beta on. On 26.1 to 26.3 the
+block is further on, so the finder refused and `fw patch` stopped there. The 27.2
+kernel has no such gate: it goes by the CPU subtype of the host.
+
+| cloudOS | The gate's compare | Instructions on the accepting side |
+| --- | --- | --- |
+| 26.1 | `0xfffffe0007fa5244` | 110 |
+| 26.2 | `0xfffffe0007fad9dc` | 110 |
+| 26.3 | `0xfffffe0007faf12c` | 110 |
+| 26.4 beta | `0xfffffe00091bb088` | 115 |
+| 26.4 | `0xfffffe0008eee21c` | 101 |
+| 26.5 | `0xfffffe0008ef1048` | 101 |
+| 26.6 | `0xfffffe0008efc6f0` | 101 |
+| 26.7 | `0xfffffe0008efdfa4` | 101 |
+
+To find it by hand: after the compare of the exec PAC gate, look for a CPU subtype
+that is masked with `0x0FFFFFFF` and compared with 2, followed by a test of bit 31
+in the word at `+0x48`. Both refusals go to `mov wS, #0`.
+No guest has run with it on 26.1 to 26.3 yet.
+
 **Kernel reveal.** The analyzed image is `kernelcache.research.vphone600`,
 XNU `12377.100.591.502.1`, UUID
 `784F88D3-2AF5-3D4A-AB00-365607646E44`. Its symbol JSON is absent from this
@@ -259,9 +283,11 @@ have root-hash type `1` in both SystemVolume entries; iPhone19,2 has `0x106`.
 SHA-256 images leave both cloudOS restore files pristine. The logical plan
 and template key keep the user's selection stable; `PatchPlan.plist` records
 the patch as not applicable and omits it from the effective plan and restore
-receipt. Unknown
-hash types or malformed metadata abort before patching; discovery,
-signature coverage or uniqueness failures also abort the SHA3 patch.
+receipt. A tool that takes the type from the image, as from cloudOS 27.2 on,
+fits every type and stays as it is. A type other than these two with a tool
+that seals with its own ends the run and names both, because the volume would
+fail its root-hash authentication. Malformed metadata aborts before patching;
+discovery, signature coverage or uniqueness failures also abort the SHA3 patch.
 
 **Validation and limits.** On an M5 Max guest, the unsupported-feature path
 completed a clean offline restore, logged `Sealing System Volume`, and the
@@ -384,8 +410,9 @@ import `fork`:
 
 `kernel-boot-x1_exception_port` (`patchX1ExceptionPort`,
 `Kernel/CustomFirmwarePatches/Process/KernelCustomFirmwarePatchX1ExceptionPort.swift`)
-is boot-essential, gated to `iOSBase: .major(27)` with `cloudOS: .major(27)`,
-and blocked in the Apple TV, HomeView and HomePod presets.
+is boot-essential and blocked in the Apple TV, HomeView and HomePod presets.
+Up to 3.4.5 it was gated to iOS 27 on cloudOS 27. Now it goes by what the kernel
+does with the port ([kernels.md](kernels.md)).
 
 **Symptom.** iOS 27.2 on the cloudOS 27.2 kernel mix (`27.2_24B119`) panics
 during boot on iPhone19,2 and iPhone19,4 in `bank_get_value`

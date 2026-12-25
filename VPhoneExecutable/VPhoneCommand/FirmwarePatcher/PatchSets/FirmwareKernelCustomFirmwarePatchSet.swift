@@ -4,10 +4,11 @@
 // that merely boots: an admitted trust cache, a writable root, task ports, and the
 // syscall surface `vphoned` and the package manager need.
 //
-// Version gates here are structural, not preference. The iOS-27 entries target a
-// 27 userland — its DiskImages2 client ABI, its container-manager upcall, its
-// IOMFB swap sizes — and applying them under a 26.x userland would patch the
-// wrong shapes. They carry `iOSBase: .major(27)` so one preset covers every base.
+// No entry is tied to a release. The guest runs the userland of one release on the
+// kernel of another, and which of these patches that takes is read from the two
+// kernels — the one being patched and the one Apple built for that userland —
+// when the kernel is patched (KernelGuestNeeds). A patch that a pairing has no use
+// for is then reported as not needed or in place, with the value that says so.
 
 import Foundation
 import VPhonePatchKit
@@ -22,9 +23,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
     public static let virtioANEChunking = "kernel-cfw-virtio_ane_chunking"
     public static let sharedRegionSize = "kernel-boot-shared_region_size"
 
-    /// Only applies to an iOS 27 userland.
-    private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
-
     public static let manifest = VPhonePatchSetManifest(
         identifier: identifier,
         name: "Kernel Custom Firmware",
@@ -35,8 +33,8 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "TV TPRO pager compatibility",
                 summary: "Defaults sprr_tpro_pagers to zero so plain-arm64 tvOS dyld can make DATA_CONST writable. Pair with the TV dyld TPRO patch.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(26), cloudOS: .release(major: 26, minor: 4)),
             ),
+
             // MARK: Trust Cache and Code Signing
 
             VPhonePatchDeclaration(
@@ -146,7 +144,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "Shared region size",
                 summary: "Widens the arm64 shared region from 6 GiB to 7 GiB so an iOS 27 cache spans it.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
 
@@ -194,7 +191,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "IOUserClient sandbox gate",
                 summary: "Lets a sandboxed process open a user client, as a 27 userland expects.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
 
@@ -208,14 +204,13 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 bootEssential: true,
             ),
 
-            // MARK: iOS 27 Userland
+            // MARK: Userland Newer Than the Kernel
 
             VPhonePatchDeclaration(
                 identifier: cssc,
                 title: "CSSC instruction compatibility",
                 summary: "Emulates scalar CSSC instructions in user-mode exception handling, including before launchd starts, on hosts without native CSSC.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .oneOf([.release(major: 26, minor: 4), .major(27)])),
                 bootEssential: true,
             ),
 
@@ -224,7 +219,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "ARM64E_X1 exception port",
                 summary: "Lets launchd's ARM64E_X1 bad-instruction port pass the IPC exception-port policy in spawn port actions, so a spawn does not fail after exec and leave the task without a bank context.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .major(27)),
                 bootEssential: true,
             ),
 
@@ -233,7 +227,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "ARM64E_X1 admission",
                 summary: "Admits subtype-12 binaries, enables exec PAC and selects the ARM64E authenticated shared region required by the iOS 27 userland.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
 
@@ -242,7 +235,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "DiskImages2 client ABI",
                 summary: "Matches the DiskImages2 client ABI a 27 userland calls with.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
@@ -250,7 +242,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "Exec security policy kill",
                 summary: "Stops the 27 exec security policy killing the process.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
@@ -258,7 +249,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "Container manager upcall",
                 summary: "Forces the container-manager upcall to succeed.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
@@ -266,7 +256,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "IOMFB swap-end sizes",
                 summary: "Accepts the 27 display driver's swap-end structure sizes.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
@@ -274,7 +263,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "FileProvider scoped open",
                 summary: "Scopes the vnode-open check to FileProvider so respring does not loop.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
@@ -282,25 +270,18 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "AppleImage4 Cryptex1 MobileAsset FourCCs",
                 summary: "Aligns AppleImage4's VMA2 Cryptex1 MobileAsset chip tags (c1av/c1dv) with the unified tags (c1ma/c1md) an iOS 27 userland personalizes against on the 26.4 kernel, so mobileassetd resolves nonce slot handle 0x5.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: virtioANEChunking,
                 title: "VirtIO Neural Engine chunking ABI",
                 summary: "Updates the 26.4 donor AppleVirtIONeuralEngineDevice selector-22 chunking dispatch size (0x1c8 -> 0x2c8) and field offsets (csIdentity +0x221, overWriteFileName +0x2a1) after iOS 27 widened genericFileName from 256 to 512 bytes.",
                 target: .firmware(.kernelcache),
-                applicability: ios27,
             ),
             VPhonePatchDeclaration(
                 identifier: "kernel-cfw-aks_unlock_bag",
                 title: "Keybag unlock arguments",
                 summary: "Accepts the five-argument keybag unlock an iOS 26.6-or-newer userland sends, so escrow unlock and encrypted backups work on the 26.4 kernel.",
                 target: .firmware(.kernelcache),
-                // iOS 26.6 is where Apple's keybag-unlock external method began
-                // sending inputScalarCount == 5 (26.5 and earlier send 4); the
-                // anchor self-guards on a kernel that already accepts 5, so no
-                // cloudOS bound is needed.
-                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 26, minor: 6)),
             ),
 
             VPhonePatchDeclaration(
@@ -314,7 +295,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 prewarm its shaders and crash-loops at every boot.
                 """,
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .oneOf([.major(26), .major(18), .major(17), .major(16)])),
             ),
 
             // MARK: Display
@@ -343,9 +323,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 retains a separate shader cache for each executable across boots.
                 """,
                 target: .firmware(.kernelcache),
-                // The task initializer and owning-task anchors differ on the
-                // cloudOS 26.1–26.3 kernels; discovery fails there.
-                applicability: VPhonePatchApplicability(cloudOS: .release(major: 26, minor: 4)),
             ),
 
             VPhonePatchDeclaration(

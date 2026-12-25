@@ -39,15 +39,20 @@ extension KernelCustomFirmwarePatcher {
     static let forkInheritInvalidCodeEntitlement = "com.apple.private.cs.debugger"
 
     private static let forkInheritInvalidCodeID = "kernel-exp-frida_fork_inherit_invalid_code"
-    private static let threadSetStateEntitlement = "com.apple.private.thread-set-state"
-    private static let vmMapForkPanic = "vm_map_fork(%p): attempting to fork from a kernel map @%s:%d"
+    /// posix_spawn asks for it with IOTaskHasEntitlement on every cloudOS 26 and 27
+    /// kernel. thread_set_state, which this used to go by, has the check inlined
+    /// up to cloudOS 26.2.
+    private static let coalitionSpawnEntitlement = "com.apple.private.coalition-spawn"
+    /// Panics of vm_map_fork: of a kernel map, or up to cloudOS 26.3 its name in the
+    /// format of another.
+    private static let vmMapForkStrings = ["vm_map_fork(%p): attempting to fork from a kernel map @%s:%d", "vm_map_fork"]
 
     @discardableResult
     func patchForkInheritInvalidCode() -> Bool {
         log("\n[FRIDA] fork: an entitled parent's debug regions are re-associated in the child")
 
-        guard let fork = functionReferencing(Self.vmMapForkPanic) else {
-            log("  [-] vm_map_fork not recovered from its kernel-map panic; failing closed")
+        guard let fork = Self.vmMapForkStrings.lazy.compactMap({ self.functionReferencing($0) }).first else {
+            log("  [-] vm_map_fork not recovered from its panics; failing closed")
             return false
         }
         guard let layout = readVmMapEntryLayout() else { return false }
@@ -56,7 +61,7 @@ extension KernelCustomFirmwarePatcher {
             return false
         }
         guard let hasEntitlement = findIOTaskHasEntitlement() else {
-            log("  [-] IOTaskHasEntitlement not recovered from the thread-set-state checks; failing closed")
+            log("  [-] IOTaskHasEntitlement not recovered from posix_spawn's coalition check; failing closed")
             return false
         }
         log("  [+] vm_map_fork at 0x\(String(fork, radix: 16)), link hook at 0x\(String(site.call, radix: 16)) (old entry x\(site.oldEntry))")
@@ -73,6 +78,7 @@ extension KernelCustomFirmwarePatcher {
             at: cave,
             link: site.callee,
             linkFlags: site.flags,
+            flagsArgument: site.flagsArgument,
             oldEntry: site.oldEntry,
             layout: layout,
             hasEntitlement: hasEntitlement,
@@ -121,7 +127,9 @@ extension KernelCustomFirmwarePatcher {
     ///     bl  vm_map_store_entry_link
     ///
     /// The flags are none up to cloudOS 26.4 beta, and one bit of their own from
-    /// 26.4 on, which the cave keeps.
+    /// 26.4 on, which the cave keeps. Up to 26.3 the entry is the third argument
+    /// and the flags are the fourth and fifth, so the places of both are read from
+    /// what the link passes to `vm_map_entry_cs_associate`.
     ///
     /// The old entry is the register R of the inlined vm_map_entry_copy's
     /// "inherit permanent" step: `ldr wA, [R, #word] ; and wA, wA, #permanent`
@@ -131,7 +139,7 @@ extension KernelCustomFirmwarePatcher {
     /// callee-saved and outside the cave's own x19…x23 (x24…x28).
     private func findForkEntryLink(
         in fork: Int, _ layout: KernelVmMapEntryLayout,
-    ) -> (call: Int, callee: Int, oldEntry: UInt32, flags: UInt64)? {
+    ) -> (call: Int, callee: Int, oldEntry: UInt32, flagsArgument: UInt32, flags: UInt64)? {
         let end = findFuncEnd(fork, maxSize: 0x2000)
         let count = (end - fork) / 4
         let w = disasm.disassemble(in: buffer.data, at: fork, count: count)
@@ -146,11 +154,11 @@ extension KernelCustomFirmwarePatcher {
 
         // The inherit-permanent step: old entry R, new entry N.
         var pairs = Set<[UInt32]>()
-        for i in 0 ..< max(0, count - 6) where w[i].mnemonic == "ldr" {
+        for i in 0 ..< max(0, count - 9) where w[i].mnemonic == "ldr" {
             guard let old = flagsMem(i), w[i + 1].mnemonic == "and",
                   ops(i + 1).count == 3, ops(i + 1)[2].type == .immediate,
                   ops(i + 1)[2].imm.nonzeroBitCount == 1, ops(i + 1)[2].imm & Int64(layout.associatedBits) != 0,
-                  let store = (i + 2 ... i + 5).first(where: { w[$0].mnemonic == "str" && flagsMem($0) != nil }),
+                  let store = (i + 2 ... i + 8).first(where: { w[$0].mnemonic == "str" && flagsMem($0) != nil }),
                   let new = flagsMem(store), new != old,
                   let rOld = registerNumber(old), let rNew = registerNumber(new)
             else { continue }
@@ -160,39 +168,57 @@ extension KernelCustomFirmwarePatcher {
         let (oldEntry, newEntry) = (pair[0], pair[1])
         guard (24 ... 28).contains(oldEntry) else { return nil }
 
-        var sites: [(Int, Int, UInt64)] = []
+        var arguments: [Int: (entry: Int, flags: Int)?] = [:]
+        var sites: [(call: Int, callee: Int, flagsArgument: Int, flags: UInt64)] = []
         for i in 5 ..< count where w[i].mnemonic == "bl" {
-            guard let m0 = moveRegister(w[i - 5]), m0.rd == .x(0),
-                  let m1 = moveRegister(w[i - 4]), m1.rd == .x(1),
-                  registerNumber(m1.rm) == newEntry,
-                  moveImmediate(w[i - 3], to: .x(2)) == 0,
-                  moveImmediate(w[i - 2], to: .x(3)) == 0,
-                  let flags = moveImmediate(w[i - 1], to: .x(4)) ?? moveImmediate(w[i - 1], to: .w(4)),
-                  let callee = decodeBL(at: fork + i * 4), jbIsInCodeRange(callee),
-                  linkAssociatesWithItsFlags(callee, layout.associate)
+            guard let callee = decodeBL(at: fork + i * 4), jbIsInCodeRange(callee) else { continue }
+            // The last write of an argument register in the five instructions before.
+            func last(_ argument: Int) -> ARM64Instruction? {
+                w[(i - 5) ..< i].last { insn in
+                    insn.detail?.operands.first.map { $0.type == .register && ($0.reg == .x(argument) || $0.reg == .w(argument)) } == true
+                }
+            }
+            guard last(0) != nil, last(4) != nil else { continue }
+            if arguments[callee] == nil {
+                arguments[callee] = .some(linkArguments(callee, layout.associate))
+            }
+            guard case let (entry, flags)?? = arguments[callee],
+                  let entryMove = last(entry).flatMap(moveRegister), registerNumber(entryMove.rm) == newEntry,
+                  let flagsMove = last(flags),
+                  let value = moveImmediate(flagsMove, to: .x(flags)) ?? moveImmediate(flagsMove, to: .w(flags))
             else { continue }
-            sites.append((fork + i * 4, callee, UInt64(bitPattern: flags)))
+            sites.append((fork + i * 4, callee, flags, UInt64(bitPattern: value)))
         }
         guard sites.count == 1, let site = sites.first else { return nil }
-        return (site.0, site.1, oldEntry, site.2)
+        return (site.call, site.callee, oldEntry, UInt32(site.flagsArgument), site.flags)
     }
 
-    /// Whether the function at `link` hands its fifth argument on as the flags
-    /// of `vm_map_entry_cs_associate`.
-    private func linkAssociatesWithItsFlags(_ link: Int, _ associate: Int) -> Bool {
-        var kept: ARM64Register?
-        var third: ARM64Register?
+    /// Which arguments the function at `link` hands on as the entry and the flags
+    /// of `vm_map_entry_cs_associate`, which it calls or ends in.
+    private func linkArguments(_ link: Int, _ associate: Int) -> (entry: Int, flags: Int)? {
+        // The argument each callee-saved register holds, and x1 and x2 of the next call.
+        var kept: [ARM64Register: Int] = [:]
+        var passed: [ARM64Register: Int] = [:]
         for off in stride(from: link, to: findFuncEnd(link, maxSize: 0x1000), by: 4) {
-            guard let insn = disasAt(off) else { return false }
+            guard let insn = disasAt(off) else { return nil }
             if let move = moveRegister(insn) {
-                if kept == nil, move.rm == .x(4) { kept = move.rd }
-                if move.rd == .x(2) { third = move.rm }
-            } else if insn.mnemonic == "bl" {
-                if decodeBL(at: off) == associate, let kept, third == kept { return true }
-                third = nil
+                if move.rd == .x(1) || move.rd == .x(2) {
+                    passed[move.rd] = kept[move.rm]
+                } else if let argument = (0 ... 4).first(where: { move.rm == .x($0) }), kept[move.rd] == nil,
+                          registerNumber(move.rd).map({ $0 >= 19 }) == true
+                {
+                    kept[move.rd] = argument
+                }
+            } else if insn.mnemonic == "bl" || insn.mnemonic == "b" {
+                if (insn.mnemonic == "bl" ? decodeBL(at: off) : jbDecodeBBranch(at: off)) == associate,
+                   let entry = passed[.x(1)], let flags = passed[.x(2)], entry != flags
+                {
+                    return (entry, flags)
+                }
+                if insn.mnemonic == "bl" { passed = [:] }
             }
         }
-        return false
+        return nil
     }
 
     private func registerNumber(_ reg: ARM64Register) -> UInt32? {
@@ -203,12 +229,12 @@ extension KernelCustomFirmwarePatcher {
     }
 
     /// `IOTaskHasEntitlement(task, name)`: the call every reference to the
-    /// thread-set-state entitlement string feeds (string in x1, the second
+    /// coalition-spawn entitlement string feeds (string in x1, the second
     /// argument). The cave passes a NULL task, which the function resolves to
     /// the current task (iokit/bsddev/IOKitBSDInit.cpp); its entry must show
     /// that: `cbnz x0` then `mrs x0, tpidr_el1`.
     private func findIOTaskHasEntitlement() -> Int? {
-        guard let strOff = buffer.findString(Self.threadSetStateEntitlement) else { return nil }
+        guard let strOff = buffer.findString(Self.coalitionSpawnEntitlement) else { return nil }
         let refs = findStringRefs(strOff)
         guard !refs.isEmpty else { return nil }
         var targets = Set<Int>()
@@ -241,7 +267,8 @@ extension KernelCustomFirmwarePatcher {
     ]
 
     /// The cave vm_map_fork calls in place of
-    /// `vm_map_store_entry_link(map, entry, 0, 0, flags)`. The link associates
+    /// `vm_map_store_entry_link(map, entry, 0, 0, flags)`, here with the flags in
+    /// x4 (`flagsArgument`). The link associates
     /// the entry with the code-signing monitor using `flags`; the cave only adds
     /// one bit to that argument:
     ///
@@ -268,12 +295,13 @@ extension KernelCustomFirmwarePatcher {
         at cave: Int,
         link: Int,
         linkFlags: UInt64,
+        flagsArgument: UInt32,
         oldEntry: UInt32,
         layout: KernelVmMapEntryLayout,
         hasEntitlement: Int,
         entitlement: [UInt8],
     ) -> Data? {
-        guard (24 ... 28).contains(oldEntry) else { return nil }
+        guard (24 ... 28).contains(oldEntry), flagsArgument <= 4 else { return nil }
         let frame: UInt32 = 0x40
         let strOff = cave + Self.forkInheritCaveWords * 4
         guard let caveVA = fileOffsetToVA(cave), let strVA = fileOffsetToVA(strOff) else { return nil }
@@ -307,7 +335,7 @@ extension KernelCustomFirmwarePatcher {
             ARM64Encoder.encodeAddImm12(rd: 1, rn: 1, imm12: UInt32(strVA & 0xFFF)),
             ARM64Encoder.encodeBL(from: pc(17), to: hasEntitlement),
             ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: pc(18), to: pc(call)),
-            ARM64Encoder.encodeMovkX(rd: 23, imm16: laneValue, shift: lane),
+            ARM64Encoder.encodeMovkX(rd: 19 + flagsArgument, imm16: laneValue, shift: lane),
         ]
         for k: UInt32 in 0 ... 4 {
             words.append(ARM64Encoder.encodeMovX(rd: k, rm: 19 + k))

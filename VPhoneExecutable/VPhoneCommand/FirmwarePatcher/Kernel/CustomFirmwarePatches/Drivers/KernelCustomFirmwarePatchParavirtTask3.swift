@@ -75,7 +75,7 @@ extension KernelCustomFirmwarePatcher {
         while off < lastRef {
             defer { off += 4 }
             guard let (rd, version) = plainMoveW(at: off),
-                  version >= 200, version < Self.paravirtTask3Version,
+                  version >= 200,
                   let regDisp = requestStore(of: rd, after: off),
                   let granted = readback(disp: regDisp, after: off),
                   let grantedNumber = (0 ... 30).first(where: { ARM64Register.w($0) == granted.register }),
@@ -87,6 +87,13 @@ extension KernelCustomFirmwarePatcher {
         guard hits.count == 1, let hit = hits.first else {
             log("  [-] version request not found uniquely (found \(hits.count))")
             return false
+        }
+        // A kext built for 252 or later writes the identity itself, and its table has
+        // the features of the version it asks for.
+        guard hit.version < Self.paravirtTask3Version else {
+            log("  [+] the kext asks for version \(hit.version) itself")
+            patchesInPlace.insert(FirmwarePatchSetCatalog.paravirtTask3Patch)
+            return true
         }
         // One cave: the identity trampoline, then the feature-version clamp.
         let featureSlot = 256
@@ -376,20 +383,32 @@ extension KernelCustomFirmwarePatcher {
         return target > 0 && target < buffer.count ? target : nil
     }
 
+    /// The load of a method from the vtable in `table`. The address of the slot goes
+    /// into the pointer's signature, so the compiler keeps it: by writing it back
+    /// into the table register (26.4 on), or with an `add` before the load (26.1 to 26.3).
+    private func pvTableSlot(of table: ARM64Register, from start: Int) -> (load: Int, offset: Int, register: ARM64Register)? {
+        for load in [start, start + 4] {
+            guard let i = disasAt(load), let p = i.detail?.operands, let first = p.first, first.type == .register else { return nil }
+            if i.mnemonic == "ldr", p.count == 2, p[1].type == .memory, p[1].mem.base == table, p[1].mem.index == .invalid {
+                return (load, Int(p[1].mem.disp), first.reg)
+            }
+            guard i.mnemonic == "add", first.reg != table, p.count == 3, p[1].reg == table else { return nil }
+        }
+        return nil
+    }
+
     private func pvOwnerOffset(start: Int, selfReg: UInt32, taskReg: UInt32) -> UInt32? {
         var offsets = Set<UInt32>()
         for off in stride(from: start, to: start + 0x200, by: 4) {
             guard let g = pvGlobalLoad(off), let table = pvRebase(g.global),
-                  let l = disasAt(off + 8), l.mnemonic == "ldr", l.detail?.writeback == true,
-                  let p = l.detail?.operands, p.count == 2, p[1].type == .memory,
-                  p[1].mem.base == g.register, p[1].mem.index == .invalid,
-                  let parent = pvRebase(table + Int(p[1].mem.disp)), jbIsInCodeRange(parent),
+                  let slot = pvTableSlot(of: g.register, from: off + 8),
+                  let parent = pvRebase(table + slot.offset), jbIsInCodeRange(parent),
                   disasAt(parent)?.mnemonic == "pacibsp",
-                  let call = (1 ... 10).map({ off + 8 + $0 * 4 }).first(where: {
-                      disasAt($0)?.mnemonic == "blraa" && disasAt($0)?.detail?.operands.first?.reg == p[0].reg
-                  }), call > off + 8,
-                  stride(from: off + 12, to: call, by: 4).contains(where: { pvMove($0, .x(2), .x(Int(taskReg))) }),
-                  stride(from: off + 12, to: call, by: 4).contains(where: { pvMove($0, .x(0), .x(Int(selfReg))) }),
+                  let call = (1 ... 10).map({ slot.load + $0 * 4 }).first(where: {
+                      disasAt($0)?.mnemonic == "blraa" && disasAt($0)?.detail?.operands.first?.reg == slot.register
+                  }),
+                  stride(from: slot.load + 4, to: call, by: 4).contains(where: { pvMove($0, .x(2), .x(Int(taskReg))) }),
+                  stride(from: slot.load + 4, to: call, by: 4).contains(where: { pvMove($0, .x(0), .x(Int(selfReg))) }),
                   let parentSelf = pvIncomingRegister(0, at: parent),
                   let parentTask = pvIncomingRegister(2, at: parent)
             else { continue }

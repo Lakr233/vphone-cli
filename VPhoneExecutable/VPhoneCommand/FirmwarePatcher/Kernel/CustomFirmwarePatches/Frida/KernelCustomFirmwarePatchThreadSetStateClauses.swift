@@ -37,7 +37,9 @@
 //     setHardwareWatchpoint). Without this patch the target is killed; with it,
 //     the call takes.
 //
-//   tss_clause_audit — Frida cannot reach it: it installs EXCEPTION_DEFAULT
+//   tss_clause_audit — refuses from cloudOS 26.6 on; 26.4 and 26.5 only report
+//     such a call, and earlier kernels do not look at the token, so the patch is
+//     not needed there. Frida cannot reach it: it installs EXCEPTION_DEFAULT
 //     handlers, so the kernel never applies state from its reply, and the plain
 //     thread_set_state path passes a null audit token. Drive it with a handler
 //     in another task using EXCEPTION_STATE_IDENTITY | MACH_EXCEPTION_CODES and
@@ -137,7 +139,8 @@ extension KernelCustomFirmwarePatcher {
 
     // MARK: - Cross-task while the target is in a Mach exception
 
-    private func emitExceptionClause(_ insns: [Int: ARM64Instruction], fnStart: Int, fnEnd: Int) {
+    /// The clause's test, and where the calls it lets through go on.
+    private func findExceptionClause(_ insns: [Int: ARM64Instruction], fnStart: Int, fnEnd: Int) -> (off: Int, target: Int)? {
         var found: [(off: Int, target: Int)] = []
         for off in stride(from: fnStart, to: fnEnd, by: 4) {
             guard let test = insns[off], test.mnemonic == "tbz",
@@ -156,8 +159,13 @@ extension KernelCustomFirmwarePatcher {
         }
         guard found.count == 1, let site = found.first else {
             log("  [~] in-exception cross-task clause: \(found.count) candidates; skipping")
-            return
+            return nil
         }
+        return site
+    }
+
+    private func emitExceptionClause(_ insns: [Int: ARM64Instruction], fnStart: Int, fnEnd: Int) {
+        guard let site = findExceptionClause(insns, fnStart: fnStart, fnEnd: fnEnd) else { return }
         emitBranch(
             at: site.off, to: site.target,
             patchID: "kernel-exp-frida_tss_clause_exception",
@@ -182,15 +190,52 @@ extension KernelCustomFirmwarePatcher {
             else { continue }
             found.append((off, target))
         }
+        let identifier = "kernel-exp-frida_tss_clause_audit"
+        // The clause stands between the in-exception one and the test of
+        // TSSF_CHECK_ENTITLEMENT. Without it the first leads right to the second.
+        if found.isEmpty, let previous = findExceptionClause(insns, fnStart: fnStart, fnEnd: fnEnd),
+           let next = insns[previous.target], next.mnemonic == "tbz", testedBit(next) == Self.tssCheckEntitlementBit
+        {
+            reportNotNeeded(identifier, "this kernel's thread_set_state does not look at the caller's audit token")
+            return
+        }
         guard found.count == 1, let site = found.first else {
             log("  [~] audit-token clause: \(found.count) candidates; skipping")
             return
         }
+        guard canLeave(insns, from: site.off + 4, before: site.target) else {
+            reportNotNeeded(identifier, "this kernel reports a call with another process's audit token and refuses none")
+            return
+        }
         emitBranch(
             at: site.off, to: site.target,
-            patchID: "kernel-exp-frida_tss_clause_audit",
+            patchID: identifier,
             description: "drop the audit-token pid clause and its violation report [thread_set_state, --frida]",
         )
+    }
+
+    private func reportNotNeeded(_ identifier: String, _ fact: String) {
+        log("  [=] \(identifier): \(fact)")
+        if gate.isEnabled(identifier) { patchesNotNeeded[identifier] = fact }
+    }
+
+    /// Whether the code from `start` can leave the function without passing `join`.
+    /// A trap is no way out.
+    private func canLeave(_ insns: [Int: ARM64Instruction], from start: Int, before join: Int) -> Bool {
+        var seen: Set<Int> = [join]
+        var open = [start]
+        while let off = open.popLast() {
+            guard seen.insert(off).inserted else { continue }
+            guard let insn = insns[off], !insn.isReturn else { return true }
+            if insn.mnemonic == "brk" { continue }
+            if isDirectBranch(insn) {
+                guard let target = branchTarget(insn) else { return true }
+                open.append(target)
+                if insn.mnemonic == "b" { continue }
+            }
+            open.append(off + 4)
+        }
+        return false
     }
 
     // MARK: - Debug-register flavors

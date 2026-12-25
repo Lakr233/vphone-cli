@@ -70,7 +70,7 @@ and the patch only runs under `--frida`.
 Kernel: `ipsws/c0ecdb4b…/kernelcache.research.vphone600`, UUID
 `BCD06230-CCBE-8E48-50FF-D9C166D83CD5`.
 
-`patch-component --component kernel-jb --target-os 26.4 --frida` emits exactly two
+`patch-component --component kernel-cfw --frida` emits exactly two
 `kernelcache_frida.thread_set_state_entitlement_flag` records:
 
 ```text
@@ -202,9 +202,9 @@ exception still walks the whole chain.
 
 | Record | Site | Effect | Gate |
 |---|---|---|---|
-| `…_tss_clause_exception` | `tbz w<options>,#31` | clause C off | cloudOS ≥ 26.4 |
-| `…_tss_clause_audit` | `cbz x<audit>` | clause D off, report included | cloudOS ≥ 26.6 |
-| `…_tss_clause_debug_flavors` | `cbz w0` before the `0xC010` mask | clause F off | cloudOS ≥ 26.4 |
+| `…_tss_clause_exception` | `tbz w<options>,#31` | clause C off | all |
+| `…_tss_clause_audit` | `cbz x<audit>` | clause D off, report included | where the clause can refuse: 26.6 and newer |
+| `…_tss_clause_debug_flavors` | `cbz w0` before the `0xC010` mask | clause F off | all |
 
 Three sites considered and dropped: the `tbz w<flags>,#0` that skips the MACF
 call outright and the `cbz w0` that discards its verdict, neither of which
@@ -213,9 +213,12 @@ the fast-allow, which allows everything at once — the entitlement patch plus t
 exception and audit clauses reach the same state, and two routes to one state are
 hard to explain in a patch editor.
 
-`…_tss_clause_audit` is gated to 26.6 because 26.4 and 26.5 only report there:
-after the `ipc_triage_policy_violation` call they fall through to the next
-clause, where 26.6 and newer return `KERN_NO_ACCESS`.
+`…_tss_clause_audit` is written only where clause D can refuse, which is read from
+its code and not from a version. On 26.6 and newer it returns `KERN_NO_ACCESS` after
+the `ipc_triage_policy_violation` call. On 26.4 beta to 26.5 that call falls through
+to the next clause on every path, and 26.1 to 26.3 have no clause D: the in-exception
+test leads directly to the `TSSF_CHECK_ENTITLEMENT` test. Both are reported as not
+needed.
 
 `…_tss_clause_debug_flavors` has an effect only while the entitlement patch is
 off. With `TSSF_CHECK_ENTITLEMENT` cleared the fast-allow fires before clause F

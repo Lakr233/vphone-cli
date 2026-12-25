@@ -54,13 +54,14 @@ public enum IOMobileFramebufferSwapEndKernelSize {
         return size
     }
 
-    private static func payload(of data: Data) throws -> Data {
+    /// The Mach-O in a personalized IMG4, an IM4P, or `data` itself.
+    static func payload(of data: Data) throws -> Data {
         if data.count >= 4, data.loadLE(UInt32.self, at: 0) == 0xFEED_FACF { return data }
         let container = try CustomFirmwarePostRestoreDeviceTree.Container(data)
         let im4p = try IM4P(container.im4pBytes)
         guard im4p.fourcc == "krnl" else {
             throw PatcherError.invalidFormat("expected a kernelcache, found '\(im4p.fourcc)'")
         }
-        return try im4p.payload()
+        return try LZSSKernelcache.unpack(im4p: im4p.data) ?? im4p.payload()
     }
 }

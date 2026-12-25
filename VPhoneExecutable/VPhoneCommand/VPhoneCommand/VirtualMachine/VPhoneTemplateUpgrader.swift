@@ -150,6 +150,7 @@ enum VPhoneTemplateUpgrader {
                     iOSBase: VPhoneVersion(resolvedTargetKey.iOSVersion),
                     cloudOS: VPhoneVersion(resolvedTargetKey.cloudOSVersion),
                     notApplicablePatches: notApplicable,
+                    guestKernel: existingPlan?.guestKernel,
                 ),
                 forVM: build.bundleURL,
             )

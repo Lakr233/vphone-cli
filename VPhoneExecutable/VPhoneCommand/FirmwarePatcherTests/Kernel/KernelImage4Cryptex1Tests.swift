@@ -159,33 +159,20 @@ struct KernelImage4Cryptex1Tests {
         )
     }
 
-    // MARK: - Plan & Applicability
+    // MARK: - Plan
 
-    @Test func `gate targets an iOS 27 userland on a cloudOS 26 point 4 kernel`() throws {
+    @Test func `a machine can block it`() throws {
         let id = FirmwareKernelCustomFirmwarePatchSet.image4Cryptex1VMA2
-        for (base, cloud, expected) in [
-            ("27.0.1", "26.4", true),
-            ("27.2", "26.4", true),
-            ("27.2", "27.2", false),
-            ("26.6.2", "26.4", false),
-        ] {
+        for blocked: Set in [[], [id]] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion(base),
-                cloudOS: VPhoneVersion(cloud),
+                iOSBase: VPhoneVersion("27.0.1"),
+                cloudOS: VPhoneVersion("26.4"),
+                blocked: blocked,
             )
-            #expect(plan.isEnabled(id) == expected, "\(base)/\(cloud)")
+            #expect(plan.isEnabled(id) == blocked.isEmpty)
         }
-
-        let blocked = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.standardPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.0.1"),
-            cloudOS: VPhoneVersion("26.4"),
-            blocked: [id],
-        )
-        #expect(!blocked.isEnabled(id))
     }
 
     // MARK: - Synthetic Patch Tests

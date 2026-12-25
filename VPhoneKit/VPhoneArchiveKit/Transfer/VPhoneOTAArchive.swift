@@ -465,6 +465,9 @@ public enum VPhoneOTAArchive {
     /// checked from its manifest, which comes before the payload, so a wrong
     /// OTA stops before the gigabytes of chunks are written. The folder is
     /// created next to `userlandDirectory` and renamed into place complete.
+    ///
+    /// `kernelcache` is where the kernelcache the manifest names for `device` goes:
+    /// `fw patch` reads from it what this userland expects of the kernel it runs on.
     public static func stageUserland(
         from ota: URL,
         key: String?,
@@ -472,6 +475,7 @@ public enum VPhoneOTAArchive {
         build: String,
         deviceTreeDirectory: URL,
         userlandDirectory: URL,
+        kernelcache: URL? = nil,
         requireFullUpdate: Bool = false,
         progress: ((String) -> Void)? = nil,
     ) throws -> StagedUserland {
@@ -487,6 +491,8 @@ public enum VPhoneOTAArchive {
         let deviceTree = deviceTreeDirectory.appendingPathComponent(deviceTreeName)
         var identity: (version: String, build: String)?
         var wroteDeviceTree = false
+        var kernelcacheMember: String?
+        var wroteKernelcache = false
         var chunks: [String] = []
         var chunkList: Data?
         var linkList: Data?
@@ -499,6 +505,7 @@ public enum VPhoneOTAArchive {
                 guard identity != nil else { throw Error.missingMember(manifestPath, ota) }
                 return .file(deviceTree)
             }
+            if let kernelcache, let kernelcacheMember, path == kernelcacheMember { return .file(kernelcache) }
             guard path.hasPrefix(payloadPrefix) else { return .skip }
             let name = String(path.dropFirst(payloadPrefix.count))
             if name == chunkListName { return .memory }
@@ -515,9 +522,12 @@ public enum VPhoneOTAArchive {
                 checkedFullUpdate = true
             } else if path == manifestPath {
                 identity = try checkManifest(data ?? Data(), of: ota, device: device, build: build)
+                kernelcacheMember = kernelcachePath(inManifest: data ?? Data(), for: device).map { firmwarePrefix + $0 }
                 progress?("OTA \(identity!.version) (\(identity!.build)) for \(device.productType)")
             } else if path == deviceTreeMember {
                 wroteDeviceTree = true
+            } else if path == kernelcacheMember {
+                wroteKernelcache = true
             } else if path == payloadPrefix + chunkListName {
                 chunkList = data
             } else if path == payloadPrefix + hardLinkListName {
@@ -534,6 +544,9 @@ public enum VPhoneOTAArchive {
 
         guard let identity else { throw Error.missingMember(manifestPath, ota) }
         guard wroteDeviceTree else { throw Error.missingMember(deviceTreeMember, ota) }
+        if kernelcache != nil, let kernelcacheMember, !wroteKernelcache {
+            throw Error.missingMember(kernelcacheMember, ota)
+        }
         guard let chunkList else { throw Error.missingMember(payloadPrefix + chunkListName, ota) }
         chunks.sort()
         try checkChunks(chunks, list: chunkList, of: ota)
@@ -764,6 +777,19 @@ public enum VPhoneOTAArchive {
         }
         if let expected, build != expected { throw Error.wrongBuild(ota, build: build, expected: expected) }
         return (version, build)
+    }
+
+    /// The release kernelcache a restore manifest names for `device`, or nil when
+    /// it names none or more than one.
+    static func kernelcachePath(inManifest data: Data, for device: VPhoneGuestDevice) -> String? {
+        let manifest = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        let paths = Set((manifest?["BuildIdentities"] as? [[String: Any]] ?? []).compactMap { identity -> String? in
+            guard (identity["Info"] as? [String: Any])?["DeviceClass"] as? String == device.deviceClass,
+                  let kernel = (identity["Manifest"] as? [String: Any])?["KernelCache"] as? [String: Any]
+            else { return nil }
+            return (kernel["Info"] as? [String: Any])?["Path"] as? String
+        }.filter { $0.contains(".release.") })
+        return paths.count == 1 ? paths.first : nil
     }
 
     /// `payload_chunks.txt` has one `index: size` line per chunk, numbered

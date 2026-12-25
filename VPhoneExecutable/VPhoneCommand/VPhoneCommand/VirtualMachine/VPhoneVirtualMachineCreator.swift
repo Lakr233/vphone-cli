@@ -646,6 +646,7 @@ public struct VPhoneVirtualMachineCreator {
                     cloudOS: pipeline.cloudOSProductVersion,
                     notApplicablePatches: pipeline.notApplicablePatches,
                     unplacedPatches: pipeline.unplacedPatches,
+                    guestKernel: pipeline.guestKernel,
                 ),
                 forVM: bundleURL,
             )
