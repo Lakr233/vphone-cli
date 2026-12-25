@@ -247,6 +247,98 @@ struct DyldSharedCacheTextRecognitionANETests {
         #expect(throws: (any Error).self) { try Patcher.requireDefaultOptions(in: [], allowed: plainObject) { _ in [] } }
     }
 
+    // MARK: - The model source
+
+    /// iOS 26: `+[CRTextDetectorModelV3E5ML defaultURLOfModelInThisBundle]`
+    /// from its first call through the check of the path it got.
+    let folderRequest = Function(address: 0x1_B652_B178, words: [
+        0x94061e72, 0xaa1d03fd, 0x94b992dc, 0xaa0003f4, 0x901df9a2, 0x911c0042, 0x901df9a3, 0x91150063, 0x94063b22, 0xaa1d03fd,
+        0x94b992d4, 0xaa0003f3, 0x94b9929a, 0xb4000133,
+    ])
+    let pathForResource: UInt64 = 0x1_B66B_9E20
+    /// iOS 26: `+[_VisionCoreE5RTCompiledMLModelSource isModelSourceURL:]`.
+    let sourceTest = Function(address: 0x1_E29F_E1EC, words: [
+        0xd503237f, 0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd, 0xaa0203f3, 0x94cb4d9f, 0xaa1303e0, 0x9400e6ed, 0x34000220,
+        0xaa1303e0, 0x9400e752, 0xaa1d03fd, 0x94cb4d90, 0xaa0003f5, 0x9400e95e, 0xaa1d03fd, 0x94cb4d8c, 0xaa0003f6, 0x90094c42,
+        0x913b4042, 0x9400e6d8, 0xaa0003f4, 0x94cb4d5a, 0x94cb4d55, 0x14000002, 0x52800014, 0x94cb4d4a, 0xaa1403e0, 0xa9427bfd,
+        0xa9414ff4, 0xa8c357f6, 0xd65f0fff,
+    ])
+    /// The constant strings those two functions name.
+    let strings: [UInt64: String] = [0x1_F245_F700: "cr_td_model_v3_e5.mlmodelc", 0x1_F245_F540: "bundle", 0x1_F538_6ED0: "mlmodelc"]
+
+    func request(_ function: Function) throws -> Patcher.FolderRequest {
+        try Patcher.folderRequest(in: function.code, lookup: pathForResource) { try #require(strings[$0]) }
+    }
+
+    func accepted(_ function: Function) throws -> String {
+        try Patcher.acceptedExtension(in: function.code, pathExtension: 0x1_E2A3_87A0, isEqual: 0x1_E2A3_7DA0) { try #require(strings[$0]) }
+    }
+
+    @Test func `asks for the folder the iOS 26 loader opens`() throws {
+        // As shipped: a folder VisionCore does not take for a model source.
+        let shipped = try request(folderRequest)
+        #expect(shipped == .init(resource: "cr_td_model_v3_e5.mlmodelc", type: "bundle", typeAddress: folderRequest.address + 24))
+        let accepted = try accepted(sourceTest)
+        #expect(accepted == "mlmodelc")
+        #expect(shipped.type != accepted)
+
+        guard case let .folder(name, edit) = try Patcher.modelSource(request: shipped, accepted: accepted) else {
+            Issue.record("no folder")
+            return
+        }
+        #expect(name == "cr_td_model_v3_e5.mlmodelc")
+        #expect((name as NSString).pathExtension == accepted)
+        #expect(!edit.alreadyPatched)
+        // The type becomes nil; the resource and the call are untouched.
+        let patched = folderRequest.applying(edit)
+        #expect(zip(patched.words, folderRequest.words).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset) == [6, 7])
+        #expect(patched.code[6].mnemonic == "mov" && patched.code[6].detail?.operands[0].reg == .x(3) && patched.code[6].detail?.operands[1].imm == 0)
+        let again = try request(patched)
+        #expect(again == .init(resource: name, type: nil, typeAddress: edit.address))
+        #expect(try Patcher.modelSource(request: again, accepted: accepted)
+            == .folder(name, .init(address: edit.address, replacement: edit.replacement, alreadyPatched: true)))
+    }
+
+    @Test func `says why a detector has no way to a model source`() throws {
+        func fact(_ resource: String, _ type: String?, _ accepted: String) throws -> String? {
+            guard case let .unreachable(fact) = try Patcher.modelSource(
+                request: .init(resource: resource, type: type, typeAddress: 0), accepted: accepted,
+            ) else { return nil }
+            return fact
+        }
+        #expect(try fact("detector", "bundle", "mlmodelc")
+            == "VisionCore opens a model source in a .mlmodelc folder and the text detector asks for detector.bundle")
+        #expect(try fact("detector.mlmodelc", "bundle", "mlpackage") != nil)
+        #expect(try fact("detector.mlmodelc", "mlmodelc", "mlmodelc") != nil)
+        #expect(try fact("detector", nil, "mlmodelc") != nil)
+        #expect(try fact("detector.mlmodelc", "bundle", "mlmodelc") == nil)
+    }
+
+    @Test func `refuses a request or a test it cannot read`() throws {
+        for (index, word) in [
+            (4, ARM64.nop), (5, ARM64.nop), (7, ARM64.nop),
+            // The type comes from somewhere else, is another number, or only looks cleared.
+            (7, ARM64Encoder.encodeMovX(rd: 3, rm: 20)),
+            (7, ARM64Encoder.encodeMovzX(rd: 3, imm16: 0)),
+            (8, ARM64Encoder.encodeBL(from: Int(folderRequest.address) + 32, to: 0x1_B66B_9E40)),
+            (0, ARM64Encoder.encodeBL(from: Int(folderRequest.address), to: Int(pathForResource))),
+        ] {
+            #expect(throws: (any Error).self, "instruction \(index)") { try request(folderRequest.with(index, word)) }
+        }
+        for (index, word) in [
+            (15, ARM64.nop), (19, ARM64.nop), (20, ARM64.nop), (21, ARM64.nop),
+            (21, ARM64Encoder.encodeBL(from: Int(sourceTest.address) + 84, to: 0x1_E2A3_7F60)),
+        ] {
+            #expect(throws: (any Error).self, "instruction \(index)") { try accepted(sourceTest.with(index, word)) }
+        }
+    }
+
+    @Test func `reads the compiler's operation sets`() {
+        let strings = Data("mil\0ios15\0ios16\0ios\0iosX\0ios18\0ios18.cast\0\0ios19\0".utf8)
+        #expect(Patcher.operationSets(in: strings) == ["ios15", "ios16", "ios18", "ios19"])
+        #expect(Patcher.operationSets(in: Data()).isEmpty)
+    }
+
     // MARK: - Callers
 
     @Test func `finds calls and tail calls and refuses a function without any`() throws {

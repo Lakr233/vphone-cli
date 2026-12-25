@@ -154,6 +154,9 @@ extension GuestAPI {
     /// `ui.describe`: IcliKit's description without the system's alerts over the app.
     static func describeForeground() throws -> [String: Any] {
         var description = try describeScreen()
+        if let recognition = description["ocr"] as? [String: Any] {
+            description["ocr"] = GuestTextRecognition.explained(payload: recognition)
+        }
         guard var query = description["elements"] as? [String: Any], let rows = query["elements"] as? [[String: Any]]
         else { return description }
         if let problem = query["app_error"] as? String {

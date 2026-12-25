@@ -753,7 +753,8 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "Accurate text recognition",
                 summary: """
                 Runs TextRecognition's E5 text detection and recognition models on the CPU, compiled \
-                from the host's copies of the same models, which are added beside the firmware's. A \
+                from the host's copies of the same models, which are added beside the firmware's (up \
+                to iOS 26 with plain weights, 11 MB, in a folder its loader reads). A \
                 guest has no Neural Engine, so TextRecognition otherwise picks a CPU detector the \
                 iPhone firmware has no weights for, and accurate recognition fails. Each app compiles \
                 the models once, on its first accurate request. Not needed, and reported so with the \

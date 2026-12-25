@@ -19,13 +19,39 @@ import VPhonePatchKit
 /// input and output the host model declares. Every model is checked before
 /// anything is written. What was written is journaled, so turning the patch off
 /// removes exactly that. See `DyldSharedCacheTextRecognitionANEPatcher` for the
-/// selection change that makes TextRecognition use these models.
+/// selection change that makes TextRecognition use these models, and for what
+/// it reads from the guest about where they have to be.
+///
+/// Up to iOS 26 the framework opens a model source only in a folder with another
+/// name than the one the firmware ships. That folder gets the program with plain
+/// weights (`CustomFirmwarePlainModelProgram`), which the compiler of those
+/// releases needs. Where the shipped folder is read, the host's files are added
+/// as they are.
 public enum CustomFirmwareTextRecognitionModels {
     public static let guestFramework = "System/Library/PrivateFrameworks/TextRecognition.framework"
     public static let hostResources = "/System/Library/PrivateFrameworks/TextRecognition.framework/Resources"
     public static let journalPath = "usr/share/vphone/TextRecognitionModels.plist"
     static let program = "model.mil"
     static let bundleSuffix = "_e5.mlmodelc.bundle"
+    /// `bundleSuffix` as the name of a source folder.
+    static let sourceFolderSuffix = "_e5.mlmodelc"
+    /// The host's largest E5 model has 0.4 MiB of program and 5.4 MiB of weights.
+    static let maximumFileSize = (program: 8 << 20, weights: 32 << 20)
+
+    /// How the guest's TextRecognition reads the source of its E5 models, as
+    /// `DyldSharedCacheTextRecognitionANEPatcher` found it.
+    public struct Loader: Equatable, Sendable {
+        /// The one folder in the framework it reads the detector's source from.
+        /// Nil when it reads each model's from the folder the firmware ships.
+        public var detectorFolder: String?
+        /// The MIL operation sets the guest's compiler has, empty when unknown.
+        public var operationSets: Set<String>
+
+        public init(detectorFolder: String? = nil, operationSets: Set<String> = []) {
+            self.detectorFolder = detectorFolder
+            self.operationSets = operationSets
+        }
+    }
 
     public struct Plan: Sendable {
         /// System-relative path to contents.
@@ -40,10 +66,14 @@ public enum CustomFirmwareTextRecognitionModels {
     public struct Journal: Equatable, Sendable {
         public var files: [String]
         public var directories: [String]
+        /// Why this guest has no accurate text recognition. vphoned gives it as
+        /// the reason when `ui.ocr` fails.
+        public var leftOut: String?
 
-        public init(files: [String], directories: [String]) {
+        public init(files: [String], directories: [String], leftOut: String? = nil) {
             self.files = files
             self.directories = directories
+            self.leftOut = leftOut
         }
     }
 
@@ -70,6 +100,7 @@ public enum CustomFirmwareTextRecognitionModels {
         system: VPhoneConfinedDirectory,
         host: VPhoneConfinedDirectory,
         journal: Journal?,
+        loader: Loader,
     ) throws -> Plan {
         let ownedFiles = Set(journal?.files ?? [])
         let ownedDirectories = Set(journal?.directories ?? [])
@@ -77,19 +108,23 @@ public enum CustomFirmwareTextRecognitionModels {
             throw PatcherError.fileNotFound("/\(guestFramework)")
         }
         let framework = try system.directory(guestFramework)
-        let bundles = try e5Bundles(in: framework)
+        let bundles = try e5Bundles(in: framework).filter { name in
+            loader.detectorFolder.map { $0 == (name as NSString).deletingPathExtension } ?? true
+        }
         guard !bundles.isEmpty else {
-            throw PatcherError.patchSiteNotFound("TextRecognition has no E5 models")
+            throw PatcherError.patchSiteNotFound(
+                loader.detectorFolder.map { "TextRecognition has no E5 model for \($0)" } ?? "TextRecognition has no E5 models",
+            )
         }
 
         var files: [String: Data] = [:]
         var directories: Set<String> = []
         var models: [String] = []
         for name in bundles {
-            let path = "\(guestFramework)/\(name)"
+            let path = "\(guestFramework)/\(loader.detectorFolder ?? name)"
             let guest = try framework.directory(name)
             let entries = try guest.entries()
-            if entries.contains(program), !ownedFiles.contains("\(path)/\(program)") {
+            if entries.contains(program), !ownedFiles.contains("\(guestFramework)/\(name)/\(program)") {
                 // The firmware already carries this model's source.
                 continue
             }
@@ -101,8 +136,14 @@ public enum CustomFirmwareTextRecognitionModels {
                 throw PatcherError.fileNotFound("\(hostResources)/\(name)")
             }
             let source = try host.directory(name)
-            let mil = try source.readData(program)
+            let mil = try read(program, from: source, model: name, limit: maximumFileSize.program)
             let install = [program] + (try weightPaths(in: mil, model: name))
+            if !loader.operationSets.isEmpty {
+                let needed = try operationSet(of: mil, model: name)
+                guard loader.operationSets.contains(needed) else {
+                    throw PatcherError.patchVerificationFailed("\(name) of the host needs the operation set \(needed), which the guest's compiler does not have")
+                }
+            }
 
             for entry in entries where !install.contains(entry) {
                 guard try guest.isRegularFile(entry), try source.isRegularFile(entry) else { continue }
@@ -118,15 +159,27 @@ public enum CustomFirmwareTextRecognitionModels {
                 }
             }
 
-            for relative in install {
-                if try guest.exists(relative), !ownedFiles.contains("\(path)/\(relative)") {
-                    throw PatcherError.patchVerificationFailed("\(name)/\(relative) already exists and was not added by vphone")
+            var contents = [program: mil]
+            for relative in install.dropFirst() {
+                contents[relative] = try read(relative, from: source, model: name, limit: maximumFileSize.weights)
+            }
+            if loader.detectorFolder != nil {
+                guard install.count == 2, let packed = contents[install[1]] else {
+                    throw PatcherError.invalidFormat("\(name)/\(program) reads \(install.count - 1) weight files, expected one")
                 }
-                files["\(path)/\(relative)"] = try source.readData(relative)
-                var parent = (relative as NSString).deletingLastPathComponent
-                while !parent.isEmpty {
-                    if try !guest.exists(parent) || ownedDirectories.contains("\(path)/\(parent)") {
-                        directories.insert("\(path)/\(parent)")
+                let plain = try CustomFirmwarePlainModelProgram(program: mil, weights: packed, weightsPath: install[1], model: name)
+                contents = [program: plain.program, install[1]: plain.weights]
+            }
+            for (relative, data) in contents {
+                let destination = "\(path)/\(relative)"
+                if try system.exists(destination), !ownedFiles.contains(destination) {
+                    throw PatcherError.patchVerificationFailed("\((path as NSString).lastPathComponent)/\(relative) already exists and was not added by vphone")
+                }
+                files[destination] = data
+                var parent = (destination as NSString).deletingLastPathComponent
+                while parent != guestFramework {
+                    if try !system.exists(parent) || ownedDirectories.contains(parent) {
+                        directories.insert(parent)
                     }
                     parent = (parent as NSString).deletingLastPathComponent
                 }
@@ -134,6 +187,24 @@ public enum CustomFirmwareTextRecognitionModels {
             models.append(name)
         }
         return Plan(files: files, directories: directories.sorted(), models: models)
+    }
+
+    private static func read(_ path: String, from folder: VPhoneConfinedDirectory, model: String, limit: Int) throws -> Data {
+        guard let size = try folder.status(path)?.st_size else { throw PatcherError.fileNotFound("\(hostResources)/\(model)/\(path)") }
+        guard size > 0, size <= limit else {
+            throw PatcherError.invalidFormat("\(model)/\(path) has \(size) bytes, expected 1 to \(limit)")
+        }
+        return try folder.readData(path)
+    }
+
+    /// The operation set of a program's one function: `func main<ios18>(…)`.
+    static func operationSet(of mil: Data, model: String) throws -> String {
+        let declarations = String(decoding: mil, as: UTF8.self).components(separatedBy: "func ").dropFirst()
+        guard declarations.count == 1, let declaration = declarations.first,
+              let start = declaration.firstIndex(of: "<"), let end = declaration[start...].firstIndex(of: ">"),
+              declaration[..<start].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
+        else { throw PatcherError.invalidFormat("\(model)/\(program) does not declare one function with an operation set") }
+        return String(declaration[declaration.index(after: start) ..< end])
     }
 
     /// The files a MIL program reads through `@model_path`, relative to its bundle.
@@ -220,8 +291,16 @@ public enum CustomFirmwareTextRecognitionModels {
         try writeJournal(next, system: system, owner: owner)
     }
 
+    /// Remove what an earlier run added and keep the reason for vphoned.
+    public static func leaveOut(
+        _ reason: String, system: VPhoneConfinedDirectory, owner: (uid: uid_t, gid: gid_t),
+    ) throws {
+        if let journal = try readJournal(system: system) { try remove(journal, from: system) }
+        try writeJournal(Journal(files: [], directories: [], leftOut: reason), system: system, owner: owner)
+    }
+
     /// Remove what the journal records, then the journal. Returns false when
-    /// there is no journal.
+    /// it records no model.
     @discardableResult
     public static func uninstall(system: VPhoneConfinedDirectory) throws -> Bool {
         guard let journal = try readJournal(system: system) else { return false }
@@ -232,7 +311,7 @@ public enum CustomFirmwareTextRecognitionModels {
         if try system.isDirectory(folder), try system.directory(folder).entries().isEmpty {
             try system.removeItem(folder)
         }
-        return true
+        return !journal.files.isEmpty
     }
 
     static func remove(_ journal: Journal, from system: VPhoneConfinedDirectory) throws {
@@ -253,23 +332,23 @@ public enum CustomFirmwareTextRecognitionModels {
         guard let root = try PropertyListSerialization.propertyList(from: system.readData(journalPath), format: nil) as? [String: Any],
               let files = root["Files"] as? [String], let directories = root["Directories"] as? [String]
         else { throw PatcherError.invalidFormat("/\(journalPath) is not a TextRecognition model journal") }
-        // A journal only ever names paths inside the E5 bundles.
+        // A journal only ever names an added source folder and paths inside
+        // that or an E5 bundle.
         for path in files + directories {
             let components = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard path.hasPrefix(guestFramework + "/"), components.count > 5,
-                  components[4].hasSuffix(bundleSuffix),
+            guard path.hasPrefix(guestFramework + "/"), components.count > 5 || components.count == 5 && directories.contains(path),
+                  components[4].hasSuffix(sourceFolderSuffix) || components.count > 5 && components[4].hasSuffix(bundleSuffix),
                   !components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
             else { throw PatcherError.invalidFormat("/\(journalPath) names a path outside the E5 models: \(path)") }
         }
-        return Journal(files: files, directories: directories)
+        return Journal(files: files, directories: directories, leftOut: root["LeftOut"] as? String)
     }
 
     static func writeJournal(_ journal: Journal, system: VPhoneConfinedDirectory, owner: (uid: uid_t, gid: gid_t)) throws {
         _ = try system.directory((journalPath as NSString).deletingLastPathComponent, create: true, mode: 0o755)
-        let data = try PropertyListSerialization.data(
-            fromPropertyList: ["Files": journal.files, "Directories": journal.directories],
-            format: .xml, options: 0,
-        )
+        var root: [String: Any] = ["Files": journal.files, "Directories": journal.directories]
+        root["LeftOut"] = journal.leftOut
+        let data = try PropertyListSerialization.data(fromPropertyList: root, format: .xml, options: 0)
         try system.writeFile(journalPath, contents: data, mode: 0o644, owner: owner)
     }
 }
