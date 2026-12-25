@@ -124,6 +124,7 @@ static void print_usage(const char *prog) {
            "  --gdb-port <port>           Enable loopback GDB RSP stub (0=ephemeral, >0=fixed)\n"
            "  --width <W> --height <H>    PGDisplay dimensions (default: 1488x2266)\n"
            "  --png <path>                Export rendered PGDisplay frame to PNG on exit\n"
+           "  --shader-cache <dir>        Host cache directory for ParavirtualizedGraphics\n"
            "  --bench-json <path>         Write structured VMM telemetry JSON on exit\n"
            "  --no-aot-cache              Disable persistent AOT firmware translation cache\n"
            "  --vsock-sock <path>         Host Unix socket bridged to guest CID 3:1339 (default: /tmp/vphone_vsock.sock)\n"
@@ -188,6 +189,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--nvram")) vphone_hv_g_nvram_path = argv[++i];
         else if (!strcmp(a, "--cmdline")) vphone_hv_g_cmdline = argv[++i];
         else if (!strcmp(a, "--png")) vphone_hv_g_png_path = argv[++i];
+        else if (!strcmp(a, "--shader-cache")) vphone_hv_g_shader_cache_path = argv[++i];
         else if (!strcmp(a, "--bench-json")) vphone_hv_g_bench_json_path = argv[++i];
         else if (!strcmp(a, "--disk")) { vphone_hv_g_disk_path = argv[++i]; vphone_hv_g_disk_explicit = true; }
         else if (!strcmp(a, "--vsock-sock")) vphone_hv_g_vsock_sock = argv[++i];

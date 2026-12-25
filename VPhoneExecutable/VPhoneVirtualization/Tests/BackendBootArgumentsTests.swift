@@ -58,6 +58,7 @@ enum VPhoneVirtualMachine {
 
 nonisolated(unsafe) private var recorded: String?
 nonisolated(unsafe) private var recordedRefreshRate: UInt32 = 0
+nonisolated(unsafe) private var recordedShaderCachePath: String?
 
 @_cdecl("vphone_hv_session_create")
 func recordConfiguration(
@@ -65,11 +66,12 @@ func recordConfiguration(
 ) -> OpaquePointer? {
     recorded = configuration.pointee.boot_args.map { String(cString: $0) }
     recordedRefreshRate = configuration.pointee.screen_refresh_hz
+    recordedShaderCachePath = configuration.pointee.shader_cache_path.map { String(cString: $0) }
     return nil
 }
 
-/// The kernel arguments of a machine have to reach the C session, and a machine
-/// that needs none has to leave them NULL.
+/// The kernel arguments, refresh rate, and shader cache path of a machine have
+/// to reach the C session, and absent values have to leave them NULL.
 @main
 enum BackendBootArgumentsTests {
     static func main() {
@@ -78,25 +80,34 @@ enum BackendBootArgumentsTests {
             url: "nbd://host/disk", reconnectTimeoutSeconds: 1, cacheFile: URL(fileURLWithPath: "/nonexistent/cache"),
             cacheMegabytes: 64, epoch: nil,
         ))
-        check("local disk", disk: local, planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3")
-        check("remote disk", disk: remote, refreshRate: 120, planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3")
-        check("nothing needed", disk: local, planned: nil, expected: nil)
-        check("DFU", disk: local, isDFU: true, planned: "if_attach_nx=0x3", expected: nil)
-        print("backend boot arguments and refresh rate: 4 cases passed")
+        check(
+            "local disk", disk: local, shaderCachePath: "/tmp/com.apple.paravirtualizedgraphics-1",
+            planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3",
+            expectedShaderCachePath: "/tmp/com.apple.paravirtualizedgraphics-1",
+        )
+        check(
+            "remote disk", disk: remote, refreshRate: 120, shaderCachePath: "",
+            planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3", expectedShaderCachePath: nil,
+        )
+        check("nothing needed", disk: local, planned: nil, expected: nil, expectedShaderCachePath: nil)
+        check("DFU", disk: local, isDFU: true, planned: "if_attach_nx=0x3", expected: nil, expectedShaderCachePath: nil)
+        print("backend boot arguments, refresh rate and shader cache: 4 cases passed")
     }
 
     static func check(
         _ name: String, disk: VPhoneMachineDisk, isDFU: Bool = false, refreshRate: Int = 60,
-        planned: String?, expected: String?,
+        shaderCachePath: String? = nil, planned: String?, expected: String?, expectedShaderCachePath: String?,
     ) {
         VPhoneHypervisorBootPlanner.arguments = planned
         recorded = "never created"
         recordedRefreshRate = 0
+        recordedShaderCachePath = "never created"
         _ = try? VPhoneHypervisorBackend(
             options: .init(disk: disk, isDFU: isDFU, screenRefreshRate: refreshRate),
             manifest: .init(), netFD: nil, macAddress: nil, ecid: 1,
             controlSockPath: "", cameraSockPath: "", usbSockPath: "", usbmuxdSockPath: "",
-            balloonEnabled: false, balloonFloorBytes: 0, headless: true, onExit: { _, _ in },
+            balloonEnabled: false, balloonFloorBytes: 0, shaderCachePath: shaderCachePath, headless: true,
+            onExit: { _, _ in },
         )
         guard recorded == expected else {
             FileHandle.standardError.write(Data("FAIL \(name): \(recorded ?? "NULL")\n".utf8))
@@ -104,6 +115,12 @@ enum BackendBootArgumentsTests {
         }
         guard recordedRefreshRate == refreshRate else {
             FileHandle.standardError.write(Data("FAIL \(name): expected \(refreshRate) Hz, got \(recordedRefreshRate) Hz\n".utf8))
+            exit(1)
+        }
+        guard recordedShaderCachePath == expectedShaderCachePath else {
+            FileHandle.standardError.write(
+                Data("FAIL \(name): expected shaderCachePath \(expectedShaderCachePath ?? "NULL"), got \(recordedShaderCachePath ?? "NULL")\n".utf8),
+            )
             exit(1)
         }
     }

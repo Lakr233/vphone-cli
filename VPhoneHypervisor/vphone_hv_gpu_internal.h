@@ -41,6 +41,8 @@
 
 /* framework: the path of ParavirtualizedGraphics.framework. False: no service there, as before. */
 bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framework);
+/* Sets the private PGDeviceDescriptor.cachePath when cache_path is non-empty and supported. */
+bool vphone_pg_set_cache_path(PGDeviceDescriptor *descriptor, const char *cache_path);
 
 static inline VPhonePGBridgeObj *pg_obj(const vphone_pg_bridge_t *pg) {
     return pg ? (__bridge VPhonePGBridgeObj *)(const void *)pg : nil;

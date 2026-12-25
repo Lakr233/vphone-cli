@@ -1331,6 +1331,7 @@ int vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool k
             vphone_hv_g_pg = vphone_pg_create_restore(
                 vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size,
                 vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_g_refresh_hz,
+                vphone_hv_g_shader_cache_path,
                 vphone_hv_spi_cb, NULL, saved_pgp, saved_iop);
             if (vphone_hv_g_pg) {
                 vphone_pg_apply_ui_state(vphone_hv_g_pg, saved_ml, saved_cb, saved_vis);
