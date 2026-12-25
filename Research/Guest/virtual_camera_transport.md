@@ -468,6 +468,7 @@ the unslid addresses of the branch and of the method.
 
 | CMCapture of | Branch | Before | After | `requiresMasterClock`, by the cache's symbols |
 | --- | --- | --- | --- | --- |
+| iPhone17,3 26.6.2 | `0x1ae978dac` | `tbz w21, #0` | `b` | yes |
 | iPhone17,3 27.2 | `0x1b05f9f18` | `tbz w21, #0` | `b` | yes |
 | iPhone Duo 27.2 | `0x1b0427168` | `tbz w21, #0` | `b` | yes |
 | iPhone Duo 27.3.1 | `0x1b0427144` | `tbz w21, #0` | `b` | yes |
@@ -480,14 +481,14 @@ truncated and ambiguous code. With files as arguments it reads a real `__text`.
 ### The property overrides
 
 The synthetic device and stream have no hardware object, so CMCapture's own
-property methods would follow a null pointer. The hook overrides them. On 27.3.1
-`-[BWFigCaptureStream _copyProperty:requireSupported:error:]` is a direct method:
-callers branch to it, a subclass cannot replace it, and the override had no
-effect. It is not needed there. Its only callers are the four public property
-methods (`copyProperty:error:`, `getProperty:error:` and their `IfSupported`
-forms), and each of those is overridden, so the direct method is not reached with
-a synthetic stream. On a release where it is an ordinary method the override
-stays.
+property methods would follow a null pointer. The hook overrides them.
+`-[BWFigCaptureStream _copyProperty:requireSupported:error:]` is a direct method
+on 26.6.2, 27.2 and 27.3.1: callers branch to it, a subclass cannot replace it,
+and the override had no effect. It is not needed there. Its only callers are the
+four public property methods (`copyProperty:error:`, `getProperty:error:` and
+their `IfSupported` forms), and each of those is overridden, so the direct method
+is not reached with a synthetic stream. On a release where it is an ordinary
+method the override stays.
 
 An override is now added only where the superclass has the method, with the types
 it has there. A name that is absent is logged as nothing to override. A method
