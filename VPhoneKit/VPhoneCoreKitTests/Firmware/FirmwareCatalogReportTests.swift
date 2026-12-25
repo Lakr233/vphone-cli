@@ -14,7 +14,7 @@ struct FirmwareCatalogReportTests {
         #expect(VPhoneFirmwareCatalog.otaRelease(source: release.url, preferring: type) == release)
         #expect(release.key == "C6bVk4JwejgY6PfCJTX/nbrw/CtdphOG5EmsQMYe6As=")
         let pairings = VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 27)
-        #expect(pairings.map(\.iosName) == ["HomeView Software 27.2", "HomeView Software 27.3"])
+        #expect(pairings.map(\.iosName) == ["HomeView Software 27.2", "HomeView Software 27.3", "HomeView Software 27.3.1"])
         #expect(pairings[0].iosURL == release.url)
         #expect(pairings[0].cloudosURL == VPhoneFirmwareCatalog.cloud264)
         #expect(VPhoneFirmwareCatalog.restoreBaseURL(for: release)?.hasSuffix("AppleTV5,3_26.6_23L773_Restore.ipsw") == true)
@@ -25,16 +25,16 @@ struct FirmwareCatalogReportTests {
     @Test(arguments: ["HomeAccessory17,1", "HomeAccessory17,2"])
     func `HomeView 27_3 uses the shared native IPSW even without LZRAVEN`(type: String) async throws {
         let pairings = VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 26)
-        let native = try #require(pairings.last)
-        #expect(pairings.count == 1 && native.device == type)
-        #expect(native.iosName == "HomeView Software 27.3")
+        #expect(pairings.map(\.iosName) == ["HomeView Software 27.3", "HomeView Software 27.3.1"])
+        let native = try #require(pairings.first)
+        #expect(native.device == type)
         #expect(native.iosURL.hasSuffix("/HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw"))
         #expect(native.cloudosURL == VPhoneFirmwareCatalog.cloud264)
         let urls = try await VPhoneFirmwareIndex.restoreURLs(forDevice: type)
-        #expect(VPhoneFirmwareMatrix.releases(downloadURLs: urls.joined(separator: "\n"), device: type).map(\.build) == ["24V669"])
-        #expect(VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 27).last == native)
+        #expect(VPhoneFirmwareMatrix.releases(downloadURLs: urls.joined(separator: "\n"), device: type).map(\.build).sorted() == ["24V669", "24V690"])
+        #expect(VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 27).contains(native))
         let report = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 26).devices.first { $0.productType == type })
-        let image = try #require(report.pairings.last?.ios)
+        let image = try #require(report.pairings.first?.ios)
         #expect(image.url == native.iosURL && image.files == nil && image.build == nil)
     }
 
@@ -72,12 +72,14 @@ struct FirmwareCatalogReportTests {
         #expect(own["iOS 26.4.2"] == "cloudOS 26.4 (23E244)")
         #expect(own["iOS 26.5"] == "cloudOS 26.5 (23F75)")
         #expect(own["iOS 26.6.2"] == "cloudOS 26.6 (23G71)")
+        // The newest one of the release's major version that is not newer.
+        #expect(own["iOS 27.2"] == "cloudOS 27.2 (24B115)" && own["iOS 27.3.1"] == "cloudOS 27.2 (24B115)")
         #expect(own["iOS 26.3.1"] == nil && own["iOS 27.0"] == nil)
         // The recommendation stays the 26.4 beta, which needs no kernelcache rebuild;
         // Launchpad takes the own one only for minimal on iOS 27 and later.
         let ios266 = try #require(report.pairings.first { $0.ios.name == "iOS 26.6" })
         #expect(ios266.recommendedCloudOS.name == "cloudOS 26.4")
-        // Only the iPhone has run on the research board.
+        // Only an iPhone has a second cloudOS to choose.
         let duo = try #require(report.devices.first { $0.productType == "iPhone19,4" })
         let duo272 = try #require(duo.pairings.first { $0.ios.name == "iOS 27.2" })
         #expect(duo272.matchingCloudOS?.name == "cloudOS 27.2 (24B115)")
@@ -102,14 +104,14 @@ struct FirmwareCatalogReportTests {
 
     @Test func `the Apple TV 4K pairs each OTA with the Apple TV HD IPSW it is restored over`() throws {
         let pairings = VPhoneFirmwareCatalog.pairings(for: "AppleTV14,1", hostMacOS: 27)
-        #expect(pairings.map(\.iosName) == ["tvOS 26.6", "tvOS 27.0"])
+        #expect(pairings.map(\.iosName) == ["tvOS 26.6", "tvOS 27.0", "tvOS 27.3.1"])
         let hd = try #require(VPhoneFirmwareCatalog.pairings(for: "AppleTV5,3").first { $0.iosName == "tvOS 26.6" })
         for p in pairings {
             #expect(p.device == "AppleTV14,1")
             #expect(p.cloudosURL == hd.cloudosURL)
         }
-        // 26.6 names the HD's IPSW of its own version; 27.0, which the HD
-        // never got, names its OTA, and `fw prepare` finds the base from it.
+        // 26.6 names the HD's IPSW of its own version; the 27 releases, which
+        // the HD never got, name their OTA, and `fw prepare` finds the base from it.
         #expect(pairings[0].iosURL == hd.iosURL)
         let ota27 = try #require(VPhoneFirmwareCatalog.otaRelease(source: pairings[1].iosURL))
         #expect(ota27.version == "27.0" && ota27.build == "24J361" && ota27.baseVersion == "26.6")
@@ -134,7 +136,7 @@ struct FirmwareCatalogReportTests {
         }
     }
 
-    @Test func `the fourth generation Apple TV offers only its 27 point 2 OTA over the HD base`() throws {
+    @Test func `the fourth generation Apple TV offers its OTAs over the HD base`() throws {
         let release = try #require(VPhoneFirmwareCatalog.otaRelease(for: "AppleTV18,1", build: "24K120"))
         #expect(release.version == "27.2" && release.baseVersion == "26.6")
         #expect(release.size == 5_234_491_392)
@@ -143,14 +145,14 @@ struct FirmwareCatalogReportTests {
         #expect(release.fileName == "AppleTV18,1_27.2_24K120_OTA.aea")
         #expect(VPhoneFirmwareCatalog.otaRelease(source: "/cache/ota/\(release.fileName)") == release)
         let pairings = VPhoneFirmwareCatalog.pairings(for: "AppleTV18,1", hostMacOS: 27)
-        #expect(pairings.map(\.iosName) == ["tvOS 27.2"])
+        #expect(pairings.map(\.iosName) == ["tvOS 27.2", "tvOS 27.3.1"])
         #expect(pairings.first?.iosURL == release.url)
-        #expect(pairings.first?.cloudosURL == VPhoneFirmwareCatalog.cloud264)
+        #expect(pairings.allSatisfy { $0.cloudosURL == VPhoneFirmwareCatalog.cloud264 })
         let base = try #require(VPhoneFirmwareCatalog.restoreBaseURL(for: release))
         #expect(base.hasSuffix("/AppleTV5,3_26.6_23L773_Restore.ipsw"))
         let device = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 27).devices.first { $0.productType == "AppleTV18,1" })
         #expect(device.family == "appleTV" && device.name == "Apple TV 4K (4th generation)")
-        #expect(device.pairings.count == 1 && device.pairings[0].ios.build == "24K120")
+        #expect(device.pairings.map(\.ios.build) == ["24K120", "24K330"])
         #expect(device.pairings[0].ios.files == ["ota/\(release.fileName)", (base as NSString).lastPathComponent])
         #expect(VPhoneFirmwareCatalog.pairings(for: "AppleTV18,1", hostMacOS: 26).isEmpty)
         #expect(!VPhoneFirmwareCatalog.report(hostMacOS: 26).devices.contains { $0.productType == "AppleTV18,1" })
@@ -159,7 +161,7 @@ struct FirmwareCatalogReportTests {
 
     @Test func `Apple TV pairings are tvOS releases on cloudOS 26.4`() throws {
         let pairings = VPhoneFirmwareCatalog.pairings(for: "AppleTV5,3")
-        #expect(pairings.map(\.iosName) == ["tvOS 26.6"])
+        #expect(pairings.map(\.iosName) == ["tvOS 26.6", "tvOS 26.6.1"])
         for p in pairings {
             #expect(p.device == "AppleTV5,3")
             #expect(p.iosURL.hasPrefix("https://updates.cdn-apple.com/"))
@@ -175,16 +177,22 @@ struct FirmwareCatalogReportTests {
 
     @Test func `HomePod mini pairs its native 27 IPSW with cloudOS without an OTA base`() throws {
         let pairings = VPhoneFirmwareCatalog.pairings(for: "AudioAccessory5,1", hostMacOS: 27)
-        #expect(pairings.map(\.iosName) == ["HomePod Software 26.5", "HomePod Software 27.0", "HomePod Software 27.2"])
+        #expect(pairings.map(\.iosName) == [
+            "HomePod Software 26.5", "HomePod Software 27.0", "HomePod Software 27.2",
+            "HomePod Software 27.2.1", "HomePod Software 27.3", "HomePod Software 27.3.1",
+        ])
         let pairing = pairings[1]
         #expect(pairing.device == "AudioAccessory5,1")
         #expect(pairing.iosName == "HomePod Software 27.0")
         #expect(pairing.iosURL == "https://updates.cdn-apple.com/2026SFallFCS/a595a3b2-2c42-470a-9417-a705aaafa05c/AudioAccessory5,1_27.0_24J361_Restore.ipsw")
         #expect(pairing.cloudosName == "cloudOS 26.4")
         #expect(pairing.cloudosURL == VPhoneFirmwareCatalog.cloud264)
-        // A research board cloudOS of the same version without a HomePod recipe
-        // (27.2) does not replace cloudOS 26.4.
-        #expect(pairings[2].cloudosURL == VPhoneFirmwareCatalog.cloud264)
+        // A research board cloudOS without a HomePod recipe (27.2) does not
+        // replace cloudOS 26.4.
+        #expect(pairings.dropFirst().allSatisfy { $0.cloudosURL == VPhoneFirmwareCatalog.cloud264 })
+        // Every release is a native IPSW, so none depends on the host.
+        #expect(pairings.allSatisfy { $0.iosURL.contains("/AudioAccessory5,1_") && $0.iosURL.hasSuffix("_Restore.ipsw") })
+        #expect(VPhoneFirmwareCatalog.pairings(for: "AudioAccessory5,1", hostMacOS: 26) == pairings)
         #expect(pairings[0].cloudosName == "cloudOS 26.5 (23F75)")
         #expect(VPhoneGuestDevice.audioAccessory5_1.restoreBase == nil)
         #expect(VPhoneFirmwareCatalog.otaRelease(source: pairing.iosURL) == nil)
@@ -208,27 +216,11 @@ struct FirmwareCatalogReportTests {
         #expect(VPhoneFirmwareCatalog.otaRelease(source: pairing.iosURL) == nil)
     }
 
-    @Test func `HomePod 27 point 2 takes its full ZIP OTA over its own 27 IPSW`() throws {
-        let release = try #require(VPhoneFirmwareCatalog.otaRelease(for: "AudioAccessory5,1", build: "24K120"))
-        #expect(release.version == "27.2" && release.baseVersion == "27.0")
-        #expect(release.key == nil && release.size == 3_051_441_612)
-        #expect(release.fileName == "AudioAccessory5,1_27.2_24K120_OTA.zip")
-        let pairings = VPhoneFirmwareCatalog.pairings(for: release.productType, hostMacOS: 27)
-        let base = try #require(pairings.first { $0.iosName == "HomePod Software 27.0" })
-        let ota = try #require(pairings.first { $0.iosName == "HomePod Software 27.2" })
-        #expect(VPhoneFirmwareCatalog.restoreBaseURL(for: release) == base.iosURL)
-        #expect(ota.iosURL == release.url && ota.cloudosURL == VPhoneFirmwareCatalog.cloud264)
-        #expect(VPhoneFirmwareCatalog.otaRelease(source: "/cache/ota/\(release.fileName)") == release)
-        let device = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 27).devices.first { $0.productType == release.productType })
-        let entry = try #require(device.pairings.first { $0.ios.url == release.url })
-        #expect(entry.ios.build == "24K120")
-        #expect(entry.ios.files == ["ota/\(release.fileName)", (base.iosURL as NSString).lastPathComponent])
-    }
-
-    @Test func `Apple Vision Pro pairs visionOS 27 point 2 with the cloudOS of its own release`() throws {
+    @Test func `Apple Vision Pro pairs visionOS 27 with the research board cloudOS`() throws {
         let cloud272 = try #require(VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: "27.2"))
         let pairings = VPhoneFirmwareCatalog.pairings(for: "RealityDevice14,1", hostMacOS: 27)
-        #expect(pairings.map(\.iosName) == ["visionOS 27.2.1"])
+        #expect(pairings.map(\.iosName) == ["visionOS 27.2.1", "visionOS 27.3", "visionOS 27.3.1"])
+        #expect(pairings.allSatisfy { $0.cloudosURL == cloud272.url && $0.matchingCloudOS == nil })
         let pairing = try #require(pairings.first)
         #expect(pairing.device == "RealityDevice14,1")
         #expect(pairing.iosURL.hasSuffix("/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw"))
@@ -249,16 +241,115 @@ struct FirmwareCatalogReportTests {
 
     @Test(arguments: [
         ("27.2", VPhoneFirmwareCatalog.cloud272), ("27.2.1", VPhoneFirmwareCatalog.cloud272), ("27.2.9", VPhoneFirmwareCatalog.cloud272),
-        ("26.4", VPhoneFirmwareCatalog.cloud264), ("27.0", VPhoneFirmwareCatalog.cloud264), ("27.20", VPhoneFirmwareCatalog.cloud264),
+        ("26.4", VPhoneFirmwareCatalog.cloud264), ("27.0", VPhoneFirmwareCatalog.cloud264), ("27.20", VPhoneFirmwareCatalog.cloud272),
     ])
     func `a visionOS IPSW of the user's own gets the cloudOS of its version`(version: String, cloudOS: String) {
         #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "RealityDevice14,1", version: version, url: "").url == cloudOS)
     }
 
+    @Test(arguments: ["27.2.1", "27.3", "27.3.1"])
+    func `a visionOS release after 27 point 2 keeps the kernel that shows its window`(version: String) throws {
+        // On cloudOS 26.4 the window of a visionOS 27.2 guest stayed empty.
+        let cloudOS = VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "RealityDevice14,1", version: version, url: "")
+        #expect(cloudOS.url == VPhoneFirmwareCatalog.cloud272, "visionOS \(version) got \(cloudOS.name)")
+    }
+
+    @Test(arguments: ["27.2", "27.2.1", "27.3", "27.3.1"])
+    func `a watchOS release after 27 point 2 keeps the kernel its recipe links the watch kexts into`(version: String) throws {
+        // No vphone600 kernelcache has the watch's kexts.
+        let cloudOS = VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "Watch7,18", version: version, url: "")
+        #expect(cloudOS.url == VPhoneFirmwareCatalog.cloud272, "watchOS \(version) got \(cloudOS.name)")
+    }
+
+    /// The cloudOS of each release that has a kernelcache recipe, by the guest
+    /// families the manifests name (nil: the recipe iPhones and most others use).
+    private static func recipeGuests() throws -> [String: Set<String?>] {
+        struct Base: Decodable {
+            let productVersion: String
+            let guest: String?
+        }
+        let bases = recipes.appendingPathComponent("bases")
+        var guests: [String: Set<String?>] = [:]
+        for name in try FileManager.default.contentsOfDirectory(atPath: bases.path) where !name.hasPrefix(".") {
+            let data = try Data(contentsOf: bases.appendingPathComponent("\(name)/manifest.json"))
+            let base = try JSONDecoder().decode(Base.self, from: data)
+            guests[base.productVersion, default: []].insert(base.guest)
+        }
+        return guests
+    }
+
+    private static let recipes = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes")
+
+    @Test func `the research board list says what the kernelcache recipes say`() throws {
+        let recipes = try Self.recipeGuests()
+        let listed = VPhoneFirmwareCatalog.researchBoardCloudOS
+        #expect(Set(listed.map(\.version)) == Set(recipes.keys.filter { !$0.hasPrefix("18.") }))
+        for cloudOS in listed {
+            let own = Set(cloudOS.ownRecipes.map { Optional($0.rawValue) })
+            #expect(recipes[cloudOS.version] == own.union([nil]), "cloudOS \(cloudOS.version)")
+        }
+        // The rule takes the last one that fits.
+        for (earlier, later) in zip(listed, listed.dropFirst()) {
+            #expect(VPhoneFirmwareIndex.compareVersions(earlier.version, later.version) == .orderedAscending)
+        }
+        for (earlier, later) in zip(VPhoneFirmwareCatalog.vphone600CloudOS, VPhoneFirmwareCatalog.vphone600CloudOS.dropFirst()) {
+            #expect(VPhoneFirmwareIndex.compareVersions(earlier.version, later.version) == .orderedAscending)
+        }
+    }
+
+    /// A donor read from the guest's own IPSW would tie the recipe to one build
+    /// of the guest, and the catalog pairs later releases with it.
+    @Test func `every donor kernelcache has a source of its own`() throws {
+        struct Donor: Decodable { let cloudOSSource: String? }
+        let donors = Self.recipes.appendingPathComponent("donors")
+        for name in try FileManager.default.contentsOfDirectory(atPath: donors.path) where !name.hasPrefix(".") {
+            let data = try Data(contentsOf: donors.appendingPathComponent("\(name)/manifest.json"))
+            let source = try JSONDecoder().decode(Donor.self, from: data).cloudOSSource
+            #expect(source?.hasPrefix("https://updates.cdn-apple.com/") == true, "\(name)")
+        }
+    }
+
+    @Test func `every device's newest release gets a cloudOS that a recipe or vphone600 serves`() throws {
+        let recipes = try Self.recipeGuests()
+        let vphone600 = Set(VPhoneFirmwareCatalog.vphone600CloudOS.map(\.option.url))
+        let researchBoard = Dictionary(uniqueKeysWithValues:
+            VPhoneFirmwareCatalog.researchBoardCloudOS.map { ($0.option.url, $0.version) }
+                + VPhoneFirmwareCatalog.iOS18ResearchBoardReleases.map { ($0.cloudOS.url, $0.version) })
+        for guest in VPhoneGuestDevice.known where !Self.offCatalog.contains(guest) {
+            for host in [26, 27] {
+                guard let newest = VPhoneFirmwareCatalog.pairings(for: guest.productType, hostMacOS: host).last else { continue }
+                if let version = researchBoard[newest.cloudosURL] {
+                    let needed: String? = VPhoneFirmwareCatalog.hasOwnRecipe(guest.family) ? guest.family.rawValue : nil
+                    #expect(recipes[version]?.contains(needed) == true, "\(guest.productType) \(newest.iosName) on \(newest.cloudosName)")
+                } else {
+                    #expect(vphone600.contains(newest.cloudosURL), "\(guest.productType) \(newest.iosName) on \(newest.cloudosName)")
+                    // No vphone600 kernelcache has the watch's kexts.
+                    #expect(guest.family != .watch, "\(newest.iosName)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: ["26.4", "26.5", "26.6"])
+    func `a watchOS 26 release gets the 26 point 4 recipe`(version: String) {
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "Watch7,18", version: version, url: "").name == "cloudOS 26.4 (23E244)")
+    }
+
+    @Test(arguments: [
+        ("18.5", VPhoneFirmwareCatalog.cloud261), ("26.0.1", VPhoneFirmwareCatalog.cloud261), ("26.1", VPhoneFirmwareCatalog.cloud261),
+        ("26.2.1", VPhoneFirmwareCatalog.cloud262), ("26.3.1", VPhoneFirmwareCatalog.cloud263), ("26.4", VPhoneFirmwareCatalog.cloud264),
+        ("26.10", VPhoneFirmwareCatalog.cloud264), ("27.3.1", VPhoneFirmwareCatalog.cloud264), ("27 beta 3", VPhoneFirmwareCatalog.cloud264),
+    ])
+    func `a guest without a need for the research board gets the newest vphone600 cloudOS not newer than it`(version: String, cloudOS: String) {
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPad16,1", version: version, url: "").url == cloudOS)
+    }
+
     @Test func `a Mac before macOS 27 is offered no OTA it cannot unpack`() throws {
-        // tvOS 27.0 and HomePod Software 27.2 compress their chunks with LZRAVEN.
+        // tvOS and HomeView Software 27 compress their chunks with LZRAVEN.
         let lzraven = VPhoneFirmwareCatalog.otaReleases.filter { $0.minimumHostMacOS == 27 }
-        #expect(Set(lzraven.map(\.build)) == ["24J361", "24K120", "24V514"])
+        #expect(Set(lzraven.map(\.build)) == ["24J361", "24K120", "24V514", "24K330"])
         // Every 27-series OTA is LZRAVEN so far: a new one must say so, or an
         // older Mac would be offered it and fail only after its downloads.
         for release in VPhoneFirmwareCatalog.otaReleases where Int(release.version.split(separator: ".")[0]) ?? 0 >= 27 {
@@ -268,7 +359,6 @@ struct FirmwareCatalogReportTests {
             #expect(!release.unpacks(onMacOS: 26) && release.unpacks(onMacOS: 27))
         }
         #expect(VPhoneFirmwareCatalog.pairings(for: "AppleTV14,1", hostMacOS: 26).map(\.iosName) == ["tvOS 26.6"])
-        #expect(VPhoneFirmwareCatalog.pairings(for: "AudioAccessory5,1", hostMacOS: 26).map(\.iosName) == ["HomePod Software 26.5", "HomePod Software 27.0"])
         let report = VPhoneFirmwareCatalog.report(hostMacOS: 26)
         let tv4K = try #require(report.devices.first { $0.productType == "AppleTV14,1" })
         #expect(tv4K.pairings.map(\.ios.name) == ["tvOS 26.6"])
@@ -281,7 +371,7 @@ struct FirmwareCatalogReportTests {
         for guest in VPhoneGuestDevice.known where guest.isPad {
             let pairings = VPhoneFirmwareCatalog.pairings(for: guest.productType)
             #expect(pairings.map(\.iosName).first == "iPadOS 26.0" || guest.productType.hasPrefix("iPad17,"))
-            #expect(pairings.map(\.iosName).last == "iPadOS 27.0.1")
+            #expect(pairings.map(\.iosName).last == "iPadOS 27.3.1")
             for p in pairings {
                 #expect(p.device == guest.productType)
                 #expect(p.iosURL.hasPrefix("https://updates.cdn-apple.com/"))
@@ -317,19 +407,17 @@ struct FirmwareCatalogReportTests {
             default: "iOS 26.0"
             }
             #expect(pairings.map(\.iosName).first == firstRelease)
-            let lastRelease = switch guest.productType {
-            case "iPhone14,6": "iOS 27.2.1"
-            case "iPhone19,4": "iOS 27.2"
-            default: "iOS 27.0.1"
-            }
-            #expect(pairings.map(\.iosName).last == lastRelease)
+            #expect(pairings.map(\.iosName).last == "iOS 27.3.1")
             for p in pairings {
                 #expect(p.device == guest.productType)
                 #expect(p.iosURL.hasPrefix("https://updates.cdn-apple.com/"))
                 let name = (p.iosURL as NSString).lastPathComponent
-                #expect(name.hasPrefix("\(guest.productType)_\(p.iosName.dropFirst("iOS ".count))_"))
+                // iPhone19,2's IPSWs from 27.2 on cover two more models and name all three.
+                let models = name.split(separator: "_")[0]
+                #expect(models == guest.productType || models.hasPrefix("\(guest.productType),iPhone"))
+                #expect(name.hasPrefix("\(models)_\(p.iosName.dropFirst("iOS ".count))_"))
                 #expect(name.hasSuffix("_Restore.ipsw"))
-                #expect(p.cloudosURL == VPhoneFirmwareCatalog.recommendedCloudOS(forVersion: String(p.iosName.dropFirst("iOS ".count))).url)
+                #expect(p.cloudosURL == VPhoneFirmwareCatalog.vphone600CloudOS(forVersion: String(p.iosName.dropFirst("iOS ".count))).url)
             }
         }
         #expect(VPhoneFirmwareCatalog.pairings(for: "iPhone18,1") != VPhoneFirmwareCatalog.pairings)
@@ -362,7 +450,7 @@ struct FirmwareCatalogReportTests {
         #expect(wifi.first?.device == "iPad17,3")
 
         let a16Cellular = VPhoneFirmwareCatalog.pairings(for: "iPad15,8")
-        #expect(a16Cellular.count == 17)
+        #expect(a16Cellular.map(\.iosName) == VPhoneFirmwareCatalog.pairings(for: "iPad16,1").map(\.iosName))
         #expect(a16Cellular.allSatisfy { $0.device == "iPad15,8" })
         #expect(a16Cellular.allSatisfy {
             let name = ($0.iosURL as NSString).lastPathComponent
@@ -380,20 +468,23 @@ struct FirmwareCatalogReportTests {
         for p in VPhoneFirmwareCatalog.pairings(for: "iPad16,1") {
             let version = p.iosName.replacingOccurrences(of: "iPadOS ", with: "")
             // Only the iPhone has run on the 27.2 kernel; the iPad keeps cloudOS 26.4.
-            if ["27.0", "27.0.1", "27.2", "27.3"].contains(version) { continue }
+            if version.hasPrefix("27.") {
+                #expect(p.cloudosURL == VPhoneFirmwareCatalog.cloud264, "\(version)")
+                continue
+            }
             #expect(iPhone[version] == p.cloudosURL, "\(version)")
         }
     }
 
-    @Test func `iPhone 27 point 0 to 27 point 3 recommend the cloudOS 27 point 2 kernel for decmpfs type 16`() throws {
+    @Test func `every iPhone17,3 release of iOS 27 recommends the cloudOS 27 point 2 kernel for decmpfs type 16`() throws {
         let cloud272 = try #require(VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: "27.2"))
-        let kernel27 = ["iOS 27.0", "iOS 27.0.1", "iOS 27.2", "iOS 27.3"]
+        let kernel27 = ["iOS 27.0", "iOS 27.0.1", "iOS 27.2", "iOS 27.2.1", "iOS 27.3", "iOS 27.3.1"]
         for p in VPhoneFirmwareCatalog.pairings {
             if kernel27.contains(p.iosName) {
                 #expect(p.cloudosName == cloud272.name && p.cloudosURL == cloud272.url, "\(p.iosName)")
             } else {
                 let version = String(p.iosName.dropFirst("iOS ".count))
-                #expect(p.cloudosURL == VPhoneFirmwareCatalog.recommendedCloudOS(forVersion: version).url, "\(p.iosName)")
+                #expect(p.cloudosURL == VPhoneFirmwareCatalog.vphone600CloudOS(forVersion: version).url, "\(p.iosName)")
             }
         }
         #expect(VPhoneFirmwareCatalog.pairings.last?.cloudosURL == cloud272.url)
@@ -409,6 +500,8 @@ struct FirmwareCatalogReportTests {
         let ios2701 = try #require(VPhoneFirmwareCatalog.pairings.first { $0.iosName == "iOS 27.0.1" })
         #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone17,3", version: "27.0.1", url: ios2701.iosURL).url == cloud272.url)
         #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone17,3", version: "27.0.1", url: "").url == cloud272.url)
+        // So does one the list does not have yet.
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone17,3", version: "27.9", url: "").url == cloud272.url)
         // Other devices keep cloudOS 26.4.
         #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPad16,1", version: "27.0.1", url: "").url == VPhoneFirmwareCatalog.cloud264)
         #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone18,2", version: "27.0.1", url: "").url == VPhoneFirmwareCatalog.cloud264)

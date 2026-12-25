@@ -147,6 +147,10 @@ enum VPhoneFirmwarePreparer {
         guard let plan = try pipeline.resolvePlan(iOSBase: VPhoneVersion(ota?.version ?? phone.version), cloudOS: VPhoneVersion(cloud.version)) else {
             throw ValidationError("Patch preset '\(selection.presetIdentifier)' did not resolve.")
         }
+        // The patch that installs a HomePod's OTA userland says for which releases it applies.
+        if let ota, device.family == .homePod, !plan.isEnabled(FirmwareGuestSystemPatchSet.homePodOTAUserland) {
+            throw ValidationError("The '\(selection.presetIdentifier)' preset does not install a HomePod Software \(ota.version) userland from an OTA. Use the release's own IPSW without --ota-source, or a preset whose \(FirmwareGuestSystemPatchSet.homePodOTAUserland) patch covers it.")
+        }
         if let refusal = FirmwareRestoreImagePatchSet.hostRefusal(
             plan: plan,
             device: device,
@@ -434,11 +438,6 @@ enum VPhoneFirmwarePreparer {
         // remain pinned to the catalog build. Staging checks that identity again.
         let expectedBuild: String? = device.family == .homePod && release == nil ? nil : build
         let identity = try VPhoneOTAArchive.checkIdentity(of: file, key: key, device: device, build: expectedBuild)
-        if device.family == .homePod {
-            guard let version = VPhoneVersion(identity.version), version.major == 27, version.minor >= 2 else {
-                throw ValidationError("HomePod OTA userland preparation requires HomePod Software 27.2 or later in the 27 series.")
-            }
-        }
         print("[+] \(device.productType) OTA \(identity.version) (\(identity.build)): \(file.path)")
         return (file, key, identity.version, identity.build)
     }

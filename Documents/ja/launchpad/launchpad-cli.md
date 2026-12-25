@@ -119,8 +119,8 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad の製品タイプ | iPadOS | [iPadOS ゲスト](../firmware/ipados.md)をご覧ください |
 | `AppleTV5,3` | Apple TV HD | 常に軽量化なしで単独で復元されます。`--preset` で別のプリセットを指定しない限り、`tvos` プリセットを使います |
 | `AppleTV14,1` | Apple TV 4K（第 3 世代） | 同様で、`tvos-4k` プリセットを使い、ユーザランドはカタログの OTA から取得します |
-| `AppleTV18,1` | Apple TV 4K（第 4 世代） | 立ち上げ作業用のみ：`tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）を取得します。作成には macOS 27 が必要です。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください |
-| `RealityDevice14,1` | Apple Vision Pro | 常に軽量化なしで単独で復元します。`visionos` プリセットと、カタログにある cloudOS 27.2 上の visionOS 27.2.1 を使います |
+| `AppleTV18,1` | Apple TV 4K（第 4 世代） | 立ち上げ作業用のみ：`tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）または 27.3.1（`24K330`）を取得します。作成には macOS 27 が必要です。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください |
+| `RealityDevice14,1` | Apple Vision Pro | 常に軽量化なしで単独で復元します。`visionos` プリセットと、カタログにある cloudOS 27.2 上の visionOS 27.2.1 以降 を使います |
 
 さらに 2 つの場合があります。
 

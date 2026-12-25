@@ -15,7 +15,7 @@ bases/<iOS version>_<iPhone build>/
   symbols.json.gz    symbol map: kernelcache address (decimal) to name(s)
   kexts.txt          bundle identifiers of the mix
 donors/<id>/
-  manifest.json      the donor kernelcache and the cloudOS it is read from
+  manifest.json      the donor kernelcache and the IPSW it is read from
   symbols.json.gz    symbol map, for a stripped donor
 kernels/<id>/
   manifest.json      a kernelcache a guest boots unmixed (below)
@@ -64,6 +64,15 @@ The donor `vphone600_26.4_23E5207q` is the vphone600 kernelcache of the 26.4
 beta cloudOS, the last one with vphone600 components. Only that file is read
 from the cloudOS IPSW, once, and kept with its extraction in
 `~/.vphone/kernelcache/donors`.
+
+The donors of the watch and HomePod recipes are kernelcaches of a Watch7,18 or
+AudioAccessory5,1 IPSW. They are read the same way, from the IPSW in
+`cloudOSSource`, so a recipe does not depend on the build of the guest: a later
+watchOS links the kexts of the release the recipe was made for.
+
+A new base also needs its cloudOS in `VPhoneFirmwareCatalog.researchBoardCloudOS`,
+with the guest families that have a recipe of their own. The catalog derives
+every pairing from that list, and a test compares it with these manifests.
 
 The iOS 18 bases (18.1 to 18.7.2, the research board kernels of their own
 release's cloudOS) take their kexts from `vphone600_26.1_23B78`, the vphone600

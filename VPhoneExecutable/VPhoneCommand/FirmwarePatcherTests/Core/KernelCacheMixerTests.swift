@@ -100,7 +100,7 @@ struct KernelCacheMixerTests {
         let shared = try Self.recipes.bases().filter { $0.kernel.matches(sha: watch.kernel.sha256) }
         #expect(Set(shared.map(\.id)) == ["26.4_23E246", "watch_26.4_23T240"])
         #expect(watch.kextSources == ["watch7c_26.4_23T240", "base", "vphone600_26.4_23E5207q"])
-        #expect(try Self.recipes.donor(id: "watch7c_26.4_23T240").cloudOSSource == nil)
+        #expect(try Self.recipes.donor(id: "watch7c_26.4_23T240").cloudOSSource?.contains("_23T240_") == true)
     }
 
     @Test("watchOS 27.2 links its kexts against the cloudOS 27.2 kernel of the iPhone recipe")
@@ -110,7 +110,7 @@ struct KernelCacheMixerTests {
         let shared = try Self.recipes.bases().filter { $0.kernel.matches(sha: watch.kernel.sha256) }
         #expect(Set(shared.map(\.id)) == ["27.2_24B119", "watch_27.2_24S116"])
         #expect(watch.kextSources == ["watch7c_27.2_24S116", "base", "vphone600_26.4_23E5207q"])
-        #expect(try Self.recipes.donor(id: "watch7c_27.2_24S116").cloudOSSource == nil)
+        #expect(try Self.recipes.donor(id: "watch7c_27.2_24S116").cloudOSSource?.contains("_24S116_") == true)
         let identifiers = try watch.kextIdentifiers()
         #expect(!identifiers.contains("com.apple.filesystems.hfs.kext"))
         #expect(identifiers.contains("com.apple.security.Image4"))
@@ -126,7 +126,7 @@ struct KernelCacheMixerTests {
             "com.apple.driver.AppleMobileFileIntegrity": 1, "com.apple.kec.corecrypto": 1, "com.apple.security.AppleImage4": 1,
             "com.apple.iokit.IOTimeSyncFamily": 1, "com.apple.plugin.IOgPTPPlugin": 2,
         ])
-        #expect(try Self.recipes.donor(id: "b520_26.5_23L471").cloudOSSource == nil)
+        #expect(try Self.recipes.donor(id: "b520_26.5_23L471").cloudOSSource?.contains("_23L471_") == true)
         #expect(try Self.recipes.donor(id: "b520_26.5_23L471").kernel.file == "kernelcache.release.b520")
         for base in try Self.recipes.bases() {
             // A pin outside the bundle list would be ignored, so mix refuses it.

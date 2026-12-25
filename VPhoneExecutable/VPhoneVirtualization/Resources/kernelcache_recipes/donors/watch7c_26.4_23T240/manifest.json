@@ -1,5 +1,5 @@
 {
-  "description" : "Apple Watch kernelcache of the Watch7,18 26.4 (23T240) IPSW: the watchOS kexts, read from the guest restore tree",
+  "description" : "Apple Watch kernelcache of the Watch7,18 26.4 (23T240) IPSW: the watchOS kexts",
   "id" : "watch7c_26.4_23T240",
   "kernel" : {
     "decompressedSHA256" : "399333b1f4a9e2a9f9ad34740b741a6c000c1d8bf92294d5c5a7b6671ad927f4",
@@ -7,5 +7,6 @@
     "kdk" : "KDK_26.4_23T235.kdk",
     "sha256" : "cd0f707f6741b147b457df8dead2eb00bb1ebf8d72d28a0db47c09b0dce917be"
   },
+  "cloudOSSource" : "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-09130/486B2E2B-DEDB-4DCF-80F0-7A84ED51B074/Watch7,18_26.4_23T240_Restore.ipsw",
   "symbols" : "symbols.json.gz"
 }

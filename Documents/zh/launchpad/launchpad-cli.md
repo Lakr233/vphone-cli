@@ -119,8 +119,8 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad 产品类型 | iPadOS | 见 [iPadOS 客户机](../firmware/ipados.md) |
 | `AppleTV5,3` | Apple TV HD | 始终单独恢复，不做精简；除非 `--preset` 指定了其他预设，否则使用 `tvos` 预设 |
 | `AppleTV14,1` | Apple TV 4K（第 3 代） | 同上，使用 `tvos-4k` 预设，用户空间来自目录中的 OTA |
-| `AppleTV18,1` | Apple TV 4K（第 4 代） | 仅供早期适配：选择 `tvos-4k`，单独恢复且不做精简，并使用叠加在 Apple TV HD 基础之上的完整 OTA 中的 tvOS 27.2 beta（`24K120`）。创建需要 macOS 27；见[适配记录](../../../Research/Firmware/tvos_support/apple-tv-4k.md) |
-| `RealityDevice14,1` | Apple Vision Pro | 始终单独恢复且不做精简；使用 `visionos` 预设，以及目录中搭配 cloudOS 27.2 的 visionOS 27.2.1 |
+| `AppleTV18,1` | Apple TV 4K（第 4 代） | 仅供早期适配：选择 `tvos-4k`，单独恢复且不做精简，并使用叠加在 Apple TV HD 基础之上的完整 OTA 中的 tvOS 27.2 beta（`24K120`）或 27.3.1（`24K330`）。创建需要 macOS 27；见[适配记录](../../../Research/Firmware/tvos_support/apple-tv-4k.md) |
+| `RealityDevice14,1` | Apple Vision Pro | 始终单独恢复且不做精简；使用 `visionos` 预设，以及目录中搭配 cloudOS 27.2 的 visionOS 27.2.1 或更高版本 |
 
 另有两种情况：
 
