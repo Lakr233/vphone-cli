@@ -57,8 +57,8 @@ static void VPInstall(void) {
 }
 
 __attribute__((constructor)) static void VPInitialize(void) {
-    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-    if (version.majorVersion != 27 || version.minorVersion != 2 ||
-        ![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Setup"]) return;
+    // No release is asked for: without the window class, the focus methods or the
+    // WaffleIron policy below, nothing is changed.
+    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Setup"]) return;
     dispatch_async(dispatch_get_main_queue(), ^{ VPInstall(); });
 }

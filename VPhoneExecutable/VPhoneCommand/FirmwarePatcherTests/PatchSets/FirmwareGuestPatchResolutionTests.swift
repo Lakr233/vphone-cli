@@ -193,7 +193,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.missingGLESPrimitiveRestartDependencies(enabled: []).isEmpty)
     }
 
-    @Test func `HomeView environment simulation is explicit and limited to its reviewed base`() throws {
+    @Test func `HomeView environment simulation is explicit on every release`() throws {
         let id = FirmwareGuestSystemPatchSet.homeViewEnvironmentService
         for preset in FirmwarePatchSetCatalog.builtInPresets {
             let plan = try VPhonePatchPlan.resolve(
@@ -206,13 +206,14 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [id], arm64eUserland: true) == [id])
         #expect(FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: [id]) == [id])
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == id })
-        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4")))
-        for version in ["26.4", "27.0", "27.1", "27.3"] {
-            #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4")))
+        for version in ["26.4", "27.0", "27.2", "27.3.1"] {
+            #expect(declaration.applicability.matches(iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4")))
         }
     }
 
-    @Test(arguments: ["27.2", "27.3"])
+    /// Campo's lookups and the shell library were for 27.3 only by name; what
+    /// each of them hooks decides at install.
+    @Test(arguments: ["27.0", "27.2", "27.3", "27.3.1"])
     func `HomeView keeps native setup and its bypass is an explicit reversible selection`(version: String) throws {
         let plan = try VPhonePatchPlan.resolve(
             preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
@@ -222,10 +223,10 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewDisplayLookups))
         #expect(plan.isEnabled("dyld-boot-iomfb_force_kern"))
         #expect(plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewHomeGesture) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewHomeGesture))
         #expect(plan.isEnabled("devicetree-cfw-homeview_touch"))
         #expect(plan.isEnabled("system-extensions-boot-gpu_bundle"))
         #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewSetupBypass))
@@ -430,15 +431,17 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: remaining).isEmpty)
     }
 
-    @Test func `native TV setup adapters are limited to the 27 point 2 4K preset`() throws {
+    /// They were for 27.2 only, so an Apple TV 4K with 27.3 came up without
+    /// focus in its setup. The install asks Setup's own classes instead.
+    @Test func `native TV setup adapters belong to the 4K preset on every release`() throws {
         for identifier in [FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation] {
-            for version in ["26.6", "27.0", "27.1", "27.2", "27.3"] {
+            for version in ["26.6", "27.0", "27.2", "27.3", "27.3.1"] {
                 for preset in FirmwarePatchSetCatalog.builtInPresets {
                     let plan = try VPhonePatchPlan.resolve(
                         preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
                         iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),
                     )
-                    #expect(plan.isEnabled(identifier) == (version == "27.2" && preset.identifier == VPhonePatchPreset.tvOS4KIdentifier))
+                    #expect(plan.isEnabled(identifier) == (preset.identifier == VPhonePatchPreset.tvOS4KIdentifier))
                 }
             }
             #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier], arm64eUserland: true).isEmpty)
@@ -830,6 +833,11 @@ struct FirmwareGuestPatchResolutionTests {
         let gpu = "system-extensions-boot-gpu_bundle"
         let ota = FirmwareGuestSystemPatchSet.tvOTAUserland
         let tpro: Set = [FirmwareGuestSystemPatchSet.tvTPRO, FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers]
+        // The guest's own programs decide these, not the release.
+        let setup: Set = [
+            FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation,
+            FirmwareGuestSystemPatchSet.tvSetupDisplayLookup,
+        ]
         func plan(_ preset: VPhonePatchPreset) throws -> VPhonePatchPlan {
             try VPhonePatchPlan.resolve(
                 preset: preset,
@@ -846,7 +854,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(!tv4K.isEnabled(FirmwareGuestSystemPatchSet.paravirtGPUIndexOffset))
         #expect(!tv4K.isEnabled(FirmwareGuestSystemPatchSet.paravirtGPUPrimitiveRestart))
         #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled, arm64eUserland: true).isEmpty)
-        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled) == [gpu, ota].sorted())
+        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled) == setup.union([gpu, ota]).sorted())
         // The 27 shared-cache patches are on but meet only a 27 userland.
         #expect(tv4K.enabled.isDisjoint(with: FirmwarePatchSetCatalog.tvOS27UserlandPatches))
         let tv4K27 = try VPhonePatchPlan.resolve(
@@ -877,7 +885,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(!tvHD.isEnabled(gpu) && !tvHD.isEnabled(ota))
         #expect(tvHD.enabled.isSuperset(of: tpro))
         // Otherwise the two agree.
-        #expect(tv4K.enabled.symmetricDifference(tvHD.enabled) == tpro.union([gpu, ota]))
+        #expect(tv4K.enabled.symmetricDifference(tvHD.enabled) == tpro.union(setup).union([gpu, ota]))
     }
 
     @Test

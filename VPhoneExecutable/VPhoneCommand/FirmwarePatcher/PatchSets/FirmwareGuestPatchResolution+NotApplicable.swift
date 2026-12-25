@@ -84,13 +84,15 @@ public extension FirmwareGuestPatchResolution {
     }
 
     /// The program each of these patches changes, by its path on the System
-    /// volume. Not every system that passes the version gate has it.
+    /// volume. Not every system has it.
     static let optionalPrograms: [String: String] = {
         let virtualAudio = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
         return [
             "system-campo-cfw-entitlements": "Applications/Campo.app/Campo",
             "system-debugserver-cfw-install": CustomFirmwareDebugserver.guestPath,
+            FirmwareGuestSystemPatchSet.settingsRootRows: "Applications/Preferences.app/Preferences",
             FirmwareGuestSystemPatchSet.tvSetupDisplayLookup: "Applications/SetupBackground.app/SetupBackground",
+            FirmwareGuestSystemPatchSet.tvSetupFocus: "Applications/Setup.app/Setup",
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerRouteThrows: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioMuteSetThrow: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerProtectionGate: virtualAudio,

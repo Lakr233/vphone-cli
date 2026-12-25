@@ -574,6 +574,26 @@ public final class DyldSharedCacheChunkSet {
         return results
     }
 
+    /// The C strings among `texts` that no executable mapping holds.
+    ///
+    /// One pass for all of them, which ends once each was seen.
+    func missingStrings(_ texts: [String]) throws -> [String] {
+        var missing = texts
+        for mapping in mappings where mapping.isExecutable && !missing.isEmpty {
+            let buffer = try Self.window(over: mapping, at: mapping.fileOffset, length: Int(mapping.size))
+            missing.removeAll { text in
+                let needle = Data(text.utf8) + [0]
+                var searchFrom = buffer.startIndex
+                while let found = buffer.range(of: needle, in: searchFrom ..< buffer.endIndex) {
+                    if found.lowerBound == buffer.startIndex || buffer[found.lowerBound - 1] == 0 { return true }
+                    searchFrom = found.lowerBound + 1
+                }
+                return false
+            }
+        }
+        return missing
+    }
+
     /// Whether `text` occurs anywhere in the cache.
     ///
     /// For proving that nothing in the cache uses a name, so it looks in every

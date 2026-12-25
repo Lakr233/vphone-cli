@@ -47,10 +47,10 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
         commandName: "patch-arm64e-x1",
         abstract: "Lower X1 instructions in a supported standalone executable",
         discussion: """
-        Supports dyld, launchd, fsck, mount, CIBarcode, SpringBoardHomePopAccessibility \
-        and the standalone debug libraries, accessibility plug-ins and forking \
-        programs declared in the Guest System patch set. These optional images \
-        require a complete conversion. Re-attests modified code pages.
+        Supports dyld, launchd, fsck, mount and the standalone debug libraries, \
+        Core Image and accessibility plug-ins and forking programs declared in the \
+        Guest System patch set. These optional images require a complete \
+        conversion. Re-attests modified code pages.
         """,
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var binary: URL
@@ -65,14 +65,11 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
         case "launchd": identifier = FirmwareGuestSystemPatchSet.arm64eX1LaunchdBootstrap
         case "fsck": identifier = FirmwareGuestSystemPatchSet.arm64eX1FsckBootstrap
         case "mount": identifier = FirmwareGuestSystemPatchSet.arm64eX1MountBootstrap
-        case "SpringBoardHomePopAccessibility":
-            identifier = FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility
-        case "CIBarcode": identifier = FirmwareGuestSystemPatchSet.arm64eX1CIBarcode
         default:
             guard let optionalImage else {
                 throw ValidationError(
-                    "X1 static lowering supports only dyld, launchd, fsck, mount, CIBarcode, "
-                        + "SpringBoardHomePopAccessibility and the images declared in the Guest System patch set",
+                    "X1 static lowering supports only dyld, launchd, fsck, mount "
+                        + "and the images declared in the Guest System patch set",
                 )
             }
             identifier = optionalImage.identifier

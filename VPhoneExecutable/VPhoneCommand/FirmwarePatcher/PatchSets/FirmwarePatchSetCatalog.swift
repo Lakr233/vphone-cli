@@ -284,8 +284,6 @@ public enum FirmwarePatchSetCatalog {
         virtioBalloonPatch,
         FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
         FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining,
-        FirmwareGuestSystemPatchSet.arm64eX1CIBarcode,
-        FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility,
         "dyld-boot-iomfb_force_kern",
         "dyld-boot-lockdown_mode",
         "dyld-boot-lsd_embedded_reg",

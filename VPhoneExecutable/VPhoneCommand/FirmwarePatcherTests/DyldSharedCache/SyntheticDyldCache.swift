@@ -11,12 +11,14 @@ import CryptoKit
 import Foundation
 
 struct SyntheticDyldCache {
-    struct Image {
+    struct Image: Sendable {
         var installName: String
         /// C strings, one after the other.
         var strings: [String] = []
         /// Local symbols and the code each one names.
         var functions: [(symbol: String, code: Data)] = []
+        /// The whole image, header included, for its address. Replaces the above.
+        var contents: (@Sendable (UInt64) throws -> Data)?
     }
 
     /// SHARED_REGION_BASE_ARM64, where the real cache also starts.
@@ -90,6 +92,11 @@ struct SyntheticDyldCache {
             let path = Self.cStrings([image.installName])
             put(path, at: pathOffset)
             pathOffset += path.count
+            if let contents = image.contents {
+                try put(contents(Self.base + UInt64(offset)), at: offset)
+                entries += Self.little(UInt64(offset)) + Self.little(UInt32(symbols.count)) + Self.little(UInt32(0))
+                continue
+            }
 
             let nameSize = (path.count + 7) & ~7
             put(Self.little(UInt32(0xFEED_FACF)), at: offset)

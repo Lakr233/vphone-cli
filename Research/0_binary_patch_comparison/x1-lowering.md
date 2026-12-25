@@ -58,8 +58,10 @@ and [complete remaining inventory](../Guest/standalone_x1_remaining_24A94425.md)
 
 `system-cibarcode-cfw-arm64e_x1` applies the existing static X1 planner to
 `/System/Library/CoreImage/CIBarcode.cifilter/CIBarcode`, outside the shared
-cache. It is gated to iOS 27.1, enabled in `standard`, and blocked in the TV
-and HomePod presets. The measured 24A94425 image UUID is
+cache. It is enabled in `standard`, and blocked in the TV and HomePod presets. Since
+2026-12-25 it and the HomePop plug-in below are no longer tied to iOS 27.1: they are
+two of the [optional images](#2026-11-10-standalone-debug-library-x1-lowering), whose
+own subtype and instructions decide. The measured 24A94425 image UUID is
 `807AC7DC-7FE2-3E60-BA1B-0E879FF70012`. After whole-cache lowering, an app
 reached its normal main run loop but faulted on a utility queue in this
 image at relative address 5960 with `EXC_BAD_INSTRUCTION` / `0xDAC1A7FE`,
@@ -328,9 +330,8 @@ image offset 0xc58, PACIBSPPC, SIGILL 0xdac1a7fe. The original image UUID is
 BA1A37E2-D388-3876-A68E-89FDB4145618. Existing static X1 lowering converts
 66 instructions, re-attests three code slots and leaves zero candidates.
 
-The new system-homepopaccessibility-cfw-arm64e_x1 declaration is gated to
-the measured iOS 27.1 base and follows the existing reversible Mach-O and
-bundle-seal installer path. TV, HomePod and HomeView presets block it like
+The new system-homepopaccessibility-cfw-arm64e_x1 declaration follows the
+existing reversible Mach-O and bundle-seal installer path. TV, HomePod and HomeView presets block it like
 CIBarcode. No shared-cache bytes or application code are intentionally changed.
 
 Validation completed on the same guest with a local build of this change:
