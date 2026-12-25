@@ -171,6 +171,17 @@ extension VPhoneVirtualMachineWindowController {
                 parts.append(address)
             }
         }
+        if let vm = virtualMachine, !vm.isDFU {
+            let mode: String? = switch vm.networkMode {
+            case .nat: "NAT"
+            case .tunnel: "Tunnel"
+            case .off: "None"
+            case .hostOnly: nil
+            }
+            if let mode {
+                parts.append(VPhoneLocalization.text(mode))
+            }
+        }
         if let frameRate {
             parts.append(VPhoneLocalization.format("%ld fps", frameRate))
         }

@@ -130,6 +130,7 @@ extension VPhoneVirtualMachineAppDelegate {
         }
         applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
         menuController?.updateNetworkMenu()
+        windowController?.refreshSubtitle()
         print("[network] mode is now \(mode.rawValue)")
     }
 
