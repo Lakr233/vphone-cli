@@ -676,6 +676,8 @@ struct VPhoneCustomFirmwareInstaller {
         var liveGuest = Set<String>()
         var notApplicableGuest = Set<String>()
         var guestMissReasons: [String: String] = [:]
+        // Read from the System volume, written to the Preboot one.
+        var visionOSProduct: Data?
         // Patches no known change exists for, by facts their finder read.
         var guestLeftOut: [String: FirmwarePatchLeftOut] = [:]
         if nativeHomeView { notApplicableGuest.insert(tvOTA) }
@@ -752,6 +754,7 @@ struct VPhoneCustomFirmwareInstaller {
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
                     leftOut: &guestLeftOut,
+                    visionOSProduct: &visionOSProduct,
                     kernelPatches: receiptKernel,
                     environmentOnly: false,
                     privateClone: cloned,
@@ -780,6 +783,7 @@ struct VPhoneCustomFirmwareInstaller {
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
                     leftOut: &guestLeftOut,
+                    visionOSProduct: &visionOSProduct,
                     kernelPatches: receiptKernel,
                     environmentOnly: true,
                     privateClone: cloned,
@@ -819,6 +823,7 @@ struct VPhoneCustomFirmwareInstaller {
                 || plan?.isEnabled(FirmwareGuestIdentityPatchSet.prebootDeviceTreeIdentity) == true,
             buildVersion: buildVersion,
             boardDeviceTree: boardDeviceTree,
+            visionOSProduct: visionOSProduct,
             otaRestore: isOTAUpdate ? restore : nil,
             stageHypervisorFirmware: mode == .full || (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true,
             prebootLedger: prebootLedger,
@@ -1762,6 +1767,8 @@ struct VPhoneCustomFirmwareInstaller {
                         guestDevice: guestDevice,
                         includeIdentity: includeIdentity,
                         boardDeviceTree: boardDeviceTree,
+                        visionOSProduct: guestDevice.family == .vision
+                            ? CustomFirmwarePostRestoreDeviceTree.visionOSProduct(in: current) : nil,
                         live: &liveDT,
                     )
                     let dtChanged = try buildDeviceTree(
@@ -2296,6 +2303,7 @@ struct VPhoneCustomFirmwareInstaller {
         notApplicable: inout Set<String>,
         missReasons: inout [String: String],
         leftOut: inout [String: FirmwarePatchLeftOut],
+        visionOSProduct: inout Data?,
         kernelPatches: Set<String>?,
         environmentOnly: Bool,
         privateClone: Bool,
@@ -2354,7 +2362,7 @@ struct VPhoneCustomFirmwareInstaller {
                     && !FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches.contains(identifier)
             }
             guard plan.isEnabled(identifier) else {
-                print("  [·] \(identifier): off in preset \(plan.presetIdentifier)")
+                print("  [·] \(identifier): \(plan.reasonOff(identifier))")
                 return false
             }
             return true
@@ -2648,13 +2656,36 @@ struct VPhoneCustomFirmwareInstaller {
                 if on(pacing) {
                     // This patcher re-attests its one changed code page while
                     // preserving Apple's identifier, entitlements and profiles.
-                    try patchCopy(of: path, in: system, work: work,
-                                  verb: "patch-visionos-frame-pacing", backupSafe: backupSafe(pacing))
-                    live.insert(pacing)
+                    let output = try patchCopy(of: path, in: system, work: work,
+                                               verb: "patch-visionos-frame-pacing", backupSafe: backupSafe(pacing))
+                    if FirmwareGuestPatchOutcome.notNeededFact(inOutput: output) == nil {
+                        live.insert(pacing)
+                    } else {
+                        notApplicable.insert(pacing)
+                    }
                 } else if try revertCopy(of: path, in: system) {
                     print("  [+] \(pacing): restored wakeboardd from backup")
                 } else if priorGuest.contains(pacing) {
                     throw ValidationError("The visionOS frame pacing patch has no wakeboardd backup; cannot safely restore it.")
+                }
+            }
+        }
+        if guestDevice.family == .vision {
+            let identifier = FirmwareGuestSystemPatchSet.visionOSVirtualProduct
+            isolate([identifier]) {
+                guard plan?.isEnabled(identifier) ?? true else { return }
+                // A tree that has it keeps it when nothing better is found.
+                if priorGuest.contains(identifier) { visionOSProduct = CustomFirmwareVisionOSVirtualProduct.knownProductID }
+                let wakeboardd = try system.readData(String(FirmwareGuestSystemPatchSet.visionOSFramePacingPath.dropFirst()))
+                switch try CustomFirmwareVisionOSVirtualProduct.find(
+                    wakeboardd: wakeboardd, in: DyldSharedCacheChunkSet(directory: URL(fileURLWithPath: dsc)),
+                ) {
+                case let .product(product):
+                    visionOSProduct = product
+                case let .notNeeded(fact):
+                    print("  [*] Not needed: \(identifier) (\(fact))")
+                    visionOSProduct = nil
+                    notApplicable.insert(identifier)
                 }
             }
         }
@@ -2678,8 +2709,18 @@ struct VPhoneCustomFirmwareInstaller {
                         }
                         journal = saved
                     }
+                    if enabled, !hasJournal {
+                        for (label, fact) in CustomFirmwareDaemons.visionOSJobsWithoutPanicPolicy(in: cache).sorted(by: { $0.key < $1.key }) {
+                            print("  [=] \(visionPolicy): \(label) not needed: \(fact)")
+                        }
+                    }
                     let changed = try CustomFirmwareDaemons.visionOSNonfatalServices(
                         cache: &cache, journal: &journal, enabled: enabled)
+                    if enabled, journal.isEmpty {
+                        print("  [*] Not needed: \(visionPolicy) (none of the headset service jobs panics the guest on a crash)")
+                        notApplicable.insert(visionPolicy)
+                        return
+                    }
                     _ = try system.directory("usr/share/vphone", create: true)
                     try system.writeFile(journalPath, contents: PropertyListSerialization.data(
                         fromPropertyList: journal, format: .xml, options: 0), mode: 0o644, owner: Self.guestOwner)
@@ -3729,22 +3770,27 @@ struct VPhoneCustomFirmwareInstaller {
         if isVision {
             // Each marker owns one optional native UI service lookup. Removing
             // one leaves the shared adapter and every other rule untouched.
+            let backboard = "usr/libexec/backboardd"
+            let environment = "Applications/RealityEnvironment.app/RealityEnvironment"
+            let published: Set<String>? = (try? PropertyListSerialization.propertyList(
+                from: system.readData("System/Library/xpc/launchd.plist"), format: nil,
+            ) as? PlistDict).map(CustomFirmwareDaemons.publishedServices(inLaunchdCache:))
             let displayIPCRules = [
                 (id: FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPC,
                  marker: FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPCMarker,
-                 service: "com.apple.wakeboard.hmdproperties"),
+                 service: "com.apple.wakeboard.hmdproperties", caller: backboard),
                 (id: FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPC,
                  marker: FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPCMarker,
-                 service: "com.apple.wakeboard.hmdpresentable.owner"),
+                 service: "com.apple.wakeboard.hmdpresentable.owner", caller: backboard),
                 (id: FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC,
                  marker: FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPCMarker,
-                 service: "com.apple.wakeboard.hmdsystemsetter"),
+                 service: "com.apple.wakeboard.hmdsystemsetter", caller: backboard),
                 (id: FirmwareGuestSystemPatchSet.visionOSWakeboardSystemIPC,
                  marker: FirmwareGuestSystemPatchSet.visionOSWakeboardSystemIPCMarker,
-                 service: "com.apple.wakeboardd.system"),
+                 service: "com.apple.wakeboardd.system", caller: backboard),
                 (id: FirmwareGuestSystemPatchSet.visionOSEnvironmentIPC,
                  marker: FirmwareGuestSystemPatchSet.visionOSEnvironmentIPCMarker,
-                 service: "com.apple.surfboard.environmentservice"),
+                 service: "com.apple.surfboard.environmentservice", caller: environment),
             ]
             for rule in displayIPCRules {
                 isolate([rule.id]) {
@@ -3753,10 +3799,18 @@ struct VPhoneCustomFirmwareInstaller {
                         guard visionIPCInstalled else {
                             throw ValidationError("The visionOS UI service rule requires a successfully installed UXM IPC adapter.")
                         }
+                        // The rule names one caller and one service. A guest
+                        // without either would get a rule that allows nothing.
+                        guard let published else { throw ValidationError("Invalid visionOS launchd cache") }
+                        guard published.contains(rule.service) else {
+                            throw ValidationError("No launchd job publishes \(rule.service).")
+                        }
+                        guard try system.isRegularFile(rule.caller) else {
+                            throw ValidationError("The guest has no /\(rule.caller), which looks up \(rule.service).")
+                        }
                         try system.writeFile(marker, contents: Data("1\n".utf8), mode: 0o644, owner: Self.guestOwner)
                         live.insert(rule.id)
-                        let caller = rule.id == FirmwareGuestSystemPatchSet.visionOSEnvironmentIPC ? "RealityEnvironment" : "backboardd"
-                        print("  [+] \(rule.id): enabled only \(caller)'s lookup of \(rule.service)")
+                        print("  [+] \(rule.id): enabled only \((rule.caller as NSString).lastPathComponent)'s lookup of \(rule.service)")
                     } else if try system.exists(marker) {
                         try system.removeItem(marker)
                         print("  [+] \(rule.id): removed its independent enable marker")
@@ -4445,32 +4499,26 @@ struct VPhoneCustomFirmwareInstaller {
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
+        let planEnabled = Set(plan.enabledPatches)
         guard
             let preset = VPhonePatchPresetStore.preset(
                 named: plan.presetIdentifier,
                 vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
             ),
-            let selected = FirmwareGuestPatchResolution.effectiveEnabled(
-                preset: preset,
-                planEnabled: Set(plan.enabledPatches),
-                iOSBaseVersion: plan.iOSBaseVersion,
-                cloudOSVersion: plan.cloudOSVersion,
-                blocked: Set(selection.blockedPatches),
-                allowed: Set(selection.allowedPatches),
+            plan.followGuestSelection(
+                preset: preset, blocked: Set(selection.blockedPatches), allowed: Set(selection.allowedPatches),
             )
         else {
             print("[!] Preset \(plan.presetIdentifier) does not resolve from bundled sets; applying the plan as recorded")
             return plan
         }
-        let effective = selected.subtracting(plan.notApplicablePatches)
-        let planEnabled = Set(plan.enabledPatches)
+        let effective = Set(plan.enabledPatches)
         for added in effective.subtracting(planEnabled).sorted() {
             print("[*] \(added): on in the current selection, newer than this VM's patch plan")
         }
         for dropped in planEnabled.subtracting(effective).sorted() {
-            print("[*] \(dropped): off in the current selection; the guest half will revert it")
+            print("[*] \(dropped): \(plan.reasonOff(dropped)); the guest half will revert it")
         }
-        plan.enabledPatches = effective.sorted()
         return plan
     }
 
@@ -5505,6 +5553,7 @@ struct VPhoneCustomFirmwareInstaller {
         includeIdentity: Bool,
         buildVersion: String?,
         boardDeviceTree: URL?,
+        visionOSProduct: Data?,
         otaRestore: VPhoneConfinedDirectory? = nil,
         stageHypervisorFirmware: Bool = false,
         prebootLedger: VPhoneAPFSOwnershipLedger? = nil,
@@ -5524,6 +5573,7 @@ struct VPhoneCustomFirmwareInstaller {
             guestDevice: guestDevice,
             includeIdentity: includeIdentity,
             boardDeviceTree: boardDeviceTree,
+            visionOSProduct: visionOSProduct,
             live: &live,
         )
 
@@ -5670,6 +5720,7 @@ struct VPhoneCustomFirmwareInstaller {
         guestDevice: VPhoneGuestDevice,
         includeIdentity: Bool,
         boardDeviceTree: URL?,
+        visionOSProduct: Data?,
         live: inout Set<String>,
     ) throws -> (
         rewriteIdentity: Bool,
@@ -5731,7 +5782,13 @@ struct VPhoneCustomFirmwareInstaller {
                                 boardDeviceTree.map { [$0.path] } ?? []))
         }
         if guestDevice.family == .vision {
-            repairGroup.append((FirmwareGuestSystemPatchSet.visionOSVirtualProduct, "patch-dt-visionos-virtual-product", []))
+            let identifier = FirmwareGuestSystemPatchSet.visionOSVirtualProduct
+            // Selected without a product to present, it is reported by the step
+            // that looked for one, and the tree keeps the machine's own.
+            if visionOSProduct != nil || !enabled(identifier) {
+                repairGroup.append((identifier, "patch-dt-visionos-virtual-product",
+                                    visionOSProduct.map { ["--product", $0.base64EncodedString()] } ?? []))
+            }
         }
         if [.iPhone, .iPad].contains(guestDevice.family) {
             repairGroup.append((FirmwareGuestSystemPatchSet.prebootVirtualUSBDriverKit, "patch-dt-driverkit", []))
@@ -5999,6 +6056,7 @@ struct VPhoneCustomFirmwareInstaller {
         return try Data(contentsOf: work.file(folder).appendingPathComponent(leaf))
     }
 
+    @discardableResult
     private func patchCopy(
         of relative: String,
         in root: VPhoneConfinedDirectory,
@@ -6006,7 +6064,7 @@ struct VPhoneCustomFirmwareInstaller {
         verb: String,
         arguments: [String] = [],
         backupSafe: Bool = false,
-    ) throws {
+    ) throws -> String {
         guard let original = try root.status(relative), original.st_mode & S_IFMT == S_IFREG else {
             throw ValidationError("\(relative) on the VM is missing or is not a regular file. Restore the VM, then install CFW again.")
         }
@@ -6018,8 +6076,8 @@ struct VPhoneCustomFirmwareInstaller {
         try root.copyFile(from: relative, to: leaf, in: stage)
         let staged = work.file(folder).appendingPathComponent(leaf)
         let before = try Data(contentsOf: staged)
-        try patch(verb, [staged.path] + arguments)
-        guard try Data(contentsOf: staged) != before else { return }
+        let output = try patch(verb, [staged.path] + arguments)
+        guard try Data(contentsOf: staged) != before else { return output }
         // Only snapshot the pre-patch bytes as the backup when no patch that
         // touches this file was live before this run: otherwise `before`
         // already carries a patch and is not a pristine original.
@@ -6037,6 +6095,7 @@ struct VPhoneCustomFirmwareInstaller {
             mode: original.st_mode & 0o7777,
             owner: (original.st_uid, original.st_gid),
         )
+        return output
     }
 
     /// Put `<relative>.bak` back over `relative` and remove the backup, the

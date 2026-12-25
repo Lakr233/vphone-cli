@@ -284,7 +284,7 @@ struct VPhoneCustomFirmwarePatchVisionOSFramePacingCommand: ParsableCommand {
         shouldDisplay: false,
     )
 
-    @Argument(help: "Path to the reviewed visionOS wakeboardd Mach-O", transform: URL.init(fileURLWithPath:))
+    @Argument(help: "Path to a visionOS wakeboardd Mach-O", transform: URL.init(fileURLWithPath:))
     var binary: URL
 
     @Flag(name: .customLong("dry-run"), help: "Validate without writing")
@@ -292,7 +292,8 @@ struct VPhoneCustomFirmwarePatchVisionOSFramePacingCommand: ParsableCommand {
 
     func run() throws {
         try requireUntruncatedMachO(at: binary)
-        try CustomFirmwareVisionOSFramePacing.patch(at: binary, dryRun: dryRun, log: machOVerbLog)
+        let outcome = try CustomFirmwareVisionOSFramePacing.patch(at: binary, dryRun: dryRun, log: machOVerbLog)
+        if let line = outcome.line { print(line) }
     }
 }
 
@@ -305,7 +306,7 @@ struct VPhoneCustomFirmwarePatchVisionOSMigrationProgressCommand: ParsableComman
         shouldDisplay: false,
     )
 
-    @Argument(help: "Path to the reviewed visionOS datamigrator Mach-O", transform: URL.init(fileURLWithPath:))
+    @Argument(help: "Path to a visionOS datamigrator Mach-O", transform: URL.init(fileURLWithPath:))
     var binary: URL
 
     @Flag(name: .customLong("dry-run"), help: "Validate without writing")

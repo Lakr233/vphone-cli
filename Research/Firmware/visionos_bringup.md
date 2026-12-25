@@ -130,7 +130,7 @@ native OOL-port-array default. Existing iOS 16–18 Skywalk arguments are retain
 
 | Identifier | Change |
 | --- | --- |
-| `preboot-exp-visionos_virtual_product` | Replace only the known virtual iPhone token with native V201, selecting wakeboardd's IOMobileFramebuffer path. Retain RealityDevice14,1 board identity. |
+| `preboot-exp-visionos_virtual_product` | Replace only the known virtual iPhone token with a virtual product that wakeboardd shows on an IOMobileFramebuffer display. Retain RealityDevice14,1 board identity. |
 | `system-launchdaemons-exp-visionos_nonfatal_services` | Journal and remove panic-on-crash fields from four headset jobs, retaining their native services. On in the `visionos` preset (see above). |
 | `system-launchd-exp-visionos_uxm_ipc` | Install the scoped UXM/Polaris launchd adapter. |
 | `system-launchd-exp-visionos_hmd_properties_ipc` | Permit only backboardd's lookup of `com.apple.wakeboard.hmdproperties`. |
@@ -139,10 +139,10 @@ native OOL-port-array default. Existing iOS 16–18 Skywalk arguments are retain
 | `system-launchd-exp-visionos_wakeboard_system_ipc` | Permit only backboardd's lookup of `com.apple.wakeboardd.system`. |
 | `system-preferences-exp-visionos_skip_buddy` | Journal and apply two native mobile preferences on boot: `com.apple.purplebuddy/ForceNoBuddy` and the headset camera entry in `com.apple.userexperiencemanagerd/PluginDenyList`. |
 
-The display adapters and the preferences are gated to visionOS 26.4 or 27.2 on
-cloudOS 26.4 or 27.2 and are on in the `visionos` preset, except
-`com.apple.wakeboardd.system`. The windowless progress applies to 27.2 only. All
-are declared in the guest-system set. The preset therefore turns the adapters on
+The display adapters, the preferences and the windowless progress are on in the
+`visionos` preset, except `com.apple.wakeboardd.system`. No release decides about
+them: see [what does](../0_binary_patch_comparison/vision-pro.md#the-guests-own-programs-decide-2026-12-25).
+All are declared in the guest-system set. The preset therefore turns the adapters on
 for a 26.4 guest as well, whose desktop was reached only on the manually
 configured VM below.
 `system-featureflags-exp-visionos_legacy_uxm` is a separate diagnostic trial:

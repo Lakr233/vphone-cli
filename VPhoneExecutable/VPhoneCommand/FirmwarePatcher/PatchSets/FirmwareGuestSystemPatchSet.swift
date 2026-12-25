@@ -265,10 +265,6 @@ public enum FirmwareGuestSystemPatchSet {
     ]
 
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
-    private static let visionOSDisplayServices = VPhonePatchApplicability(
-        iOSBase: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
-        cloudOS: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
-    )
 
     /// The bases where short-circuiting `checkTrustAndAuthorization` in the
     /// shared cache is survivable.
@@ -377,16 +373,14 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: visionOSMigrationProgress,
                 title: "visionOS windowless migration progress",
-                summary: "Runs the native migration jobs without constructing their Metal progress window. Applies only to the reviewed 27.2.1 executable and keeps migration state and results under the native migrator's control.",
+                summary: "Runs the native migration jobs without constructing their Metal progress window. The migrator's own two messages about that window name the branch; migration state and results stay under its control.",
                 target: .guestExecutable(path: visionOSMigrationProgressPath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSFramePacing,
                 title: "visionOS virtual display frame pacing",
-                summary: "Corrects V201's late-vsync rounding so the native 60 Hz compositor does not skip another whole period after each synchronous present. Preserves its display clock, rendering, frame submission and native signature metadata. Experimental visionOS26.4/26.4 research only, independently reversible and off by default.",
+                summary: "Corrects V201's late-vsync rounding so the native 60 Hz compositor does not skip another whole period after each synchronous present. Preserves its display clock, rendering, frame submission and native signature metadata. A wakeboardd that divides whole periods needs nothing and is left alone. Experimental, independently reversible and off by default.",
                 target: .guestExecutable(path: visionOSFramePacingPath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: bluetoothHCITransport,
@@ -398,85 +392,68 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: visionOSEnvironments,
                 title: "visionOS native environments on VM",
-                summary: "Enables only RealityEnvironment's native ShowEnvironmentsOnSimulator feature flag so ordinary environment assets are not marked unavailable solely because the headset is virtual. Journals and restores the original Enabled Boolean or absence while retaining other feature fields. Does not supply assets or certify background rendering; experimental visionOS26.4 research only.",
+                summary: "Enables only RealityEnvironment's native ShowEnvironmentsOnSimulator feature flag so ordinary environment assets are not marked unavailable solely because the headset is virtual. Journals and restores the original Enabled Boolean or absence while retaining other feature fields. Does not supply assets or certify background rendering; experimental visionOS research only.",
                 target: .guestFile(path: visionOSEnvironmentsPath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSSkipBuddy,
                 title: "visionOS desktop preferences",
                 summary: "Installs a System policy for a one-shot UID 501 helper that sets two native preferences on Data at boot: ForceNoBuddy, which skips the headset setup a VM cannot draw, and the headset camera plug-in in userexperiencemanagerd's PluginDenyList. SurfBoard shows its Home View only with both. Does not alter activation or account data and does not mark enrollment complete. Journals and restores only these keys.",
                 target: .guestFile(path: visionOSSkipBuddyMarker),
-                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSEnvironmentIPC,
                 title: "visionOS environment service lookup",
-                summary: "Enables only RealityEnvironment's observed lookup of com.apple.surfboard.environmentservice in the scoped launchd adapter, avoiding its nil-endpoint startup crash. Requires the UXM IPC adapter plus its independent root-owned marker, exact native app path/signing identity and validated audit token. Retains the native service's command checks; experimental visionOS26.4 research only.",
+                summary: "Enables only RealityEnvironment's observed lookup of com.apple.surfboard.environmentservice in the scoped launchd adapter, avoiding its nil-endpoint startup crash. Requires the UXM IPC adapter plus its independent root-owned marker, exact native app path/signing identity and validated audit token. Retains the native service's command checks; experimental visionOS research only.",
                 target: .guestFile(path: visionOSEnvironmentIPCMarker),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSWakeboardSystemIPC,
                 title: "visionOS wakeboard system lookup",
-                summary: "Enables only backboardd's observed lookup of the native com.apple.wakeboardd.system endpoint in the scoped launchd adapter. Requires the UXM IPC adapter plus its independent root-owned marker, exact caller path/signing identity and validated audit token. Retains wakeboardd's per-command entitlement checks; experimental visionOS26.4 research, native Home and Settings were observed in the documented manually configured VM.",
+                summary: "Enables only backboardd's observed lookup of the native com.apple.wakeboardd.system endpoint in the scoped launchd adapter. Requires the UXM IPC adapter plus its independent root-owned marker, exact caller path/signing identity and validated audit token. Retains wakeboardd's per-command entitlement checks; experimental visionOS research, native Home and Settings were observed in the documented manually configured VM.",
                 target: .guestFile(path: visionOSWakeboardSystemIPCMarker),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSHMDPresentableIPC,
                 title: "visionOS HMD presentable lookup",
-                summary: "Enables only backboardd's observed lookup of com.apple.wakeboard.hmdpresentable.owner in the scoped launchd adapter. Requires the UXM IPC adapter plus its independent root-owned marker, exact caller path/signing identity and validated audit token. Experimental visionOS research on the reviewed OS pairs.",
+                summary: "Enables only backboardd's observed lookup of com.apple.wakeboard.hmdpresentable.owner in the scoped launchd adapter. Requires the UXM IPC adapter plus its independent root-owned marker, exact caller path/signing identity and validated audit token. Experimental visionOS research.",
                 target: .guestFile(path: visionOSHMDPresentableIPCMarker),
-                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSHMDSystemSetterIPC,
                 title: "visionOS HMD system setter lookup",
                 summary: "Enables only backboardd's native lookup of com.apple.wakeboard.hmdsystemsetter in the scoped launchd adapter. Requires the UXM IPC adapter plus its independent root-owned marker, exact caller path/signing identity and validated audit token. Selected from the native RS call chain and exercised in the documented UI checkpoint.",
                 target: .guestFile(path: visionOSHMDSystemSetterIPCMarker),
-                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSHMDPropertiesIPC,
                 title: "visionOS HMD properties lookup",
-                summary: "Enables only backboardd's observed lookup of com.apple.wakeboard.hmdproperties in the scoped launchd adapter. Requires the UXM IPC adapter plus both root-owned markers, exact caller path/signing identity and validated audit token. Experimental visionOS research on the reviewed OS pairs.",
+                summary: "Enables only backboardd's observed lookup of com.apple.wakeboard.hmdproperties in the scoped launchd adapter. Requires the UXM IPC adapter plus both root-owned markers, exact caller path/signing identity and validated audit token. Experimental visionOS research.",
                 target: .guestFile(path: visionOSHMDPropertiesIPCMarker),
-                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSUXMIPC,
                 title: "visionOS UXM service lookups",
-                summary: "Loads a scoped launchd adapter for the PCC sandbox's missing UXM/Polaris service rules. Requires exact caller path, signing identity, audit token and root-owned marker; permits only the two observed native service lookups and forwards other checks unchanged. Experimental visionOS research on the reviewed OS pairs.",
+                summary: "Loads a scoped launchd adapter for the PCC sandbox's missing UXM/Polaris service rules. Requires exact caller path, signing identity, audit token and root-owned marker; permits only the two observed native service lookups and forwards other checks unchanged. Experimental visionOS research.",
                 target: .guestExecutable(path: "/sbin/launchd"),
-                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSVirtualProduct,
                 title: "visionOS virtual display product",
-                summary: "Replaces only the generic virtual iPhone product token with visionOS's native virtual V201 token, selecting wakeboardd's IOMobileFramebuffer display path. Keeps RealityDevice14,1 identity and paravirtual hardware; experimental and reversible through the Preboot repair backup.",
+                summary: "Replaces only the generic virtual iPhone product token with a virtual product of visionOS that wakeboardd shows on an IOMobileFramebuffer display. Both are read from the guest: MobileGestalt's product table and wakeboardd's choice of display. Keeps RealityDevice14,1 identity and paravirtual hardware; experimental and reversible through the Preboot repair backup.",
                 target: .prebootDeviceTree,
-                applicability: VPhonePatchApplicability(
-                    iOSBase: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
-                    cloudOS: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
-                ),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSLegacyUXM,
                 title: "visionOS legacy UXM transport",
                 summary: "Diagnostic trial selecting BoundaryManagerLegacy by disabling UXMSharedMemoryBlackboard and UXMShim. Native ClientSession users abort in this mode, so it is incompatible with the full interface. Journals and restores only Enabled and DevelopmentPhase fields; keep off for normal UI experiments.",
                 target: .guestFile(path: "/System/Library/FeatureFlags/Domain/UserExperienceManagerFeatures.plist"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSNonfatalServices,
                 title: "visionOS headless service exits",
                 summary: "Reversibly removes panic-on-crash policies from four headset service jobs while retaining their launch configuration. Headless visionOS research only; does not supply missing hardware or repair the services.",
                 target: .guestFile(path: "/System/Library/xpc/launchd.plist"),
-                applicability: VPhonePatchApplicability(iOSBase: .oneOf([
-                    .release(major: 26, minor: 4),
-                    .release(major: 27, minor: 2),
-                ])),
             ),
             VPhonePatchDeclaration(
                 identifier: homePodCryptexClass,

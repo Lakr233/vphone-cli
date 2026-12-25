@@ -569,21 +569,33 @@ public enum CustomFirmwarePostRestoreDeviceTree {
                 change.before == nil ? 40 : 0)
     }
 
-    /// Native 23O247 MobileGestalt table entry 0x90532c43 is virtual (flags=1),
-    /// and wakeboardd maps it to its existing V201HMD/IOMobileFramebuffer path.
-    /// The generic vphone token instead resolves to 0xe474c033, which that
-    /// daemon rejects. Keep the native board name and all hardware properties.
-    public static let visionOSVirtualProductID = Data(base64Encoded: "Z/7NpsIWJyzM76tqwMpW0t8Ep6E=")!
-
     @discardableResult
-    public static func presentVisionOSVirtualProduct(at url: URL, dryRun: Bool = false, verbose: Bool = true) throws -> Outcome {
+    public static func presentVisionOSVirtualProduct(
+        _ product: Data, at url: URL, dryRun: Bool = false, verbose: Bool = true,
+    ) throws -> Outcome {
         try rewrite(at: url, dryRun: dryRun, verbose: verbose) { blob in
-            let (newBlob, changes) = try withVisionOSVirtualProduct(blob)
+            let (newBlob, changes) = try withVisionOSVirtualProduct(blob, product: product)
             return (newBlob, changes, blob.count)
         }
     }
 
-    public static func withVisionOSVirtualProduct(_ blob: Data) throws -> (Data, [Change]) {
+    /// The `/product/product-id` a visionOS tree presents now, unless it is the
+    /// generic virtual machine's. An update of the boot images reads no system
+    /// volume and keeps the product the install chose.
+    public static func visionOSProduct(in image: Data) throws -> Data? {
+        let root = try parseTree(openDeviceTree(image, path: "devicetree.img4").blob, label: "visionOS DT")
+        let products = root.children.filter { nodeName($0) == "product" }
+        let generic = CustomFirmwareVisionOSVirtualProduct.virtualMachineProductID
+        guard products.count == 1, let value = products.first?.properties.first(where: { $0.name == "product-id" })?.value,
+              value.count == generic.count, value != generic
+        else { return nil }
+        return value
+    }
+
+    /// `blob` with the generic virtual machine's product replaced by `product`,
+    /// which ``CustomFirmwareVisionOSVirtualProduct`` read from the guest. The
+    /// board name and every hardware property stay.
+    public static func withVisionOSVirtualProduct(_ blob: Data, product identifier: Data) throws -> (Data, [Change]) {
         let root = try parseTree(blob, label: "visionOS DT")
         let models = root.properties.filter { $0.name == "model" }
         guard models.count == 1, let model = models.first, model.flags == 0,
@@ -593,14 +605,17 @@ public enum CustomFirmwarePostRestoreDeviceTree {
             throw PatcherError.invalidFormat("visionOS virtual product requires RealityDevice14,1 and one product node")
         }
         let properties = product.properties.filter { $0.name == "product-id" }
-        let generic = Data(base64Encoded: "UT13EFwE1E/xcpFIvIZC6UYOjpc=")!
-        guard properties.count == 1, let value = properties.first, value.flags == 0,
-              value.value == generic || value.value == visionOSVirtualProductID else {
-            throw PatcherError.invalidFormat("visionOS virtual product requires the concrete known VM product token")
+        let generic = CustomFirmwareVisionOSVirtualProduct.virtualMachineProductID
+        guard identifier.count == generic.count, identifier != generic else {
+            throw PatcherError.invalidFormat("visionOS virtual product identifier")
         }
-        guard value.value != visionOSVirtualProductID else { return (blob, []) }
+        guard properties.count == 1, let value = properties.first, value.flags == 0,
+              value.value == generic || value.value == identifier else {
+            throw PatcherError.invalidFormat("visionOS virtual product requires the virtual machine's own product token")
+        }
+        guard value.value != identifier else { return (blob, []) }
         let before = value.value
-        value.value = visionOSVirtualProductID
+        value.value = identifier
         let output = serializeNode(root)
         guard output.count == blob.count else {
             throw PatcherError.patchVerificationFailed("visionOS virtual product changed device-tree size")

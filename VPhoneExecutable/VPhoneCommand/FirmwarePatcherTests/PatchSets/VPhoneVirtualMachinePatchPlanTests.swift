@@ -149,4 +149,62 @@ struct VPhoneVirtualMachinePatchPlanTests {
             #expect(fullPlan.enabledPatches == patches)
         }
     }
+
+    // MARK: - Patches for other releases
+
+    /// A visionOS 27.3.1 machine lost a patch its preset selects, since the
+    /// declaration named 26.4 and 27.2, and the install said the preset had
+    /// left it off.
+    @Test func aSelectedGuestPatchForAnotherReleaseSaysSo() throws {
+        let patch = FirmwareGuestSystemPatchSet.ios17Wallpaper
+        let base = VPhoneVersion("27.3.1"), cloud = VPhoneVersion("27.2")
+        func plan() throws -> Plan {
+            try Plan(plan: VPhonePatchPlan.resolve(
+                preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: base, cloudOS: cloud,
+            ), iOSBase: base, cloudOS: cloud)
+        }
+        var selected = try plan()
+        #expect(!selected.isEnabled(patch) && selected.otherReleasePatches.contains(patch))
+        // The patches of that list stay off for good; this one does not.
+        #expect(!selected.notApplicablePatches.contains(patch) && !selected.selectedPatches.contains(patch))
+        let reason = "not for iOS 27.3.1 on cloudOS 27.2: declared for iOS 17.7, cloudOS 26.1"
+        #expect(selected.reasonOff(patch) == reason)
+
+        let encoder = PropertyListEncoder()
+        #expect(try PropertyListDecoder().decode(Plan.self, from: encoder.encode(selected)) == selected)
+
+        // The current choice decides, both ways, also for a plan written
+        // before there was such a list.
+        let standard = FirmwarePatchSetCatalog.standardPreset
+        let followed1 = selected.followGuestSelection(preset: standard, blocked: [patch], allowed: [])
+        #expect(followed1)
+        #expect(selected.reasonOff(patch) == "off in preset standard")
+        var old = try PropertyListDecoder().decode(Plan.self, from: PropertyListSerialization.data(fromPropertyList: [
+            "Preset": "standard", "EnabledPatches": [String](), "IOSBaseVersion": "27.3.1", "CloudOSVersion": "27.2",
+        ] as [String: Any], format: .binary, options: 0))
+        #expect(old.otherReleasePatches.isEmpty && old.reasonOff(patch) == "off in preset standard")
+        let followed2 = old.followGuestSelection(preset: standard, blocked: [], allowed: [])
+        #expect(followed2)
+        #expect(old.reasonOff(patch) == reason)
+    }
+
+    /// The list is not a decision about the machine: once a bundle declares the
+    /// patch for its release, the next update applies it.
+    @Test func aPatchForAnotherReleaseComesBackWhenItsDeclarationChanges() throws {
+        let patch = FirmwareGuestSystemPatchSet.visionOSNonfatalServices
+        var recorded = try PropertyListDecoder().decode(Plan.self, from: PropertyListSerialization.data(fromPropertyList: [
+            "Preset": "visionos", "EnabledPatches": [String](), "OtherReleasePatches": [patch],
+            "IOSBaseVersion": "27.3.1", "CloudOSVersion": "27.2",
+        ] as [String: Any], format: .binary, options: 0))
+        let followed3 = recorded.followGuestSelection(preset: FirmwarePatchSetCatalog.visionOSPreset, blocked: [], allowed: [])
+        #expect(followed3)
+        #expect(recorded.isEnabled(patch) && !recorded.otherReleasePatches.contains(patch))
+
+        var kept = recorded
+        kept.notApplicablePatches = [patch]
+        let followed4 = kept.followGuestSelection(preset: FirmwarePatchSetCatalog.visionOSPreset, blocked: [], allowed: [])
+        #expect(followed4)
+        #expect(!kept.isEnabled(patch) && kept.reasonOff(patch) == "not needed by this guest")
+    }
 }
