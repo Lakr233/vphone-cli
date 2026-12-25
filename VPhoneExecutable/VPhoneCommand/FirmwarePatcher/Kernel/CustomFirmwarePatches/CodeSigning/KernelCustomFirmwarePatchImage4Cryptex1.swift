@@ -121,6 +121,7 @@ extension KernelCustomFirmwarePatcher {
 
         if vma2Tag == Self.c1maTag, dfuTag == Self.c1mdTag {
             log("  [*] AppleImage4 already uses unified c1ma/c1md VMA2 tags; skipping")
+            patchesInPlace.insert(FirmwareKernelCustomFirmwarePatchSet.image4Cryptex1VMA2)
             return false
         }
 

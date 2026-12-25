@@ -651,6 +651,7 @@ public struct VPhoneVirtualMachineCreator {
             )
         }
         print("[fw patch] applied \(records.count) CFW patches (preset \(presetIdentifier))")
+        FirmwarePatchMiss.summary(pipeline.misses).map { print($0) }
     }
 
     // MARK: - restore phase

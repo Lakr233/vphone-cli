@@ -10,15 +10,17 @@ import Testing
 import VPhoneCoreKit
 import VPhonePatchKit
 
-/// A kernel patcher that writes `written` and finds `inPlace` already done.
+/// A kernel patcher that writes `written`, finds `inPlace` already done and does
+/// not look for `untried`.
 private final class RecordingKernelPatcher: KernelPatcherBase, BufferedPatcher {
     let component = "kernelcache"
     private let written: Set<String>
 
-    init(written: Set<String>, inPlace: Set<String> = []) {
+    init(written: Set<String>, inPlace: Set<String> = [], untried: Set<String> = []) {
         self.written = written
         super.init(data: Data(count: 4), verbose: false)
         patchesInPlace = inPlace
+        patchesUntriedByVersion = untried
     }
 
     func findAll() throws -> [PatchRecord] {
@@ -39,17 +41,17 @@ private final class RecordingKernelPatcher: KernelPatcherBase, BufferedPatcher {
 @Suite("Kernel patches without a place")
 struct FirmwarePipelineUnplacedPatchesTests {
     private static let promotion = FirmwarePatchSetCatalog.proMotionPatch
-    private static let regionSize = "kernel-boot-shared_region_size"
+    private static let regionSize = FirmwareKernelCustomFirmwarePatchSet.sharedRegionSize
     private static let iOSBase = VPhoneVersion("27.3")
 
     /// A standard VM's pipeline and plan, once every selected kernel patch but
-    /// `missed` wrote a record.
+    /// `missed` wrote a record. `error` is what the run ended with.
     private func patched(
         cloudOS: String = "27.2",
         missed: Set<String> = [Self.promotion],
         inPlace: Set<String> = [],
-        component: String = "kernelcache",
-    ) throws -> (pipeline: FirmwarePipeline, plan: VPhonePatchPlan) {
+        untried: Set<String> = [],
+    ) throws -> (pipeline: FirmwarePipeline, plan: VPhonePatchPlan, error: (any Error)?) {
         let pipeline = FirmwarePipeline(
             vmDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
             variant: .jb, verbose: false, preset: FirmwarePatchSetCatalog.standardPreset,
@@ -57,44 +59,55 @@ struct FirmwarePipelineUnplacedPatchesTests {
         let plan = try #require(try pipeline.resolveKernelPlan(iOSBase: Self.iOSBase, cloudOS: VPhoneVersion(cloudOS)))
         #expect(plan.enabled.isSuperset(of: missed))
         let (_, records) = try pipeline.patchData(
-            Data(count: 4), componentName: component,
-            patcherFactories: [{ _, _ in RecordingKernelPatcher(written: plan.enabled.subtracting(missed), inPlace: inPlace) }],
+            Data(count: 4), componentName: "kernelcache",
+            patcherFactories: [{ _, _ in
+                RecordingKernelPatcher(written: plan.enabled.subtracting(missed), inPlace: inPlace, untried: untried)
+            }],
         )
-        pipeline.noteUnplacedPatches(component: component, records: records, plan: plan)
-        return (pipeline, plan)
+        do {
+            try pipeline.judgePatches(of: [.kernelcache], records: records, plan: plan)
+            return (pipeline, plan, nil)
+        } catch {
+            return (pipeline, plan, error)
+        }
     }
 
-    @Test func `a patch without a record is neither installed nor pending`() throws {
-        let (pipeline, plan) = try patched()
+    @Test func `a patch without a record is missed, neither installed nor pending`() throws {
+        let (pipeline, plan, error) = try patched()
+        #expect(error == nil)
         #expect(pipeline.unplacedPatches == [Self.promotion])
         let live = pipeline.liveKernelPatches(mixed: true)
         #expect(!live.contains(Self.promotion))
 
         let declarations = FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }
-        func state(applied: Set<String>, notApplicable: Set<String>) throws -> FirmwarePatchDrift.PatchState {
+        func state(applied: Set<String>, missed: Set<String>) throws -> FirmwarePatchDrift.PatchState {
             try #require(FirmwarePatchDrift.states(
                 declarations: declarations,
                 wanted: plan.enabled,
                 planned: plan.enabled,
                 applied: ["kernelcache": applied],
-                notApplicable: notApplicable,
+                missed: missed,
                 part: { _ in "kernelcache" },
             ).first { $0.identifier == Self.promotion })
         }
-        let recorded = try state(applied: live, notApplicable: pipeline.unplacedPatches)
+        let recorded = try state(applied: live, missed: pipeline.unplacedPatches)
         #expect(recorded.applied == false)
-        #expect(recorded.notApplicable)
+        #expect(recorded.missed)
+        #expect(!recorded.notApplicable)
         #expect(recorded.isPending == false)
         // One that is missing for any other reason still counts.
-        #expect(try state(applied: live, notApplicable: []).isPending == true)
+        #expect(try state(applied: live, missed: []).isPending == true)
     }
 
     /// `cfw install` refuses a cache over 6 GiB without this name in the
     /// receipt. A 27 kernel has the wider region itself and is not patched.
     @Test(arguments: [("26.4", false), ("27.0", true), ("27.2", true)])
     func `the region size counts on a kernel that has it`(cloudOS: String, counts: Bool) throws {
-        let (pipeline, plan) = try patched(cloudOS: cloudOS, missed: [Self.regionSize])
+        let (pipeline, plan, error) = try patched(
+            cloudOS: cloudOS, missed: [Self.regionSize], untried: counts ? KernelCustomFirmwarePatcher.legacyKernelPatches : [],
+        )
         #expect(pipeline.unplacedPatches == (counts ? [] : [Self.regionSize]))
+        #expect((error == nil) == counts)
         #expect(pipeline.liveKernelPatches(mixed: false).contains(Self.regionSize) == counts)
         // The restore writes its receipt from the plan.
         let written = VPhoneVirtualMachinePatchPlan(
@@ -106,11 +119,23 @@ struct FirmwarePipelineUnplacedPatchesTests {
     @Test func `a patch that finds its change already made counts`() throws {
         let shared: Set = ["kernel-boot-post_validation_unsigned", "kernel-boot-bsd_init_auth"]
         #expect(try patched(missed: shared, inPlace: shared).pipeline.unplacedPatches.isEmpty)
-        #expect(try patched(missed: shared).pipeline.unplacedPatches == shared)
+        let missed = try patched(missed: shared)
+        #expect(missed.pipeline.unplacedPatches == shared)
+        #expect(missed.error != nil)
+    }
+
+    /// The comparison that kept the patcher from looking is no fault of a finder.
+    @Test func `a patch a version keeps out is not missed`() throws {
+        let legacy = KernelCustomFirmwarePatcher.legacyKernelPatches
+            .subtracting([FirmwareKernelCustomFirmwarePatchSet.image4Cryptex1VMA2])
+        let (pipeline, plan, error) = try patched(missed: legacy, untried: legacy)
+        #expect(error == nil)
+        #expect(pipeline.unplacedPatches.isEmpty)
+        #expect(pipeline.notApplicablePatches.isSuperset(of: legacy.intersection(plan.enabled).subtracting([Self.regionSize])))
     }
 
     @Test func `the plan keeps the patch enabled for releases that do not know the list`() throws {
-        let (pipeline, plan) = try patched()
+        let (pipeline, plan, _) = try patched()
         let written = VPhoneVirtualMachinePatchPlan(
             plan: plan, iOSBase: Self.iOSBase, cloudOS: VPhoneVersion("27.2"), unplacedPatches: pipeline.unplacedPatches,
         )
@@ -126,9 +151,5 @@ struct FirmwarePipelineUnplacedPatchesTests {
         #expect(old.removeValue(forKey: "UnplacedPatches") != nil)
         let data = try PropertyListSerialization.data(fromPropertyList: old, format: .xml, options: 0)
         #expect(try PropertyListDecoder().decode(VPhoneVirtualMachinePatchPlan.self, from: data).placedPatches == plan.enabled)
-    }
-
-    @Test func `only the kernelcache is looked at`() throws {
-        #expect(try patched(component: "TXM").pipeline.unplacedPatches.isEmpty)
     }
 }

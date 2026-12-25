@@ -26,7 +26,7 @@ import VPhoneCoreKit
 import VPhonePatchKit
 
 /// Patcher for the Filesystem payload.
-public final class CryptexFilesystemPatcher: BufferedPatcher {
+public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReporting {
     public let component = "Filesystem"
     public let restoreDir: URL
     public let verbose: Bool
@@ -94,6 +94,19 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         case FirmwareRestoreImagePatchSet.internalReleaseType: guestFamily == .iPhone || guestFamily == .iPad
         default: true
         }
+    }
+
+    /// The steps this guest has no use for. A step that finds nothing to
+    /// change throws, so there is no other silent outcome here.
+    var patchesNotNeeded: [String: String] {
+        Dictionary(uniqueKeysWithValues: Self.steps.map(\.identifier)
+            .filter { $0 != FirmwareRestoreImagePatchSet.surfaceCompression && !applies($0) }
+            .map { ($0, "the guest is a \(guestFamily.rawValue)") })
+    }
+
+    var patchesUntriedByVersion: Set<String> {
+        let step = FirmwareRestoreImagePatchSet.surfaceCompression
+        return applies(step) ? [] : [step]
     }
 
     /// One record per step the gate lets through. The merge itself is the

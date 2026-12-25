@@ -30,6 +30,8 @@ extension KernelCustomFirmwarePatcher {
         var seenFuncs = Set<Int>()
         var hits: [Int] = []
         var alreadyPatched: [Int] = []
+        // `cmp w0, #1 ; b.ne`: only SHA-1 is refused.
+        var refusesOnlySHA1: [Int] = []
 
         for (adrpOff, _) in refs {
             guard let callerStart = findFunctionStart(adrpOff),
@@ -74,7 +76,9 @@ extension KernelCustomFirmwarePatcher {
                     // before this runs, so the immediate is already gone by
                     // then and searching only for one finds nothing at all.
                     let isAlreadyPatched = op1.type == .register && op1.reg == .w(0)
-                    guard isImmediate || isAlreadyPatched else { continue }
+                    // CS_HASHTYPE_SHA1
+                    let isSHA1Gate = op1.type == .immediate && op1.imm == 1
+                    guard isImmediate || isAlreadyPatched || isSHA1Gate else { continue }
 
                     // Must be preceded by a BL within 3 instructions.
                     var hasBlBefore = false
@@ -87,6 +91,8 @@ extension KernelCustomFirmwarePatcher {
                     guard hasBlBefore else { continue }
                     if isAlreadyPatched {
                         alreadyPatched.append(off)
+                    } else if isSHA1Gate {
+                        refusesOnlySHA1.append(off)
                     } else {
                         hits.append(off)
                     }
@@ -102,6 +108,13 @@ extension KernelCustomFirmwarePatcher {
             log("  [=] already cmp w0,w0 at \(String(format: "0x%X", off)) (base postValidation "
                 + "patch owns this site); nothing to patch")
             patchesInPlace.insert("kernel-boot-post_validation_unsigned")
+            return true
+        }
+
+        if uniqueHits.isEmpty, uniqueAlready.isEmpty, let off = refusesOnlySHA1.first {
+            log("  [=] the hash type gate at \(String(format: "0x%X", off)) refuses only SHA-1; nothing to patch")
+            patchesNotNeeded["kernel-boot-post_validation_unsigned"] =
+                "AMFI's hash type gate refuses only SHA-1 here, not everything but SHA-256"
             return true
         }
 

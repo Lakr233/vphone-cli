@@ -119,6 +119,7 @@ struct FirmwarePatchDriftTests {
         planned: Set<String>?,
         applied: [String: Set<String>]?,
         notApplicable: Set<String> = [],
+        missed: Set<String> = [],
         standIns: [String: String] = [:],
     ) -> [String: FirmwarePatchDrift.PatchState] {
         let list = FirmwarePatchDrift.states(
@@ -127,6 +128,7 @@ struct FirmwarePatchDriftTests {
             planned: planned,
             applied: applied,
             notApplicable: notApplicable,
+            missed: missed,
             standIns: standIns,
             part: part,
         )
@@ -191,6 +193,20 @@ struct FirmwarePatchDriftTests {
         // With no Guest part recorded, the plan still decides.
         let unknown = states(wanted: ["dt"], planned: [], applied: [:], notApplicable: ["dt"])
         #expect(unknown["dt"]?.isPending == true)
+    }
+
+    @Test
+    func `A missed patch is neither pending nor not applicable, until it is applied or turned off`() {
+        let missed = states(wanted: ["dt"], planned: ["dt"], applied: ["Guest": []], missed: ["dt"])
+        #expect(missed["dt"]?.missed == true)
+        #expect(missed["dt"]?.notApplicable == false)
+        #expect(missed["dt"]?.isPending == false)
+        #expect(missed["dt"]?.applied == false)
+        let live = states(wanted: ["dt"], planned: ["dt"], applied: ["Guest": ["dt"]], missed: ["dt"])
+        #expect(live["dt"]?.missed == false)
+        let off = states(wanted: [], planned: ["dt"], applied: ["Guest": []], missed: ["dt"])
+        #expect(off["dt"]?.missed == false)
+        #expect(off["dt"]?.isPending == false)
     }
 
     @Test

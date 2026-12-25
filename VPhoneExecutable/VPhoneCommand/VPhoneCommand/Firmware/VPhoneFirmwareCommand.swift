@@ -452,6 +452,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
 
         print("[fw patch] applied \(records.count) CFW patches"
             + " (preset \(selection.presetIdentifier))")
+        FirmwarePatchMiss.summary(pipeline.misses).map { print($0) }
     }
 }
 
