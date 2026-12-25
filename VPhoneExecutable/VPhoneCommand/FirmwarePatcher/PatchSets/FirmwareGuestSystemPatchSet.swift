@@ -182,6 +182,20 @@ public enum FirmwareGuestSystemPatchSet {
     public static let arm64eX1OptionalImages =
         arm64eX1DebugImages + arm64eX1FilterImages + arm64eX1AccessibilityImages + arm64eX1ForkingPrograms
 
+    /// Folders whose plug-ins the system loads into its own services and into
+    /// apps. Which of them are standalone X1 images changes with every release,
+    /// so each folder has one patch for every X1 image without a patch above.
+    public static let arm64eX1PlugInFolders: [(identifier: String, folder: String)] = [
+        ("system-accessibilitybundles-cfw-arm64e_x1", "System/Library/AccessibilityBundles"),
+        ("system-coreimagefilters-cfw-arm64e_x1", "System/Library/CoreImage"),
+    ]
+
+    /// The patch of the folder that holds an image without a patch of its own.
+    static func arm64eX1PlugInPatch(forImage path: String) -> String? {
+        guard !arm64eX1OptionalImages.contains(where: { $0.path == path }) else { return nil }
+        return arm64eX1PlugInFolders.first { path.hasPrefix($0.folder + "/") }?.identifier
+    }
+
     /// Userspace ARM64E_X1 static lowering patches. On a host that executes
     /// FEAT_PAuth_LR and FEAT_CPA natively (matching `vp_probe_native_x1` in
     /// `VPhoneX1Exception.c`), PID 1 installs no runtime X1 trap handler and
@@ -194,7 +208,7 @@ public enum FirmwareGuestSystemPatchSet {
         arm64eX1LaunchdBootstrap,
         arm64eX1FsckBootstrap,
         arm64eX1MountBootstrap,
-    ] + arm64eX1OptionalImages.map(\.identifier))
+    ] + arm64eX1OptionalImages.map(\.identifier) + arm64eX1PlugInFolders.map(\.identifier))
 
     public static let paravirtGPUIndexOffset = "system-paravirt_gpu-cfw-heap_index_offset"
     public static let paravirtGPUPrimitiveRestart = "system-paravirt_gpu-cfw-primitive_restart"
@@ -880,7 +894,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: "system-launchd-boot-jetsam_panic_guard_bypass",
                 title: "launchd jetsam panic guard",
-                summary: "Stops launchd panicking when jetsam reaps a process the VM needs.",
+                summary: "Lets launchd pass over a jetsam property overlay, such as the one of a Developer disk image, when it has loaded no limits for that category. launchd otherwise ends itself, and the guest panics.",
                 target: .guestExecutable(path: "/sbin/launchd"),
                 bootEssential: true,
             ),
@@ -1463,6 +1477,13 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
                 summary: "Lowers unsupported X1 instructions in this standalone accessibility plug-in before UIKit loads it into an app. Missing images and images needing no conversion keep their original bytes and signature.",
                 target: .guestFile(path: "/" + image.path),
+            )
+        } + arm64eX1PlugInFolders.map { folder in
+            VPhonePatchDeclaration(
+                identifier: folder.identifier,
+                title: "Other X1 plug-ins in \((folder.folder as NSString).lastPathComponent)",
+                summary: "Lowers unsupported X1 instructions in every other plug-in of this folder that this system ships as an X1 image outside the shared cache. A plug-in that cannot be lowered completely is left as it was and named in the result.",
+                target: .guestFile(path: "/" + folder.folder),
             )
         } + arm64eX1ForkingPrograms.map { image in
             VPhonePatchDeclaration(

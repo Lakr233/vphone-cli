@@ -347,6 +347,7 @@ public enum FirmwarePatchSetCatalog {
         "system-virtualaudio-cfw-speaker_route_throws",
         "system-virtualaudio-cfw-volume_mode_precondition",
     ]).union(FirmwareGuestSystemPatchSet.arm64eX1OptionalImages.map(\.identifier))
+        .union(FirmwareGuestSystemPatchSet.arm64eX1PlugInFolders.map(\.identifier))
 
     /// The iOS 27 shared-cache patches a 27 userland needs on the 26.4 kernel,
     /// the display swap through the kernel among them. The Apple TV 4K keeps
