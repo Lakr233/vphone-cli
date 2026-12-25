@@ -24,7 +24,7 @@ Clones and exports leave out the pairing with lockdown tools such as `ideviceins
 
 A `--new-identity` copy:
 
-- clears its fixed IPv4 address, port forwards and a hand-chosen mDNS name, since they would collide with the original's. An mDNS name that `--mdns on` derived from the original's name follows the new name, as on rename. Set new ones with `vm config` if you need them.
+- clears its fixed IPv4 address, port forwards, [host link](../networking/host-link.md) and a hand-chosen mDNS name, since they would collide with the original's. An mDNS name that `--mdns on` derived from the original's name follows the new name, as on rename. Set new ones with `vm config` if you need them.
 - keeps the original's data, apps and settings; no restore is needed.
 - starts with an empty NVRAM. A Developer Mode change that waits for the original's next restart is not carried over.
 - shares its disk blocks with the original on APFS and holds only what it changes, about 0.35 GB after its first boots, although `du` and Finder report the full size for each.

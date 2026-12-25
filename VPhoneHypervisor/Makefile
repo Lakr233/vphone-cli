@@ -30,7 +30,7 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
               vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_pair.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
-              vphone_hv_usb_ip.c vphone_hv_usb_export.c vphone_hv_unix.c
+              vphone_hv_usb_ip.c vphone_hv_usb_export.c vphone_hv_unix.c vphone_hv_host_link.c
 LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_display.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
@@ -41,7 +41,7 @@ HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vp
               vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
-              vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_usb_ip.h vphone_hv_embed.h \
+              vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_usb_ip.h vphone_hv_embed.h vphone_hv_host_link.h \
               vphone_hv_unix.h \
               vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h \
               vphone_hv_blkio_nbd_internal.h
@@ -53,7 +53,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-owed-flush-model test-tlbi-stub test-saved-gfni test-cssc test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio test-usb test-usb-ip blkbench bench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-owed-flush-model test-tlbi-stub test-saved-gfni test-cssc test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio test-usb test-usb-ip test-host-link blkbench bench
 
 all: $(LIB) $(TARGET)
 
@@ -225,6 +225,12 @@ test-usb-ip:
 	$(CC) -Wall -Wextra -Werror -fsanitize=thread -g -O1 -std=c11 -fno-common $(ARCHFLAGS) \
 		-DVPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS=500 Tests/UsbExportTests.c $(USB_SRCS) -lpthread -o $(OUT)/UsbExportTests-tsan
 	@$(OUT)/UsbExportTests-tsan
+
+test-host-link:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/HostLinkTests.c $(USB_SRCS) -lpthread -o $(OUT)/HostLinkTests
+	@$(OUT)/HostLinkTests
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \

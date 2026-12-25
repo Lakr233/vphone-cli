@@ -95,6 +95,13 @@ typedef struct vphone_hv_config {
     bool     external_disk_snapshot;
     uint32_t screen_refresh_hz; /* Rate of the display mode, which the guest draws at (0 = 60) */
     const char *shader_cache_path; /* Optional host cache directory for ParavirtualizedGraphics (NULL = disabled) */
+    /* The Mac's own port on the guest network (vphone_hv_host_link.h): 0 = none, else the TCP port on
+     * 127.0.0.1 a USB/IP client plugs the adapter in from. Addresses in host byte order; macOS gets
+     * host_link_mac_address by DHCP, from host_link_server_address (the gateway). Needs net_fd. */
+    uint16_t host_link_port;
+    uint32_t host_link_mac_address;
+    uint32_t host_link_server_address;
+    uint8_t  host_link_prefix_length;
 } vphone_hv_config_t;
 
 /* Lifecycle */

@@ -4,6 +4,7 @@
 #include "vphone_hv_avp_accel.h"
 #include "vphone_hv_embed.h"
 #include "vphone_hv_gdb.h"
+#include "vphone_hv_host_link.h"
 #include "vphone_hv_periph.h"
 #include "vphone_hv_qos.h"
 #include "vphone_hv_ui.h"
@@ -123,6 +124,7 @@ void *vphone_hv_ram_map(void *addr, size_t len, uint64_t off);
 /* Allocates guest DRAM and, on a snapshot load, reads ram.base into it. NULL with the reason in err_buf. */
 uint8_t *vphone_hv_alloc_ram(uint64_t size, char *err_buf, size_t err_cap);
 extern uint8_t vphone_hv_g_mac[6];
+extern vphone_host_link_config_t vphone_hv_g_host_link;
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_g_refresh_hz;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;
 extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;

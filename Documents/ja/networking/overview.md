@@ -78,4 +78,5 @@ Launchpad 経由では `vphone-launchpad-cli exec --bundle <version> vm network 
 - [トンネルモード](tunnel.md)：SOCKS5 プロキシを経由するゲストの接続
 - [MAC アドレスと IP アドレス](addresses.md)：保存された MAC と固定アドレス
 - [ポート転送](port-forwarding.md)：Mac のポートをゲストに転送する
+- [ホストリンク](host-link.md)：Mac をゲストのサブネットに参加させる
 - [ネットワーク上の名前](names.md)：ゲストの `.local` 名と、ゲスト内での Mac の名前

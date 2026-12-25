@@ -78,4 +78,5 @@ Launchpad에서는 `vphone-launchpad-cli exec --bundle <version> vm network Clem
 - [터널 모드](tunnel.md): SOCKS5 프록시를 거치는 게스트 연결
 - [MAC 및 IP 주소](addresses.md): 저장된 MAC과 고정 주소
 - [포트 포워딩](port-forwarding.md): Mac의 포트를 게스트로 전달하기
+- [호스트 링크](host-link.md): Mac을 게스트의 서브넷에 참여시키기
 - [네트워크상의 이름](names.md): 게스트의 `.local` 이름과 게스트에서의 Mac 이름

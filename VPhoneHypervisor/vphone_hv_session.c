@@ -298,6 +298,12 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     }
     vphone_hv_g_net_fd = cfg->net_fd;
     vphone_hv_g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
+    vphone_hv_g_host_link = (vphone_host_link_config_t){
+        .port = cfg->host_link_port,
+        .mac_address = cfg->host_link_mac_address,
+        .server_address = cfg->host_link_server_address,
+        .prefix_length = cfg->host_link_prefix_length,
+    };
     vphone_hv_g_gdb_port = cfg->gdb_port;
     vphone_hv_g_headless = cfg->headless;
     vphone_hv_g_enable_stdin_rx = cfg->enable_stdin_rx;

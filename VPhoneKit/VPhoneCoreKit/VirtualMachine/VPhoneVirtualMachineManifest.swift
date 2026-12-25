@@ -286,6 +286,11 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
         /// `interceptUDP` with absent meaning false.
         public var udp: Bool { interceptUDP ?? false }
+        /// The TCP port on 127.0.0.1 where `vphone-hv` offers a USB/IP client a
+        /// virtual network adapter on the guest's subnet, which puts this Mac on
+        /// that subnet so it reaches the guest at the guest's own address. Nil,
+        /// the default, offers none. See `VPhoneNetworking.plan`.
+        public let hostLinkPort: Int?
 
         /// Both modes with a NIC carry it in this process, as a userspace
         /// network whose egress leaves through ordinary host sockets, so it
@@ -320,6 +325,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case mode, macAddress, ipv4, portForwards, localHostName, resolvesMacName
             case intercept, interceptBlockQUIC, interceptUDP, interceptDNS
+            case hostLinkPort
         }
 
         /// A 2.x `bridged` configuration loads as `nat` without its fixed
@@ -340,6 +346,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptBlockQUIC = try container.decodeIfPresent(Bool.self, forKey: .interceptBlockQUIC)
             interceptUDP = try container.decodeIfPresent(Bool.self, forKey: .interceptUDP)
             interceptDNS = try container.decodeIfPresent(String.self, forKey: .interceptDNS)
+            hostLinkPort = try container.decodeIfPresent(Int.self, forKey: .hostLinkPort)
         }
 
         public init(
@@ -353,6 +360,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
             interceptDNS: String? = nil,
+            hostLinkPort: Int? = nil,
         ) {
             self.mode = mode
             self.macAddress = macAddress
@@ -364,6 +372,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             self.interceptBlockQUIC = interceptBlockQUIC
             self.interceptUDP = interceptUDP
             self.interceptDNS = interceptDNS
+            self.hostLinkPort = hostLinkPort
         }
 
         /// The same configuration with one field replaced.
@@ -378,6 +387,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
             interceptDNS: String?? = nil,
+            hostLinkPort: Int?? = nil,
         ) -> NetworkConfig {
             NetworkConfig(
                 mode: mode ?? self.mode,
@@ -390,6 +400,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
                 interceptBlockQUIC: interceptBlockQUIC ?? self.interceptBlockQUIC,
                 interceptUDP: interceptUDP ?? self.interceptUDP,
                 interceptDNS: interceptDNS ?? self.interceptDNS,
+                hostLinkPort: hostLinkPort ?? self.hostLinkPort,
             )
         }
 

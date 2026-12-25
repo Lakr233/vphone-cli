@@ -14,7 +14,7 @@ vphone-cli vm config <name> --mac random   # a new one now
 vphone-cli vm config <name> --mac auto     # a new one at the next launch
 ```
 
-複製したマシンは、マシン識別子と同じく元のマシンの MAC を引き継ぎます。両方を同時に実行する前に、コピーに新しいアイデンティティと MAC を与える `vm clone --new-identity` で複製するか、コピーに新しい MAC を設定してください。`--new-identity` は、コピーの固定アドレス、ポート転送、mDNS 名も消去します。
+複製したマシンは、マシン識別子と同じく元のマシンの MAC を引き継ぎます。両方を同時に実行する前に、コピーに新しいアイデンティティと MAC を与える `vm clone --new-identity` で複製するか、コピーに新しい MAC を設定してください。`--new-identity` は、コピーの固定アドレス、ポート転送、[ホストリンク](host-link.md)、mDNS 名も消去します。
 
 ## 固定アドレス
 

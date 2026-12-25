@@ -337,6 +337,7 @@ class VPhoneVirtualMachine: NSObject {
             // to NAT or tunnel at runtime presents the same MAC to the guest.
             macAddress: networkPlan?.macAddress?.description
                 ?? (manifest.networkConfig.macAddress.isEmpty ? nil : manifest.networkConfig.macAddress),
+            hostLink: networkPlan?.hostLink,
             ecid: ecidValue,
             controlSockPath: VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundleURL).path,
             cameraSockPath: VPhoneHypervisorBootPlanner.cameraSocketURL(in: bundleURL).path,

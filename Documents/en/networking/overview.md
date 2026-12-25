@@ -78,4 +78,5 @@ With Launchpad, use `vphone-launchpad-cli exec --bundle <version> vm network Cle
 - [Tunnel mode](tunnel.md): guest connections through a SOCKS5 proxy
 - [MAC and IP addresses](addresses.md): the saved MAC and fixed addresses
 - [Port forwarding](port-forwarding.md): carry a port on the Mac into the guest
+- [Host link](host-link.md): put the Mac on the guest's subnet
 - [Names on the network](names.md): the guest's `.local` name and the Mac's name in the guest

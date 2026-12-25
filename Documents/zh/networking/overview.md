@@ -78,4 +78,5 @@ vphone-cli vm network Clementine --reset-conditioner
 - [隧道模式](tunnel.md)：让客户机连接经过 SOCKS5 代理
 - [MAC 与 IP 地址](addresses.md)：保存的 MAC 地址和固定地址
 - [端口转发](port-forwarding.md)：把 Mac 上的端口转发到客户机
+- [主机链路](host-link.md)：让 Mac 加入客户机的子网
 - [网络上的名称](names.md)：客户机的 `.local` 名称，以及客户机中 Mac 的名称

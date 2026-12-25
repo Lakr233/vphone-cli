@@ -54,6 +54,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | [トンネルモード](networking/tunnel.md) | SOCKS5 プロキシを経由するゲストの接続と、ゲストのネットワークの仕組み |
 | [MAC アドレスと IP アドレス](networking/addresses.md) | 保存された MAC と固定アドレス |
 | [ポート転送](networking/port-forwarding.md) | Mac のポートをゲストに転送する |
+| [ホストリンク](networking/host-link.md) | Mac をゲストのサブネットに参加させ、ゲストのアドレスに直接アクセスする |
 | [カスタム CA 証明書](networking/custom-ca.md) | `vm ca` でゲストにルート CA を信頼させる |
 | [ネットワーク上の名前](networking/names.md) | ゲストの `.local` 名と、ゲスト内での Mac の名前 |
 

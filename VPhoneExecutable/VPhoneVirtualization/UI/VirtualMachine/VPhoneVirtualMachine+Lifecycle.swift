@@ -286,6 +286,9 @@ extension VPhoneVirtualMachine {
         if let name = plan.localHostName {
             parts.append("mdns \(name).local")
         }
+        if let link = plan.hostLink {
+            parts.append("host-link 127.0.0.1:\(link.port) for \(link.macAddress)/\(link.prefixLength)")
+        }
         return parts.joined(separator: "  ")
     }
 

@@ -1,0 +1,97 @@
+# Host link: the Mac on the guest's subnet
+
+Why `vm config --host-link` is built the way it is, and what was measured.
+User-facing behaviour is in `Documents/en/networking/host-link.md`; the code is
+`VPhoneHypervisor/vphone_hv_host_link.c`, planned by
+`VPhoneNetworking.hostLink(port:on:)`.
+
+Tested on 2026-12-25: Apple M2 (16 GB), macOS 27.3.1, usbip-macos 0.1.0, two
+iOS 26.6.2 (23G90) guests on the roothide bootstrap with OpenSSH, one on the
+default network and a `--new-identity` clone on `192.168.128.3/24`.
+
+## The problem
+
+Since 3.0 the guest's NIC ends inside `vphone-hv`, in `VPhoneUserspaceNetwork`.
+The Mac has no interface on `192.168.127.0/24`, so nothing on the Mac can open
+a connection to the guest's address: only `--forward` rules reach it. The guest
+reaches the Mac through the gateway, which leads to the Mac's loopback.
+
+Without entitlements, root or a kernel extension, the one way to give macOS a
+new network interface is a USB device. usbip-macos, the client
+`vm usbip` already uses, holds `com.apple.developer.usb.host-controller-interface`
+and plugs any USB/IP device into macOS. macOS 27 binds its own CDC-ECM driver to
+a device with a Communications interface of subclass 6, and runs DHCP on the
+new interface without asking (`ipconfig getsummary` shows `ConfigMethod : DHCP`).
+
+The interfaces that come with the guest's own USB device (`vm usbip`) are not
+enough: the guest's USB Ethernet and RemoteXPC NCM functions carry IPv6
+link-local addresses, and an IPv4 link-local one on the first, never the
+guest's `192.168.127.3`.
+
+## Design
+
+`vphone-hv` exports a second USB/IP device of its own, a CDC-ECM adapter, on a
+port of `127.0.0.1` from `config.plist` (`networkConfig.hostLinkPort`). It
+reuses `vphone_hv_usb_ip.c` for the protocol and the same-user check of
+`vphone_hv_usb_export.c`. A switch sits between `net_fd` and virtio-net;
+virtio-net itself is unchanged and the link is absent without a port.
+
+- The userspace network never sees the Mac. It learns the guest's MAC from
+  any frame whose sender is not the gateway, and its DHCP hands out the guest's
+  lease, so Mac frames go to the guest only.
+- The switch answers the Mac's DHCP itself, with the subnet's lowest free
+  address, the gateway as server identifier, an infinite lease, and no router
+  or DNS option. macOS still lists the server identifier as the interface's
+  router and ARPs for it; the switch does not answer that ARP, so the router is
+  never verified and the Mac's default route stays where it was (checked with
+  `netstat -rn` on both links).
+- The adapter's MAC is the guest's with the low bit of the last octet flipped
+  and the local bit set, so two machines' adapters differ.
+- One thread runs the sockets, the protocol and the switch. The adapter
+  survives a guest reboot: `vphone_host_link_detach()` and the next attach swap
+  the switch's sockets while the USB/IP client stays connected.
+
+## Dropped frames
+
+The first version dropped a frame for the Mac when its 256-frame queue was
+full. A 100 MB `ssh … dd` from the guest to the Mac dropped 48 frames. TCP
+recovered, but nothing needed to be lost:
+
+- While the Mac's queue is full the switch stops reading the guest's socket,
+  whose 4 MiB buffer holds the rest.
+- A frame the guest's socket refuses (`EAGAIN`, `ENOBUFS`) is held: a bulk OUT
+  transfer from the Mac stays open, which stops the Mac sending more, and a
+  frame from the userspace network stops the switch reading that socket. The
+  socket gives no signal when it has room, so held frames are retried every
+  millisecond.
+- After 250 ms a stuck side no longer holds the others back: its frames are
+  dropped and counted. A USB/IP client that stops reading cannot cut the guest
+  off from the userspace network.
+
+After the change, 300 MB guest to Mac and 100 MB Mac to guest dropped nothing
+(`frames to the Mac 233077, from the Mac 103287, dropped for the Mac 0, for the
+guest 0` in the VM log).
+
+## Measurements
+
+| Check | Result |
+| --- | --- |
+| `ping 192.168.127.3` from the Mac | 0 % loss, about 1.2 ms on an idle guest |
+| `ssh root@192.168.127.3`, any guest port | Works; the guest sees `192.168.127.2` as the peer |
+| A port with no listener | Refused at once (RST) |
+| Guest to `192.168.127.2` | Works, as well as through the gateway |
+| 100 MB over ssh, guest to Mac | 53.9 and 55.6 MB/s on the link, 53.0 and 55.2 MB/s through `--forward` |
+| Unplug and plug the client | The interface goes and comes back with the same address |
+| Guest reboot (`system.reboot`) | The interface stays; ssh answers again 16 to 17 s after the guest's boot time |
+| Two machines on `192.168.127.0/24` and `192.168.128.0/24` | `en7` and `en8`, one route each, ssh and guest internet on both |
+
+## Limits
+
+- A VM's adapter goes when `vphone-hv` exits; the client has to attach again
+  after the next start, as with `vm usbip`.
+- Two machines on one subnet would give macOS two interfaces for one route, so
+  the manual asks for a subnet per machine. One adapter shared by several
+  machines would need a switch outside the VM processes.
+- Launchpad has no control for the setting yet; `vm config` is the only way to
+  set it.
+- The adapter borrows the IDs of Linux's CDC Ethernet gadget, `0525:a4a1`.

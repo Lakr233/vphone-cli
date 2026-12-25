@@ -126,6 +126,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         manifest: VPhoneVirtualMachineManifest,
         netFD: Int32?,
         macAddress: String?,
+        hostLink: VPhoneNetworkPlan.HostLink? = nil,
         ecid: UInt64,
         controlSockPath: String,
         cameraSockPath: String,
@@ -235,6 +236,12 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         defer { if let p = snapLoadCStr { free(p) } }
         cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }
         cfg.net_fd = sessionNetFD
+        if let hostLink, sessionNetFD >= 0 {
+            cfg.host_link_port = hostLink.port
+            cfg.host_link_mac_address = hostLink.macAddress.raw
+            cfg.host_link_server_address = hostLink.serverAddress.raw
+            cfg.host_link_prefix_length = UInt8(hostLink.prefixLength)
+        }
         cfg.gdb_port = options.kernelDebugPort.map(Int32.init) ?? -1
         cfg.headless = headless
         cfg.enable_stdin_rx = options.headless && isatty(STDIN_FILENO) != 0
