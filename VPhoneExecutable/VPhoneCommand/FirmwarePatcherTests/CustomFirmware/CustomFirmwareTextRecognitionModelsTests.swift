@@ -257,6 +257,15 @@ struct CustomFirmwareTextRecognitionModelsTests {
         #expect(try fixture.guestFiles().filter { !["usr", "usr/share"].contains($0) } == before)
     }
 
+    @Test func `fills the folder an older loader reads beside a source the firmware ships`() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.packDetector()
+        try fixture.write(Data("apple".utf8), fixture.framework.appendingPathComponent("\(Fixture.detector)/model.mil"))
+        #expect(try fixture.plan(Self.older).files.count == 2)
+        #expect(try !fixture.plan().models.contains(Fixture.detector))
+    }
+
     @Test func `refuses a detector folder it cannot fill`() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

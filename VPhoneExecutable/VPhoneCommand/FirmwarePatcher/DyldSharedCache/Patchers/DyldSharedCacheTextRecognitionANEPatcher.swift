@@ -12,16 +12,17 @@
 // `CustomFirmwareTextRecognitionModels`) and E5RT compiles them for the devices
 // the caller allows. Up to iOS 26 the framework names no devices. From iOS 27 it
 // allows the Neural Engine alone (`E5RTProgramLibraryCompilationOptions.pureANE`),
-// beside a `pureCPU` option that nothing in it uses.
+// first for the recognizers and later for every E5 model.
 //
 // The changes belong together, each found by the name and the behaviour of the
 // function it is in:
 //
 // 1. The predicate the detector's own `useE5Detector` asks answers true. It is
 //    verified to return the byte its block stores from `MGGetSInt64Answer`.
-// 2. `pureANE` continues in `pureCPU`. Both are verified to do nothing but
-//    store a set of devices and a flag. Without them, the framework's options
-//    are verified to be the defaults.
+// 2. The options the callers of the model loader take become those of the CPU:
+//    `pureANE` continues in `pureCPU`, or stores the same where the release has
+//    none (see `DyldSharedCacheTextRecognitionCompileOptions`). Without such
+//    options, the framework's are verified to be the defaults.
 // 3. A caller that takes the predicate's answer for an engine to run on (the
 //    table structure encoder, which hands Espresso the Neural Engine) asks
 //    `deviceHasAppleNeuralEngine` instead, which stays false. Such a caller is
@@ -64,10 +65,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
     /// The predicates on the Neural Engine are named `_deviceHas…NeuralEngine`.
     static let predicateName = (prefix: "_deviceHas", suffix: "NeuralEngine")
     static let existenceSymbol = "_deviceHasAppleNeuralEngine"
-    /// Static getters of `TextRecognition.E5RTProgramLibraryCompilationOptions`.
-    static let neuralEngineOptionsSymbol = "_$s15TextRecognition36E5RTProgramLibraryCompilationOptionsV7pureANEACvgZ"
-    static let cpuOptionsSymbol = "_$s15TextRecognition36E5RTProgramLibraryCompilationOptionsV7pureCPUACvgZ"
-    /// Where a TextRecognition without those getters makes its options.
+    /// Where a TextRecognition without `E5RTProgramLibraryCompilationOptions` makes its options.
     static let defaultOptionsSymbol = "+[CRE5MLUtilities E5RTProgramLibraryCompilationOptionsForModelSource:]"
     static let objcImage = "/usr/lib/libobjc.A.dylib"
     static let plainObjectSymbols = ["_objc_alloc_init", "_objc_autoreleaseReturnValue"]
@@ -78,6 +76,8 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
     /// How TextRecognition opens a model: through VisionCore, or on its own.
     static let sourceLoaderSymbol = "+[CRE5MLUtilities E5RTProgramLibraryForModelURL:error:]"
     static let compilerSymbol = "_$s15TextRecognition18E5RTProgramLibraryC4from18compilationOptions14exclaveContextAC10Foundation3URLV_AA0cde11CompilationH0VSgAA07ExclaveJ0VtKcfc"
+    /// The function that makes the library's object and continues in `compilerSymbol`.
+    static let compilerCallSymbol = "_$s15TextRecognition18E5RTProgramLibraryC4from18compilationOptions14exclaveContextAC10Foundation3URLV_AA0cde11CompilationH0VSgAA07ExclaveJ0VtKcfC"
     static let sourceLoaderCalls = ["isModelSourceURL:", "modelSourceFromURL:error:", "compileModelSource:options:error:"]
     static let visionCoreImage = "/System/Library/PrivateFrameworks/VisionCore.framework/VisionCore"
     static let sourceTestSymbol = "+[_VisionCoreE5RTCompiledMLModelSource isModelSourceURL:]"
@@ -107,14 +107,6 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
         let type: String?
         /// The two instructions that load the type.
         let typeAddress: UInt64
-    }
-
-    /// What a compile option getter stores for its caller.
-    struct CompileOptions: Equatable {
-        /// The set of devices E5RT may compile for.
-        var devices: UInt64
-        /// Whether every operation has to run on the Neural Engine.
-        var fullyResident: Bool
     }
 
     @discardableResult
@@ -241,12 +233,34 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             name: name, predicate: code(name), block: code(blockSymbol(of: name)),
             answer: resolver.address(of: gestaltSymbol, inImage: gestaltImage), readStub: readStub,
         )
+        let calls = callers(in: text.code, at: text.address, disassembler: disassembler)
         var edits = [predicate]
         var called = [(name: name, address: predicate.address)]
         if symbols[neuralEngineOptionsSymbol] != nil || symbols[cpuOptionsSymbol] != nil {
-            let options = try compileOptionsEdit(neuralEngine: code(neuralEngineOptionsSymbol), cpu: code(cpuOptionsSymbol))
-            edits.append(options)
-            called.append((neuralEngineOptionsSymbol, options.address))
+            let setter = try resolver.address(of: deviceSetterSymbol, inImage: espressoImage)
+            let setters = Set(calls.keys.filter { !(text.address ..< textEnd).contains($0) && reaches($0, setter, readStub: readStub) })
+            let settings = setters.flatMap { calls[$0, default: []] }
+            guard settings.count == 1, let setting = settings.first else {
+                throw PatcherError.patchSiteNotFound("expected one call of \(deviceSetterSymbol) in TextRecognition, found \(settings.count)")
+            }
+            let device = try cpuDevice(
+                step: body(function(containing: setting, starts: starts, textEnd: textEnd)),
+                setters: setters, fullyResident: code(fullyResidentSymbol),
+            )
+            let cpu = symbols[cpuOptionsSymbol] == nil ? nil : try code(cpuOptionsSymbol)
+            var makers: [String: UInt64] = [:]
+            for maker in [neuralEngineOptionsSymbol, initialOptionsSymbol] where symbols[maker] != nil {
+                makers[maker] = try address(maker)
+            }
+            for maker in try optionMakers(
+                loaderCalls: calls[address(compilerCallSymbol), default: []],
+                makers: makers, calls: calls, starts: starts, textEnd: textEnd,
+            ) {
+                let edit = try compileOptionsEdit(name: maker, maker: code(maker), cpu: cpu, cpuDevice: device)
+                edits.append(edit)
+                called.append((maker, edit.address))
+            }
+            log?("  [.] E5 compile options name the CPU as device \(device), \(cpu == nil ? "without" : "with") an option for it alone")
         } else {
             try requireDefaultOptions(
                 in: code(defaultOptionsSymbol),
@@ -282,7 +296,6 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             throw PatcherError.patchSiteNotFound("expected TextRecognition to open a model source through VisionCore or to compile one itself")
         }
 
-        let calls = callers(of: Set(called.map(\.address)), in: text.code, at: text.address, disassembler: disassembler)
         try requireCallers(calls, of: called)
         for function in called {
             log?("  [.] \(function.name) @ 0x\(hex(function.address)), \(calls[function.address]?.count ?? 0) callers")
@@ -426,27 +439,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             || (try? readStub(target)).flatMap(DyldSharedCacheHomeViewEnvironmentPatcher.stubDestination) == function
     }
 
-    // MARK: - The compile options
-
-    /// The first instruction of the Neural Engine option becomes a branch to
-    /// the CPU option, so every caller gets the CPU's.
-    static func compileOptionsEdit(neuralEngine: [ARM64Instruction], cpu: [ARM64Instruction]) throws -> Edit {
-        guard let first = neuralEngine.first, let target = cpu.first?.address,
-              let replacement = ARM64Encoder.encodeB(from: Int(first.address), to: Int(target))
-        else { throw PatcherError.patchSiteNotFound("\(neuralEngineOptionsSymbol): no code") }
-        guard let cpuOptions = compileOptions(of: cpu), cpuOptions.devices.nonzeroBitCount == 1, !cpuOptions.fullyResident else {
-            throw PatcherError.patchSiteNotFound("\(cpuOptionsSymbol) does not name one device")
-        }
-        if Data(first.bytes) == replacement {
-            return Edit(address: first.address, replacement: replacement, alreadyPatched: true)
-        }
-        guard let options = compileOptions(of: neuralEngine), options.devices.nonzeroBitCount == 1,
-              options.devices != cpuOptions.devices, options.fullyResident
-        else {
-            throw PatcherError.patchSiteNotFound("\(neuralEngineOptionsSymbol) does not name the Neural Engine alone")
-        }
-        return Edit(address: first.address, replacement: replacement, alreadyPatched: false)
-    }
+    // MARK: - The options of iOS 26
 
     /// Refuses options that are more than a new object of their class, whose
     /// defaults name no device: a device list could leave the CPU out.
@@ -459,45 +452,6 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
         guard targets.count == allowed.count, reached.count == allowed.count else {
             throw PatcherError.patchSiteNotFound("\(defaultOptionsSymbol) does more than make the default options")
         }
-    }
-
-    /// The options a getter returns through `x8`, when storing constants there
-    /// is all it does.
-    static func compileOptions(of code: [ARM64Instruction]) -> CompileOptions? {
-        var constants: [Int: UInt64] = [:]
-        var devices: UInt64?
-        var fullyResident: Bool?
-        func number(_ register: ARM64Register) -> Int? {
-            (0 ..< 31).first { register == .x($0) || register == .w($0) }
-        }
-        func value(_ register: ARM64Register) -> UInt64? {
-            register == .wzr || register == .xzr ? 0 : number(register).flatMap { constants[$0] }
-        }
-        for instruction in code {
-            if isReturn(instruction) {
-                guard let devices, let fullyResident else { return nil }
-                return CompileOptions(devices: devices, fullyResident: fullyResident)
-            }
-            guard let operands = instruction.detail?.operands, operands.count == 2, operands[0].type == .register else { return nil }
-            switch instruction.mnemonic {
-            case "mov":
-                guard operands[1].type == .immediate, operands[1].imm >= 0, let register = number(operands[0].reg), register != 8 else { return nil }
-                constants[register] = UInt64(operands[1].imm)
-            case "str":
-                guard operands[1].type == .memory, operands[1].mem.base == .x(8), operands[1].mem.disp == 0,
-                      devices == nil, let stored = value(operands[0].reg)
-                else { return nil }
-                devices = stored
-            case "strb":
-                guard operands[1].type == .memory, operands[1].mem.base == .x(8), operands[1].mem.disp == 8,
-                      fullyResident == nil, let stored = value(operands[0].reg), stored <= 1
-                else { return nil }
-                fullyResident = stored == 1
-            default:
-                return nil
-            }
-        }
-        return nil
     }
 
     // MARK: - The model source
@@ -619,10 +573,8 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
 
     // MARK: - Callers
 
-    /// The `bl` and `b` instructions that reach each target.
-    static func callers(
-        of targets: Set<UInt64>, in code: Data, at address: UInt64, disassembler: ARM64Disassembler,
-    ) -> [UInt64: [UInt64]] {
+    /// Where a `bl` or `b` goes, with every instruction that goes there.
+    static func callers(in code: Data, at address: UInt64, disassembler: ARM64Disassembler) -> [UInt64: [UInt64]] {
         var result: [UInt64: [UInt64]] = [:]
         let code = Data(code)
         for offset in stride(from: 0, to: code.count - code.count % 4, by: 4) {
@@ -630,7 +582,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             // whole framework's code is of no interest here.
             guard code[offset + 3] & 0x7C == 0x14,
                   let instruction = disassembler.disassembleOne(in: code, at: offset, address: address + UInt64(offset)),
-                  let target = callTarget(instruction), targets.contains(target)
+                  let target = callTarget(instruction)
             else { continue }
             result[target, default: []].append(instruction.address)
         }

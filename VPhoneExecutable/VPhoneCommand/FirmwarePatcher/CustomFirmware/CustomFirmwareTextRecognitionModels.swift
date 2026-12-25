@@ -124,8 +124,8 @@ public enum CustomFirmwareTextRecognitionModels {
             let path = "\(guestFramework)/\(loader.detectorFolder ?? name)"
             let guest = try framework.directory(name)
             let entries = try guest.entries()
-            if entries.contains(program), !ownedFiles.contains("\(guestFramework)/\(name)/\(program)") {
-                // The firmware already carries this model's source.
+            if loader.detectorFolder == nil, entries.contains(program), !ownedFiles.contains("\(guestFramework)/\(name)/\(program)") {
+                // The firmware already carries this model's source where it is read.
                 continue
             }
             let variants = try entries.filter { try $0.hasPrefix("H") && $0.hasSuffix(".bundle") && guest.isDirectory($0) }

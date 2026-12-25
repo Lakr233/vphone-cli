@@ -97,6 +97,13 @@ struct CustomFirmwarePlainModelProgramTests {
         }
     }
 
+    @Test func `reads a scale in decimals as fp16`() throws {
+        let plain = try PackedModelFixture().replacing(6, "[3, 0]", "[4, 0]").replacing(6, "0x1p-2", "0.1").plain()
+        let rounded = Float16(0.1) * 3
+        #expect(rounded != Float16(0.1 * 3.0))
+        #expect(try constant("bias", in: plain).values == [rounded, 0])
+    }
+
     @Test func `casts the input before it is reshaped`() throws {
         let fixture = PackedModelFixture()
         let lines = String(decoding: try fixture.plain().program, as: UTF8.self).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -139,6 +146,10 @@ struct CustomFirmwarePlainModelProgramTests {
         // A constant that reads the old file directly would read other weights.
         var direct = fixture
         direct.statements.append("tensor<fp16, [2]> direct = const()[name = string(\"direct\"), val = tensor<fp16, [2]>(\(fixture.blob(64)))];")
+        #expect(throws: (any Error).self) { try direct.plain() }
+        // In the form of the new constants as well.
+        direct.statements[direct.statements.count - 1] = "tensor<fp16, [2]> direct = const()[name = string(\"direct\"), "
+            + "val = tensor<fp16, [2]>(BLOBFILE(path = string(\"@model_path/weights/weight.bin\"), offset = uint64(64)))];"
         #expect(throws: (any Error).self) { try direct.plain() }
         var nothing = fixture
         nothing.statements.removeSubrange(5 ... 7)
