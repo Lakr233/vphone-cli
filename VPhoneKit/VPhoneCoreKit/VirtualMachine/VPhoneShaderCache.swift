@@ -11,7 +11,7 @@ public enum VPhoneShaderCache {
     /// replace the working directory while an existing VM is using it.
     public final class Session: Sendable {
         public let cacheURL: URL
-        private let workingURL: URL
+        public let workingURL: URL
         private let descriptorLock: OSAllocatedUnfairLock<Int32>
 
         fileprivate init(cacheURL: URL, workingURL: URL, descriptor: Int32) {

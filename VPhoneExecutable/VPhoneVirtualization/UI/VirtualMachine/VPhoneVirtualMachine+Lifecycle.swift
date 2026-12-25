@@ -356,32 +356,44 @@ extension VPhoneVirtualMachine {
         }
         unlinkControlSocket()
         unlinkGuestSockets()
-        finishShaderCache()
         if code == 0 {
             print("[vphone] Guest stopped\(reason.map { " (\($0))" } ?? "")")
         } else {
             print("[vphone] Stopped with error (code \(code))\(reason.map { ": \($0)" } ?? "")")
         }
         let status = code == 0 ? EXIT_SUCCESS : EXIT_FAILURE
-        guard hypervisorBackend.hasRemoteDisk else { exit(status) }
-        // Exiting now would drop the writes the guest was told are done and
-        // the server has not confirmed. Closing the disk sends them, and
-        // happens on the main thread because this one is the guest's vCPU,
-        // which the teardown joins.
+        // Tear down the Hypervisor session on the main thread (joining this vCPU
+        // thread) before the final shader-cache checkpoint so `PGDevice` stops
+        // and flushes `ParavirtualizedGraphicsGPUTask` caches, and any remote
+        // disk writes are flushed before process exit.
         let backend = hypervisorBackend
+        let remoteDisk = backend.hasRemoteDisk
         DispatchQueue.main.async {
-            print("[vphone] Writing back the remote disk")
+            if remoteDisk {
+                print("[vphone] Writing back the remote disk")
+            }
             backend.destroy()
-            exit(VPhoneHypervisorBackend.lostDiskWrites() ? VPhoneHypervisorBackend.lostDiskWritesExitCode : status)
+            self.finishShaderCache(releaseLock: true)
+            let exitCode = remoteDisk && VPhoneHypervisorBackend.lostDiskWrites()
+                ? VPhoneHypervisorBackend.lostDiskWritesExitCode
+                : status
+            exit(exitCode)
         }
     }
 
     nonisolated func finishShaderCache(releaseLock: Bool = false) {
-        guard let shaderCache else { return }
-        do { try shaderCache.checkpoint() }
+        let session = shaderCache.withLock { current -> VPhoneShaderCache.Session? in
+            let active = current
+            if releaseLock {
+                current = nil
+            }
+            return active
+        }
+        guard let session else { return }
+        do { try session.checkpoint() }
         catch { print("[vphone] Cannot save shader cache: \(error)") }
         if releaseLock {
-            shaderCache.close()
+            session.close()
         }
     }
 }

@@ -20,6 +20,9 @@ swift=(/usr/bin/xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library -wa
     print 'public struct VPhoneVirtualMachineManifest {'
     /usr/bin/awk '/^    public struct ScreenConfig:/ { copying=1 } copying; copying && /^    }$/ { exit }' \
         "$core/VirtualMachine/VPhoneVirtualMachineManifest.swift"
+    print '    public struct NetworkConfig {'
+    print '        public enum NetworkMode: String, Sendable { case nat, tunnel, off = "none" }'
+    print '    }'
     print '}'
 } > "$temporary/ScreenConfig.swift"
 $swift -emit-library -static -emit-module -module-name VPhoneCoreKit \

@@ -28,6 +28,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -366,6 +367,29 @@ static void test_timing(void) {
   }
 }
 
+// A client compares these frames with microphone samples, which carry the
+// host time clock: the PTS must be that clock's value from the first frame.
+static void test_host_clock_timing(void) {
+  vcc_timing_state_t st;
+  vcc_timing_init_host_clock(&st);
+  uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  double host = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
+  // The duplicate tick is pushed one frame ahead, so the next gap must be larger.
+  uint64_t dt[] = {0, 33400000, 500000000, 0, 100000000};
+  uint64_t ts = t0;
+  CMTime pts, dur, last = kCMTimeNegativeInfinity;
+  for (size_t i = 0; i < sizeof(dt) / sizeof(dt[0]); i++) {
+    ts += dt[i];
+    vcc_timing_advance(&st, ts, &pts, &dur);
+    CHECK(CMTimeCompare(pts, last) > 0, "host pts strictly increasing (frame %zu)", i);
+    if (i == 0) {
+      CHECK(fabs(CMTimeGetSeconds(pts) - host) < 0.1, "first pts is the host clock");
+    }
+    if (dt[i] != 0) CHECK(pts.value == (int64_t)ts, "pts is the timestamp (frame %zu)", i);
+    last = pts;
+  }
+}
+
 static void test_cmsb_metadata(CMSampleBufferRef sb) {
   // Timing on the buffer itself.
   double dur = CMTimeGetSeconds(CMSampleBufferGetDuration(sb));
@@ -624,6 +648,7 @@ int main(void) {
 
   printf("[1] timing state machine\n");
   test_timing();
+  test_host_clock_timing();
   printf("  ok\n\n");
 
   printf("[2] format descriptions from pixel buffers\n");

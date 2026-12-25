@@ -409,3 +409,30 @@ The VPhone Debug build and bundle admission passed with Xcode 27.2.
 `make -C VPhoneGuestComponents test-camfix-session-reference` checks nil, live
 and deallocating sessions, plus release after weak-table insertion. CI runs it
 with the other guest-component tests.
+
+## Data-output timestamps on the host clock (2026-12-25)
+
+An app that writes its own movie takes video from `AVCaptureVideoDataOutput`
+and sound from `AVCaptureAudioDataOutput`, and compares the timestamps of the
+two. The microphone's samples carry the host time clock, as on a device.
+`libcamfix` stamped the video frames on a timeline that began at zero, so they
+were behind the sound by the guest's uptime at the first frame. A recorder that
+finishes only when the video has reached the last audio sample never finished:
+at the stop, the last video frame was at 57.21 s and the last audio sample at
+4197.86 s, and no finish callback came.
+
+`vcc_timing_init_host_clock` keeps the timestamps given to
+`vcc_timing_advance` instead of subtracting the first one. The frames
+`cfx_build_oriented_cmsb` hands to data-output delegates use it with a timing
+state of their own per camera. `cfx_build_cmsb` keeps the zero-based timeline:
+its timestamps are the Mac's epoch, not the guest's uptime.
+
+Validation on an iPhone Duo guest with iOS 27.2 and bundle 3.3.2, the host
+streaming a source: in a third-party recorder of this kind the finish callback
+came 21 ms and 51 ms after the stop in two recordings, without an error; a
+saved movie has 6.80 s of video and 6.65 s of sound and decodes completely.
+Camera.app's preview, photo and movie (72.69 s of video, 72.64 s of sound) still
+work. Not covered: Live Photo and iOS 26.
+
+`make -C VPhoneGuestComponents test-vcam-dataplane` checks that the first
+timestamp is the host clock's and that later ones follow it and only increase.

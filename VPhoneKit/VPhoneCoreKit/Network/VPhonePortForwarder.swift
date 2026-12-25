@@ -40,6 +40,13 @@ public final class VPhonePortForwarder: @unchecked Sendable {
         }
     }
 
+    /// Queue-confined box handed to listener cancel handlers so `stop()` can
+    /// wait until every listening descriptor is closed before a replacement
+    /// forwarder binds the same host ports.
+    private final class CancelBox: @unchecked Sendable {
+        var group: DispatchGroup?
+    }
+
     private static let log = Logger(subsystem: "com.vphone.network", category: "forward")
     private static let udpIdleTimeout: TimeInterval = 60
     private static let datagramCapacity = 65535
@@ -47,10 +54,13 @@ public final class VPhonePortForwarder: @unchecked Sendable {
     public let forwards: [PortForward]
     private let destination: Destination
     private let queue = DispatchQueue(label: "com.vphone.port-forward")
+    private let cancelBox = CancelBox()
+    private var stopGroup: DispatchGroup?
     private var guestAddress: VPhoneIPv4Address?
     private var listeners: [DispatchSourceRead] = []
     private var relays: [ObjectIdentifier: VPhoneStreamRelay] = [:]
     private var udpSessions: [String: UDPSession] = [:]
+    private var hasStarted = false
     private var isStopped = false
 
     public init(forwards: [PortForward], destination: Destination) {
@@ -61,11 +71,14 @@ public final class VPhonePortForwarder: @unchecked Sendable {
         }
     }
 
-    /// Open every listener. Returns a line for each forward that could not be
-    /// opened (usually a port something else holds); the rest still work.
+    /// Open every listener. Idempotent, and a no-op after `stop()`. Returns a
+    /// line for each forward that could not be opened (usually a port something
+    /// else holds); the rest still work.
     @discardableResult
     public func start() -> [String] {
         queue.sync {
+            guard !isStopped, !hasStarted else { return [] }
+            hasStarted = true
             var failures: [String] = []
             for forward in forwards {
                 do {
@@ -79,15 +92,35 @@ public final class VPhonePortForwarder: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync {
-            guard !isStopped else { return }
+        let group: DispatchGroup? = queue.sync {
+            if isStopped { return stopGroup }
             isStopped = true
-            listeners.forEach { $0.cancel() }
-            listeners.removeAll()
+            let group: DispatchGroup?
+            if !listeners.isEmpty {
+                let pending = DispatchGroup()
+                cancelBox.group = pending
+                for source in listeners {
+                    pending.enter()
+                    source.cancel()
+                }
+                listeners.removeAll()
+                group = pending
+            } else {
+                group = nil
+            }
+            stopGroup = group
             relays.values.forEach { $0.close() }
             relays.removeAll()
             udpSessions.values.forEach { $0.source.cancel() }
             udpSessions.removeAll()
+            return group
+        }
+        group?.wait()
+        if group != nil {
+            queue.sync {
+                cancelBox.group = nil
+                stopGroup = nil
+            }
         }
     }
 
@@ -150,7 +183,11 @@ public final class VPhonePortForwarder: @unchecked Sendable {
                 self?.receiveDatagrams(listener: descriptor, guestPort: guestPort)
             }
         }
-        source.setCancelHandler { Darwin.close(descriptor) }
+        let cancelBox = self.cancelBox
+        source.setCancelHandler {
+            Darwin.close(descriptor)
+            cancelBox.group?.leave()
+        }
         source.resume()
         listeners.append(source)
         Self.log.info("forwarding \(forward.description, privacy: .public)")

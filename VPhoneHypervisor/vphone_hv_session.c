@@ -36,6 +36,7 @@ struct vphone_hv_session {
     char               *virtio_fs_path_owned;
     char               *disk_io_owned[4];
     char               *snapshot_load_dir_owned;
+    char               *shader_cache_path_owned;
 };
 
 static vphone_hv_session_t *g_active_session = NULL;
@@ -136,6 +137,7 @@ static void session_free_owned_strings(vphone_hv_session_t *s) {
     free(s->virtio_fs_tag_owned);  s->virtio_fs_tag_owned = NULL;
     free(s->virtio_fs_path_owned); s->virtio_fs_path_owned = NULL;
     free(s->snapshot_load_dir_owned); s->snapshot_load_dir_owned = NULL;
+    free(s->shader_cache_path_owned); s->shader_cache_path_owned = NULL;
     for (size_t i = 0; i < sizeof(s->disk_io_owned) / sizeof(s->disk_io_owned[0]); i++) {
         free(s->disk_io_owned[i]); s->disk_io_owned[i] = NULL;
     }
@@ -291,6 +293,9 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     if (cfg->snapshot_load_dir && cfg->snapshot_load_dir[0]) {
         if (!session_dup_str(cfg->snapshot_load_dir, &s->snapshot_load_dir_owned, &vphone_hv_g_snapshot_load_dir, err_buf, err_cap)) goto fail;
     }
+    if (cfg->shader_cache_path && cfg->shader_cache_path[0]) {
+        if (!session_dup_str(cfg->shader_cache_path, &s->shader_cache_path_owned, &vphone_hv_g_shader_cache_path, err_buf, err_cap)) goto fail;
+    }
     vphone_hv_g_net_fd = cfg->net_fd;
     vphone_hv_g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
     vphone_hv_g_gdb_port = cfg->gdb_port;
@@ -414,6 +419,10 @@ int vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up) {
 
 bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
     return (s && vphone_hv_g_pci) ? vphone_pci_net_get_link(vphone_hv_g_pci) : false;
+}
+
+int vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd) {
+    return (s && vphone_hv_g_pci) ? vphone_pci_net_set_fd(vphone_hv_g_pci, fd) : -1;
 }
 
 void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,

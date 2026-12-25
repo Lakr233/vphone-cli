@@ -181,11 +181,11 @@ struct VPhonePortForwardingTests {
         let descriptor: Int32
         let network: VPhoneUserspaceNetwork
 
-        init() throws {
+        init(configuration: VPhoneUserspaceNetworkConfiguration = .default) throws {
             var pair: [Int32] = [-1, -1]
             guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw POSIXError(.EMFILE) }
             descriptor = pair[0]
-            network = try VPhoneUserspaceNetwork(configuration: .default, guestDescriptor: pair[0], hostDescriptor: pair[1])
+            network = try VPhoneUserspaceNetwork(configuration: configuration, guestDescriptor: pair[0], hostDescriptor: pair[1])
         }
 
         func write(_ frame: [UInt8]) {
@@ -340,5 +340,48 @@ struct VPhonePortForwardingTests {
         )))
         var byte: UInt8 = 0
         #expect(recv(client, &byte, 1, 0) == 0)
+    }
+
+    /// Stopping a forwarder waits for its listening sockets to close so a
+    /// replacement forwarder can bind the same TCP and UDP ports at once.
+    @Test func `stop releases listening ports before a replacement forwarder binds them`() throws {
+        let tcpPort = try Int(freePort(SOCK_STREAM))
+        let udpPort = try Int(freePort(SOCK_DGRAM))
+        let forwards = [
+            PortForward(transport: .tcp, hostPort: tcpPort, guestPort: 22),
+            PortForward(transport: .udp, hostPort: udpPort, guestPort: 5353),
+        ]
+        for iteration in 0 ..< 20 {
+            let forwarder = VPhonePortForwarder(
+                forwards: forwards,
+                destination: .direct(VPhoneIPv4Address(127, 0, 0, 1)),
+            )
+            let failures = forwarder.start()
+            forwarder.stop()
+            #expect(failures.isEmpty, "rebind failed on iteration \(iteration): \(failures)")
+            // Starting again after stop must stay a safe no-op without leaking sockets.
+            #expect(forwarder.start().isEmpty)
+            forwarder.stop()
+        }
+    }
+
+    /// Seeding `guestMAC` lets an inbound forwarded connection reach an idle
+    /// guest immediately after a mode switch without waiting for outbound traffic.
+    @Test func `a seeded guest MAC delivers inbound TCP before the guest speaks`() throws {
+        var configuration = VPhoneUserspaceNetworkConfiguration.default
+        configuration.guestMAC = guestMAC
+        let link = try GuestLink(configuration: configuration)
+        link.network.start()
+        defer { link.network.stop() }
+
+        var pair: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let client = pair[0]
+        defer { close(client) }
+        link.network.acceptInbound(tcp: pair[1], guestPort: 22)
+
+        let syn = try #require(link.readSegment(), "no SYN reached the idle guest")
+        #expect(syn.hasSYN && !syn.hasACK)
+        #expect(syn.destinationPort == 22)
     }
 }

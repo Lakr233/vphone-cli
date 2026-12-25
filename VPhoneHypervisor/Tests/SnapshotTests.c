@@ -978,6 +978,111 @@ static void test_external_disk_snapshot_opt_in_and_blkio_flush(void) {
     printf("[PASS] test_external_disk_snapshot_opt_in_and_blkio_flush\n");
 }
 
+/* Verify runtime VirtIO-net backend fd replacement: attaching with no fd starts link-down,
+ * swapping in a socketpair delivers RX frames, and rapid swaps while the worker is parked
+ * in poll() wait safely before closing retired fds without hanging or losing subsequent RX. */
+static void test_pci_net_set_fd_runtime_swap(void) {
+    const size_t ram_sz = 16U * 1024U * 1024U;
+    uint8_t *ram = calloc(1, ram_sz);
+    assert(ram != NULL);
+
+    const uint64_t desc_gpa  = VPHONE_DRAM_BASE + 0x1000U;
+    const uint64_t avail_gpa = VPHONE_DRAM_BASE + 0x2000U;
+    const uint64_t used_gpa  = VPHONE_DRAM_BASE + 0x3000U;
+    const uint64_t buf_gpa   = VPHONE_DRAM_BASE + 0x4000U;
+
+    struct vring_desc *desc = (struct vring_desc *)(ram + 0x1000U);
+    for (uint16_t i = 0; i < 4U; i++) {
+        desc[i].addr = buf_gpa + (uint64_t)i * 2048U;
+        desc[i].len = 2048U;
+        desc[i].flags = VRING_F_WRITE;
+        desc[i].next = 0U;
+    }
+
+    volatile uint16_t *avail = (volatile uint16_t *)(ram + 0x2000U);
+    avail[0] = 0U;
+    avail[1] = 4U;
+    for (uint16_t i = 0; i < 4U; i++) avail[2U + i] = i;
+
+    volatile uint16_t *used = (volatile uint16_t *)(ram + 0x3000U);
+    used[0] = 0U;
+    used[1] = 0U;
+
+    const uint8_t mac[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee };
+    vphone_pci_bus_t *bus = vphone_pci_create(ram, VPHONE_DRAM_BASE, ram_sz, dummy_msi_cb, NULL);
+    assert(bus != NULL);
+
+    /* 1. Mode none starts with the NIC attached, link down, and worker running. */
+    assert(vphone_pci_attach_net(bus, mac) == 0);
+    assert(!vphone_pci_net_get_link(bus));
+    vphone_pci_dev_t *dev = &bus->slots[3];
+    assert(dev->attached && dev->kind == DEV_KIND_NET && dev->u.net.thread_running);
+
+    pthread_mutex_lock(&dev->lock);
+    dev->device_status = 0x07U; /* ACKNOWLEDGE | DRIVER | DRIVER_OK */
+    dev->vqs[0].size = 16U;
+    dev->vqs[0].ring_addr[0] = desc_gpa;
+    dev->vqs[0].ring_addr[1] = avail_gpa;
+    dev->vqs[0].ring_addr[2] = used_gpa;
+    dev->vqs[0].last_avail_idx = 0U;
+    dev->vqs[0].enable = true;
+    pthread_mutex_unlock(&dev->lock);
+
+    /* 2. Attach first socketpair and bring link up; verify RX delivery. */
+    int sv1[2] = { -1, -1 }, sv2[2] = { -1, -1 }, sv3[2] = { -1, -1 };
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv1) == 0);
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv2) == 0);
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv3) == 0);
+    assert(vphone_pci_net_set_fd(bus, sv1[0]) == 0);
+    assert(vphone_pci_net_set_link(bus, true) == 0);
+    assert(vphone_pci_net_get_link(bus));
+
+    uint8_t f1[64], f3[64];
+    for (size_t i = 0; i < sizeof(f1); i++) {
+        f1[i] = (uint8_t)(0x10U + i);
+        f3[i] = (uint8_t)(0x80U + i);
+    }
+    assert(send(sv1[1], f1, sizeof(f1), 0) == (ssize_t)sizeof(f1));
+    bool got1 = false;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (used[1] >= 1U) { got1 = true; break; }
+        usleep(5000);
+    }
+    assert(got1);
+    assert(memcmp(ram + 0x4000U + 12U, f1, sizeof(f1)) == 0);
+
+    /* 3. Let worker re-enter poll(wakeup, sv1_dup), then rapidly swap sv1 -> sv2 -> -1 -> sv3. */
+    usleep(10000);
+    assert(vphone_pci_net_set_fd(bus, sv2[0]) == 0);
+    usleep(10000);
+    assert(vphone_pci_net_set_fd(bus, -1) == 0);
+    assert(vphone_pci_net_set_link(bus, false) == 0);
+    assert(!vphone_pci_net_get_link(bus));
+    usleep(10000);
+    assert(vphone_pci_net_set_fd(bus, sv3[0]) == 0);
+    assert(vphone_pci_net_set_link(bus, true) == 0);
+    assert(vphone_pci_net_get_link(bus));
+
+    /* 4. Frame sent on sv3 reaches the next RX descriptor cleanly. */
+    assert(send(sv3[1], f3, sizeof(f3), 0) == (ssize_t)sizeof(f3));
+    bool got3 = false;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (used[1] >= 2U) { got3 = true; break; }
+        usleep(5000);
+    }
+    assert(got3);
+    assert(memcmp(ram + 0x4000U + 2048U + 12U, f3, sizeof(f3)) == 0);
+
+    vphone_pci_destroy(bus);
+    close(sv1[0]); close(sv1[1]);
+    close(sv2[0]); close(sv2[1]);
+    close(sv3[0]); close(sv3[1]);
+    free(ram);
+    printf("[PASS] test_pci_net_set_fd_runtime_swap\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -991,6 +1096,7 @@ int main(void) {
     test_publish_dir_atomic_replace_and_rollback();
     test_snapshot_version_and_hw_regs_mask();
     test_pci_quiesce_load_resume_net_worker();
+    test_pci_net_set_fd_runtime_swap();
     test_vcpu_sme_state_round_trip();
     test_fast_vcpu_state_sprr1_layout();
     test_sptm_msr_elide_and_kc_cave_fallback();

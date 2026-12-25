@@ -1,6 +1,6 @@
 # 网络
 
-每台虚拟机有一种网络模式。本页介绍如何选择网络模式，以及如何为运行中的虚拟机断开网络；本节的其他页面介绍隧道模式、地址、端口转发和名称。
+每台虚拟机有一种网络模式。本页介绍如何选择网络模式、在虚拟机运行时切换模式，以及如何为运行中的虚拟机断开网络；本节的其他页面介绍隧道模式、地址、端口转发和名称。
 
 ## 网络模式
 
@@ -8,11 +8,13 @@
 | --- | --- | --- |
 | `nat` | 通过 `vphone-hv` 在 Mac 上建立的普通连接 | 默认模式。 |
 | [`tunnel`](tunnel.md) | 方式相同，客户机的连接还可以经过 SOCKS5 代理 | Mac 上的工具需要观察或过滤客户机的连接。 |
-| `none` | 没有网络设备 | 客户机必须保持离线。 |
+| `none` | 没有网络：网卡保留，链路断开 | 客户机必须保持离线。 |
 
 在 `nat` 和 `tunnel` 模式下，客户机的网卡在 `vphone-hv` 内部实现，客户机的连接像其他 App 的连接一样遵循 Mac 的路由表，因此 Mac 上的 VPN 或代理 App 会承载它们。见[工作原理](tunnel.md#工作原理)。
 
-更改网络模式后，会在虚拟机下次启动时生效。
+虚拟机运行时，选择 **功能 → 网络 → 网络模式** 并选择一种模式。客户机保留其网络设备，无需重启即可切换到新网络，选择也会保存供下次启动使用。在 Launchpad 或通过 `vm config` 设置的模式在下次启动时生效。
+
+在 `none` 模式下，客户机保留其网卡但链路断开。`none` 模式下不提供端口转发，切回 `nat` 或 `tunnel` 时会恢复。
 
 ## 选择模式
 
@@ -34,22 +36,23 @@ vphone-launchpad-cli exec vm config <name> --network tunnel
 
 ## 为运行中的虚拟机断开网络
 
-`vm network` 作用于运行中的虚拟机，它所做的一切都不会被保存：
+`vm network` 作用于运行中的虚拟机。`--mode` 的选择会保存供下次启动使用，链路和网络调节器的更改不会被保存：
 
 ```sh
 vphone-cli vm network <name>               # state of the NIC
+vphone-cli vm network <name> --mode tunnel # 切换网络模式，保存供下次启动使用
 vphone-cli vm network <name> --link down   # unplug the cable
 vphone-cli vm network <name> --link up     # plug it back in
 ```
 
-客户机会看到链路断开后又恢复。同样的请求也可以通过 `vphone.sock` 以 `{"t":"network"}` 发送，并附带 `"link":"down"` 或 `"link":"up"`。
+客户机会看到链路断开后又恢复。同样的请求也可以通过 `vphone.sock` 以 `{"t":"network"}` 发送，并附带 `"link":"down"` 或 `"link":"up"`；`"mode":"tunnel"` 会切换并保存模式。
 
 > [!NOTE]
-> 运行中的虚拟机无法切换到其他网络：`vm network` 只会把网线重新接回虚拟机启动时所用的网络。要更改模式，请使用 `vm config` 并重新启动虚拟机。
+> `vm network --link` 和网络调节器选项只影响当前运行，不会更改网络模式。请使用 `vm network --mode` 或上面的菜单。`vm config` 设置的网络模式在下次启动时生效。
 
 ## 网络调节器
 
-在运行中的 NAT 或隧道虚拟机上打开 **功能 → 网络调节器…**。设置会作用于该虚拟机双方向的以太网流量，包括 DNS 和 DHCP。Mac、其他虚拟机以及客户机控制套接字仍可访问。设置会在虚拟机停止前保持有效。
+在运行中的 NAT 或隧道虚拟机上打开 **功能 → 网络 → 网络调节器…**。**功能 → 网络** 中还有 **蜂窝网络服务…** 和网络模式选项。设置会作用于该虚拟机双方向的以太网流量，包括 DNS 和 DHCP。Mac、其他虚拟机以及客户机控制套接字仍可访问。设置会在虚拟机停止前保持有效，切换网络模式时会跟随到新网络。
 
 ```sh
 vphone-cli vm network Clementine --profile poor-wifi

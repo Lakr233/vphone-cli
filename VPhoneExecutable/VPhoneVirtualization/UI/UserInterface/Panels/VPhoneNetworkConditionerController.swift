@@ -11,8 +11,16 @@ final class VPhoneNetworkConditioner {
     private(set) var value = VPhoneNetworkCondition()
     @ObservationIgnored var onActivityChange: ((Bool) -> Void)?
 
-    init(_ network: VPhoneUserspaceNetwork) {
+    init(_ network: VPhoneUserspaceNetwork?) {
         self.network = network
+        network?.setCondition(value)
+    }
+
+    /// Moves the settings to another network (or none). The value is kept for
+    /// when a network comes back.
+    func retarget(_ network: VPhoneUserspaceNetwork?) {
+        self.network = network
+        network?.setCondition(value)
     }
 
     var status: [String: Any] { value.status }

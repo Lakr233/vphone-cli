@@ -64,7 +64,7 @@ private let expectedRows: [ExpectedRow] = [
     .init("assignFrontCamera:", on: handheld), .init("assignBackCamera:", on: handheld), .init("removeCameraSource:", on: handheld),
     .init("cycleCameraRotation:", "⌃⌘R", on: handheld), .init("selectCameraRotation:", on: handheld),
     .init("addSystemCameraSource", on: handheld), .init("addVideoFileSource", on: handheld), .init("addTestPatternSource", on: handheld),
-    .init("toggleCameraStreaming", on: handheld), .init("openNetworkConditioner"),
+    .init("toggleCameraStreaming", on: handheld), .init("selectNetworkMode:"), .init("openNetworkConditioner"),
     // Data
     .init("openFiles", "⇧⌘F"), .init("openKeychain", "⌃⌘K", on: full), .init("readSetting", "⇧⌘P"), .init("writeSetting"),
     .init("getClipboard", "⇧⌘C", on: full), .init("setClipboardText", on: full), .init("typeFromClipboard"),
@@ -101,7 +101,7 @@ struct Translations {
     /// the English text.
     static let names: Set<String> = [
         "Ping", "UDID", "Apple Park (Cupertino)", "Apple TV Remote", "Camera",
-        "Bundle ID", "HomePod", "JSON", "Mach-O", "PID", "PPID", "Panic", "Return", "SDK", "Siri", "Stackshot", "Tab", "URL", "Wi-Fi",
+        "Bundle ID", "HomePod", "JSON", "Mach-O", "NAT", "PID", "PPID", "Panic", "Return", "SDK", "Siri", "Stackshot", "Tab", "URL", "Wi-Fi",
         "jbroot", "roothide", "rootless",
     ]
 

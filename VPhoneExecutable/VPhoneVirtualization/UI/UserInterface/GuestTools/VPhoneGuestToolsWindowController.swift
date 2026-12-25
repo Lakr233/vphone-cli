@@ -97,6 +97,10 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func close() {
+        window?.close()
+    }
+
     private func makeWindow() -> NSWindow {
         let content = makeContent()
 

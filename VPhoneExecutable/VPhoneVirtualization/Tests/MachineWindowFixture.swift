@@ -32,6 +32,8 @@ final class VPhoneHypervisorBackend {
 
 final class VPhoneVirtualMachine {
     let hypervisorBackend = VPhoneHypervisorBackend()
+    var networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode = .nat
+    var isDFU = false
 }
 
 final class VPhoneVirtualMachineKeySender {

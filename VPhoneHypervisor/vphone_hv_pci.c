@@ -384,11 +384,13 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         } else if (dev->kind == DEV_KIND_NET) {
             pthread_mutex_lock(&dev->lock);
             dev->u.net.stop = true; vphone_pci_int_net_wakeup_worker(dev);
+            pthread_cond_broadcast(&dev->u.net.fd_cv);
             pthread_mutex_unlock(&dev->lock);
             if (dev->u.net.thread_running) pthread_join(dev->u.net.thread, NULL);
             if (dev->u.net.dgram_fd >= 0) close(dev->u.net.dgram_fd);
             if (dev->u.net.wakeup_pipe[0] >= 0) close(dev->u.net.wakeup_pipe[0]);
             if (dev->u.net.wakeup_pipe[1] >= 0) close(dev->u.net.wakeup_pipe[1]);
+            pthread_cond_destroy(&dev->u.net.fd_cv);
         } else if (dev->kind == DEV_KIND_SND) {
             pthread_mutex_lock(&dev->lock);
             dev->u.snd.stop = true;
