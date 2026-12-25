@@ -165,10 +165,21 @@ private final class Session {
 
     func parse(file: String, text: String) -> ParsedFile {
         if let cached = parsedFiles[file] { return cached }
-        let tree = Parser.parse(source: text)
+        let tree = Parser.parse(source: Session.withoutForeignInstaller(text))
         let parsed = ParsedFile(file: file, tree: tree, converter: SourceLocationConverter(fileName: file, tree: tree))
         parsedFiles[file] = parsed
         return parsed
+    }
+
+    /// `text` with every `if IDroidInstalld.isPresent(), ... { ... }` blanked: icli's path through the app installer of
+    /// iDroid devices, which no vphone guest runs. Offsets and lines stay as they are.
+    private static func withoutForeignInstaller(_ text: String) -> String {
+        guard text.contains("if IDroidInstalld.isPresent()") else { return text }
+        let finder = ForeignInstallerFinder()
+        finder.walk(Parser.parse(source: text))
+        var bytes = Array(text.utf8)
+        for index in finder.ranges.joined() where bytes[index] != UInt8(ascii: "\n") { bytes[index] = UInt8(ascii: " ") }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     private static nonisolated(unsafe) var fileIndexes: [String: TypeIndex] = [:]
@@ -230,6 +241,11 @@ private final class Session {
         return matched(decl, call) != nil
     }
 
+    /// A trailing closure skips a defaulted parameter that is not a function (`f(_ a: Set<Int> = [], _ body: () -> T)`).
+    private func takesTrailingClosure(_ parameter: FunctionParameterSyntax) -> Bool {
+        parameter.defaultValue == nil || parameter.type.trimmedDescription.contains("->")
+    }
+
     /// The argument index each parameter of `decl` takes from `call` (nil for a defaulted one left out);
     /// nil when the labels do not fit.
     private func matched(_ decl: FunctionDeclSyntax, _ call: FunctionCallExprSyntax) -> [Int?]? {
@@ -240,7 +256,8 @@ private final class Session {
         for parameter in decl.signature.parameterClause.parameters {
             let label = parameter.firstName.text
             if index < arguments.count, arguments[index] == label { taken.append(index); index += 1; continue }
-            if index < arguments.count, arguments[index] == "", call.trailingClosure != nil, index == arguments.count - 1 {
+            if index < arguments.count, arguments[index] == "", call.trailingClosure != nil, index == arguments.count - 1,
+               takesTrailingClosure(parameter) {
                 taken.append(index); index += 1; continue
             }
             if parameter.defaultValue != nil || parameter.ellipsis != nil { taken.append(nil); continue }
@@ -261,11 +278,32 @@ private final class Session {
         return constants
     }
 
+    /// Parameters `call` passes a closure for, with the context that closure was written in.
+    private func closureArguments(
+        _ call: FunctionCallExprSyntax?, _ decl: FunctionDeclSyntax, _ caller: Context
+    ) -> [String: PassedClosure] {
+        guard let call, let taken = matched(decl, call) else { return [:] }
+        var expressions = call.arguments.map(\.expression)
+        if let trailing = call.trailingClosure { expressions.append(ExprSyntax(trailing)) }
+        var closures: [String: PassedClosure] = [:]
+        for (parameter, index) in zip(decl.signature.parameterClause.parameters, taken) {
+            guard let index, index < expressions.count, let closure = expressions[index].as(ClosureExprSyntax.self) else { continue }
+            closures[(parameter.secondName ?? parameter.firstName).text] = PassedClosure(closure, caller)
+        }
+        return closures
+    }
+
     /// Rule 4 lookup order; zero or several matches at the first level that has any fail.
     func resolve(
         _ name: String, from context: Context, at node: some SyntaxProtocol
     ) throws -> (FunctionDeclSyntax, ParsedFile) {
         let call = Syntax(node).as(FunctionCallExprSyntax.self)
+        // `Type(...).name(...)`: only that type's function.
+        let owner = call?.calledExpression.as(MemberAccessExprSyntax.self)?.base?.as(FunctionCallExprSyntax.self)
+            .flatMap(calleeName).flatMap { typeIndex(including: context.parsed).isType($0) ? $0 : nil }
+        func accepts(_ decl: FunctionDeclSyntax, _ call: FunctionCallExprSyntax?) -> Bool {
+            self.accepts(decl, call) && (owner == nil || owner == enclosingType(decl))
+        }
         let local = functions(named: name, in: context.parsed).filter { accepts($0, call) }
         if local.count == 1 { return (local[0], context.parsed) }
         if local.count > 1 { throw context.fail(node) }
@@ -313,13 +351,15 @@ private final class Session {
     /// The key set of one function; a cycle contributes nothing. With `call`, the call site being
     /// followed, a parameter it passes a `nil` literal for is `nil` in the analysis.
     func analyze(
-        _ decl: FunctionDeclSyntax, in parsed: ParsedFile, arm: String?, call: FunctionCallExprSyntax? = nil
+        _ decl: FunctionDeclSyntax, in parsed: ParsedFile, arm: String?, call: FunctionCallExprSyntax? = nil,
+        caller: Context? = nil
     ) throws -> KeyMap {
         let id = "\(parsed.file)#\(decl.position.utf8Offset)"
         if visiting.contains(id) { return [:] }
         visiting.insert(id)
         defer { visiting.remove(id) }
-        let (scope, context) = try scope(of: decl, in: parsed, arm: arm, constants: nilArguments(call, decl))
+        var (scope, context) = try scope(of: decl, in: parsed, arm: arm, constants: nilArguments(call, decl))
+        if let caller { context.closures = closureArguments(call, decl, caller) }
         return try Analysis(scope: scope, context: context).run()
     }
 
@@ -350,9 +390,21 @@ private struct Context {
     let function: String
     let decl: FunctionDeclSyntax?
     var types = TypeEnv()
+    /// The closures the followed call passes, by parameter name.
+    var closures: [String: PassedClosure] = [:]
 
     func fail(_ node: some SyntaxProtocol) -> Unresolvable {
         return session.fail(node, parsed, function)
+    }
+}
+
+/// A closure passed to a followed helper, analysed where it was written.
+private final class PassedClosure {
+    let closure: ClosureExprSyntax
+    let context: Context
+    init(_ closure: ClosureExprSyntax, _ context: Context) {
+        self.closure = closure
+        self.context = context
     }
 }
 
@@ -417,6 +469,21 @@ private func coalesced(_ expression: ExprSyntax) -> (ExprSyntax, ExprSyntax)? {
     return (sub(parts[..<mark]), fallback)
 }
 
+/// `x as? T` and `a?.b`: storing the value under a key stores nothing when it is nil.
+private func isConditional(_ expression: ExprSyntax) -> Bool {
+    if let sequence = simplifyingTry(expression).as(SequenceExprSyntax.self) {
+        let parts = Array(sequence.elements)
+        return parts.count == 3 && parts[1].as(UnresolvedAsExprSyntax.self)?.questionOrExclamationMark?.text == "?"
+    }
+    var link: ExprSyntax? = simplifyingTry(expression)
+    while let current = link {
+        if current.is(OptionalChainingExprSyntax.self) { return true }
+        link = current.as(MemberAccessExprSyntax.self)?.base ?? current.as(FunctionCallExprSyntax.self)?.calledExpression
+            ?? current.as(SubscriptCallExprSyntax.self)?.calledExpression
+    }
+    return false
+}
+
 private func simplifyingTry(_ expression: ExprSyntax) -> ExprSyntax {
     expression.as(TryExprSyntax.self).map { simplifyingTry($0.expression) } ?? expression
 }
@@ -425,6 +492,17 @@ private func simplifyingTry(_ expression: ExprSyntax) -> ExprSyntax {
 private func calleeName(_ call: FunctionCallExprSyntax) -> String? {
     if let reference = call.calledExpression.as(DeclReferenceExprSyntax.self) { return reference.baseName.text }
     if let member = call.calledExpression.as(MemberAccessExprSyntax.self) { return member.declName.baseName.text }
+    return nil
+}
+
+/// The name of the type a function is a member of.
+private func enclosingType(_ decl: FunctionDeclSyntax) -> String? {
+    var node = Syntax(decl).parent
+    while let current = node {
+        if let owner = current.as(ExtensionDeclSyntax.self) { return owner.extendedType.trimmedDescription }
+        if let owner = current.asProtocol(NamedDeclSyntax.self), !current.is(FunctionDeclSyntax.self) { return owner.name.text }
+        node = current.parent
+    }
     return nil
 }
 
@@ -560,6 +638,18 @@ private final class ArmFinder: SyntaxVisitor {
     }
 }
 
+private final class ForeignInstallerFinder: SyntaxVisitor {
+    var ranges: [Range<Int>] = []
+    init() { super.init(viewMode: .sourceAccurate) }
+    override func visit(_ node: IfExprSyntax) -> SyntaxVisitorContinueKind {
+        guard node.elseBody == nil, node.conditions.first?.condition.trimmedDescription == "IDroidInstalld.isPresent()" else {
+            return .visitChildren
+        }
+        ranges.append(node.positionAfterSkippingLeadingTrivia.utf8Offset..<node.endPositionBeforeTrailingTrivia.utf8Offset)
+        return .skipChildren
+    }
+}
+
 /// Collects `return` statements of one scope, not entering closures or nested functions.
 private final class ReturnCollector: SyntaxVisitor {
     var returns: [ReturnStmtSyntax] = []
@@ -586,6 +676,8 @@ private final class AssignmentCollector: SyntaxVisitor {
     let scopeID: SyntaxIdentifier
     let allowMember: Bool
     var assignments: [Assignment] = []
+    /// `variable["k"] = nil`: the key is gone for the rest of that block.
+    var removals: [(key: String, position: AbsolutePosition, block: SyntaxIdentifier)] = []
     var failure: Syntax?
 
     init(variable: String, scopeID: SyntaxIdentifier, allowMember: Bool = false) {
@@ -602,6 +694,17 @@ private final class AssignmentCollector: SyntaxVisitor {
 
     override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
         let parts = Array(node.elements)
+        let top = node.parent?.as(CodeBlockItemSyntax.self)?.parent?.id == scopeID
+        // `(variable["a"], variable["b"]) = (x, y)`: one assignment per member.
+        if parts.count == 3, parts[1].is(AssignmentExprSyntax.self), let targets = parts[0].as(TupleExprSyntax.self)?.elements,
+           let values = parts[2].as(TupleExprSyntax.self)?.elements, targets.count == values.count {
+            for (target, value) in zip(targets, values) {
+                guard let sub = target.expression.as(SubscriptCallExprSyntax.self), isTarget(sub.calledExpression),
+                      let key = stringKey(sub) else { continue }
+                assignments.append(Assignment(key: key, value: value.expression, topLevel: top, position: node.position))
+            }
+            return .visitChildren
+        }
         guard parts.count >= 3,
               parts[1].is(AssignmentExprSyntax.self),
               let sub = parts[0].as(SubscriptCallExprSyntax.self),
@@ -616,11 +719,14 @@ private final class AssignmentCollector: SyntaxVisitor {
         // The value is everything after `=`: a ternary or operator chain is a sequence of its own.
         let value: ExprSyntax = parts.count == 3
             ? parts[2] : ExprSyntax(SequenceExprSyntax(elements: ExprListSyntax(parts.dropFirst(2))))
-        if value.is(NilLiteralExprSyntax.self) { return .skipChildren }
-        let item = node.parent?.as(CodeBlockItemSyntax.self)
-        let top = item?.parent?.id == scopeID && literal != nil
+        if value.is(NilLiteralExprSyntax.self) {
+            if let literal, let block = node.parent?.as(CodeBlockItemSyntax.self)?.parent {
+                removals.append((literal, node.position, block.id))
+            }
+            return .skipChildren
+        }
         for key in names {
-            assignments.append(Assignment(key: key, value: value, topLevel: top, position: node.position))
+            assignments.append(Assignment(key: key, value: value, topLevel: top && literal != nil, position: node.position))
         }
         return .visitChildren
     }
@@ -941,6 +1047,9 @@ private struct Analysis {
         return result
     }
 
+    /// Helpers that parse the JSON of the bridge call they are given.
+    private static let bridgeDecoders: Set = ["takeCString", "bridgeJSON", "sysJSON", "displayReport", "deviceJSONObject"]
+
     /// Rule 4: a followed helper, or `a.merging(b)`.
     private func keys(ofCall call: FunctionCallExprSyntax) throws -> KeyMap {
         if call.calledExpression.is(DictionaryExprSyntax.self), call.arguments.isEmpty { return [:] }
@@ -956,8 +1065,11 @@ private struct Analysis {
             return try Analysis(scope: closure.statements, context: context).run()
         }
         guard let name = calleeName(call) else { throw context.fail(call) }
-        if name == "decodeBridgeJSON" || name == "takeCString" || name.hasPrefix("decode"),
-           let bridge = bridgeName(in: call) {
+        // A closure the followed helper was given: what the call site's closure returns.
+        if call.calledExpression.is(DeclReferenceExprSyntax.self), let passed = context.closures[name] {
+            return try Analysis(scope: passed.closure.statements, context: passed.context).run()
+        }
+        if Self.bridgeDecoders.contains(name) || name.hasPrefix("decode"), let bridge = bridgeName(in: call) {
             return try bridgeKeys(bridge)
         }
         if name == "jsonObject" { return try parsedJSONKeys() }
@@ -969,7 +1081,7 @@ private struct Analysis {
         }
         if name.hasPrefix("vp_") { return try bridgeKeys(name) }
         let (decl, parsed) = try context.session.resolve(name, from: context, at: call)
-        return try context.session.analyze(decl, in: parsed, arm: nil, call: call)
+        return try context.session.analyze(decl, in: parsed, arm: nil, call: call, caller: context)
     }
 
     /// `JSONSerialization.jsonObject` of the one bridge (`icli_x_json`) or `vp_*_copy_json` native
@@ -1027,7 +1139,8 @@ private struct Analysis {
         for assignment in assignments.assignments where assignment.position < use.position {
             let found = infer(assignment.value)
             KeyMerge.merge(&result, name: assignment.key, type: found.type,
-                           presence: assignment.topLevel ? .required : .optional, nullable: found.nullable)
+                           presence: assignment.topLevel && !isConditional(assignment.value) ? .required : .optional,
+                           nullable: found.nullable)
         }
         // Rule 12: a helper that writes keys into the dictionary passed as `&name`.
         let inouts = InoutCallCollector(variable: name, scopeID: scope.id)
@@ -1039,6 +1152,14 @@ private struct Analysis {
         merges.walk(scope)
         for merge in merges.calls where merge.position < use.position {
             combine(&result, try keys(returned: merge.argument), optional: !merge.topLevel)
+        }
+        let blocks = sequence(first: Syntax(use), next: \.parent).map(\.id)
+        for removal in assignments.removals where removal.position < use.position {
+            let writtenAfter = assignments.assignments.contains {
+                $0.key == removal.key && $0.position > removal.position && $0.position < use.position
+            }
+            if writtenAfter { continue }
+            if blocks.contains(removal.block) { result[removal.key] = nil } else { result[removal.key]?.presence = .optional }
         }
         // A key written after a guard is not narrowed by it.
         let writes = assignments.assignments.map { ($0.key, $0.position) }
@@ -1106,6 +1227,11 @@ private struct Analysis {
         case .element(let array):
             return try elementKeys(of: array)
         case .value(let initializer):
+            // `if let result = try a() ?? b()`: either helper's result.
+            if let (value, fallback) = coalesced(initializer), let first = simplify(value).as(FunctionCallExprSyntax.self),
+               let second = simplify(fallback).as(FunctionCallExprSyntax.self) {
+                return KeyMerge.union([try keys(ofCall: first), try keys(ofCall: second)])
+            }
             let expression = simplify(initializer)
             if let literal = expression.as(DictionaryExprSyntax.self) {
                 return try literalKeys(literal, context, infer: infer)
@@ -1132,8 +1258,17 @@ private struct Analysis {
             }
             return try elementKeys(of: initializer)
         }
+        // icli's `appDicts(helper(), "k")` is `helper()["k"]` as an array of dictionaries; the key is "apps" without one.
+        if let call = expression.as(FunctionCallExprSyntax.self), calleeName(call) == "appDicts",
+           let dictionary = call.arguments.first?.expression, let source = simplify(dictionary).as(FunctionCallExprSyntax.self),
+           let name = calleeName(source) {
+            let key = call.arguments.dropFirst().first?.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue ?? "apps"
+            let (decl, parsed) = try context.session.resolve(name, from: context, at: source)
+            return try context.session.elementKeys(of: decl, in: parsed, key: key)
+        }
         if let sub = expression.as(SubscriptCallExprSyntax.self), let key = stringKey(sub),
-           let call = simplify(sub.calledExpression).as(FunctionCallExprSyntax.self), let name = calleeName(call) {
+           let call = simplify(sub.calledExpression).as(FunctionCallExprSyntax.self), let name = calleeName(call),
+           !(Self.bridgeDecoders.contains(name) && bridgeName(in: call) != nil) {
             let (decl, parsed) = try context.session.resolve(name, from: context, at: call)
             return try context.session.elementKeys(of: decl, in: parsed, key: key)
         }
@@ -1270,12 +1405,13 @@ private struct Analysis {
     }
 }
 
-/// The first call of an `icli_*_json` bridge function.
+/// The first call of an `icli_*_json` bridge function, or of a `vp_icli_*` wrapper around one.
 private final class BridgeCallFinder: SyntaxVisitor {
     var name: String?
     init() { super.init(viewMode: .sourceAccurate) }
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-        if name == nil, let callee = calleeName(node), callee.hasPrefix("icli_"), callee.hasSuffix("_json") {
+        if name == nil, let callee = calleeName(node),
+           callee.hasPrefix("icli_") && callee.hasSuffix("_json") || callee.hasPrefix("vp_icli_") {
             name = callee
         }
         return .visitChildren

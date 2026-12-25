@@ -65,6 +65,12 @@ final class DriftTests: XCTestCase {
         XCTAssertEqual(check(), DriftReport())
     }
 
+    func testPagedProducerMayWriteDispatchKeysItself() throws {
+        try testPagedMethodMayDeclareDispatchKeys()
+        try mutate(Self.clipPath, "\"count\": count]", "\"count\": count, \"truncated\": count > 1]")
+        XCTAssertEqual(check(), DriftReport())
+    }
+
     func testNonPagedMethodListingDispatchKeysFails() throws {
         try mutate(Self.catalog, "count:integer,text:string", Self.pagedCells)
         let report = check()

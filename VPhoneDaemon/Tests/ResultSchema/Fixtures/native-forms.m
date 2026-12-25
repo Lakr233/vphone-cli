@@ -337,3 +337,85 @@ NSDictionary *formsBoxedC(int a, int b) {
     return @{@"eq": @(a == b), @"ne": @(a != b), @"lt": @(a < b), @"ge": @(a >= b), @"and": @(a && b),
              @"or": @(a || b), @"not": @(!a), @"real": @(real), @"yes": @YES};
 }
+
+// Several declarators in one statement, and `NSMutableDictionary.new`.
+// expect: severalDeclarators => count:integer,label:string?
+NSDictionary *severalDeclarators(int n) {
+    NSDictionary *first = remoteless(n), *second = nil;
+    if (n > 1) return first;
+    NSMutableDictionary *d = NSMutableDictionary.new, *other = nil;
+    d[@"count"] = @(n);
+    return d;
+}
+
+NSDictionary *remoteless(int n) { return @{@"count": @(n), @"label": @"x"}; }
+
+// `addEntriesFromDictionary:` adds the keys of its argument.
+// expect: addsEntries => base:integer,count:integer,label:string,late:string?
+NSDictionary *addsEntries(int n) {
+    NSMutableDictionary *d = [@{@"base": @1} mutableCopy];
+    [d addEntriesFromDictionary:remoteless(n)];
+    if (n) [d addEntriesFromDictionary:@{@"late": @"x"}];
+    return d;
+}
+
+// `c ? @"a" : @"b": x ?: y` is one of two keys.
+// expect: eitherKey => list:array?,list_error:string?,size:integer
+NSDictionary *eitherKey(NSArray *list, NSString *error, int size) {
+    return @{list ? @"list" : @"list_error": list ?: error, @"size": @(size)};
+}
+
+// Keys from a column of a local table: all of them when the loop covers the table.
+// expect: tableKeys => alpha:string,beta:string,gamma:integer?
+NSDictionary *tableKeys(int n) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    struct { NSString *__unsafe_unretained out, *__unsafe_unretained a; } fields[] = {{@"alpha", @"x"}, {@"beta", nil}};
+    for (size_t i = 0; i < 2; i++) d[fields[i].out] = fields[i].a ? textOf(fields[i].a) : nil;
+    struct { NSString *__unsafe_unretained key; int code; } codes[] = {{@"gamma", 3}};
+    for (size_t i = 0; i < 1; i++) {
+        if (n > codes[i].code) d[codes[i].key] = @(n);
+    }
+    return d;
+}
+
+static NSString *textOf(NSString *value) { return value; }
+
+// The block given to a query helper produces the result; `v.copy` has the type of `v`.
+// expect: blockQuery => items:array,pid:integer
+NSDictionary *blockQuery(int pid) {
+    return runAXQuery(^{ return queryRows(pid); }, ^BOOL(NSDictionary *r) { return r.count == 0; });
+}
+
+static NSDictionary *queryRows(int pid) {
+    NSMutableArray *rows = NSMutableArray.new;
+    return @{@"items": rows.copy, @"pid": @(pid)};
+}
+
+// A function that returns its value only after the CFBoolean check returns a boolean.
+// expect: checkedBoolean => visible:boolean
+NSDictionary *checkedBoolean(void) {
+    NSNumber *value = readBoolean();
+    return @{@"visible": value};
+}
+
+static NSNumber *readBoolean(void) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("k"), CFSTR("d"));
+    if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) return CFBridgingRelease(v);
+    if (v) CFRelease(v);
+    return nil;
+}
+
+// A variable only an out-argument sets has the keys the callee stores there.
+// expect: outArgument => error:string?,missing:boolean?,path:string?
+char *outArgument(int n) {
+    char *reply = NULL;
+    id found = findThing(n, &reply);
+    if (!found) return reply;
+    return icli_json_or_empty(@{@"path": @"x"});
+}
+
+static id findThing(int n, char **reply) {
+    if (n > 1) { *reply = icli_json_or_empty(@{@"error": @"x"}); return nil; }
+    if (n) *reply = icli_json_or_empty(@{@"missing": @YES});
+    return nil;
+}
