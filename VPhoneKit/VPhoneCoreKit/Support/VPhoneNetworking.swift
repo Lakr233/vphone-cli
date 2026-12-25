@@ -722,6 +722,9 @@ public enum VPhoneNetworking {
 
     static func validatePortForwards(_ forwards: [PortForward], mode: NetworkMode) throws {
         guard !forwards.isEmpty else { return }
+        // Mode none has no network to forward into, but keeps the configured
+        // forwards so turning the network back on serves them again.
+        guard mode != .off else { return }
         guard mode == .nat || mode == .tunnel else {
             throw VPhoneNetworkingError.portForwardUnsupported(mode: mode == .off ? "none" : mode.rawValue)
         }

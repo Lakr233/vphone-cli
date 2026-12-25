@@ -115,6 +115,17 @@ extension VPhoneHostAutomationServer {
                     }
                     try virtualMachine.setNetworkLink(up: link == "up")
                 }
+                if let mode = json["mode"] {
+                    guard let text = mode as? String,
+                          let networkMode = VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode(rawValue: text)
+                    else {
+                        return Self.makeReply(ok: false, error: "mode must be nat, tunnel or none")
+                    }
+                    guard let onNetworkModeChange else {
+                        return Self.makeReply(ok: false, error: "the network mode cannot be changed in DFU mode")
+                    }
+                    try onNetworkModeChange(networkMode)
+                }
                 return Self.makeReply(ok: true, result: virtualMachine.networkStatus)
 
             case "usbip":

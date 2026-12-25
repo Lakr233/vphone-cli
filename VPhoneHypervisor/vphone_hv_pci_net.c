@@ -155,14 +155,17 @@ int vphone_pci_attach_net_fd(vphone_pci_bus_t *bus, const uint8_t mac[6], int dg
         int dfd = dup(dgram_fd);
         if (dfd < 0) goto fail;
         dev->u.net.dgram_fd = dfd;
-        if (pipe(dev->u.net.wakeup_pipe) < 0) goto fail;
-        for (int i = 0; i < 2; i++) {
-            int fl = fcntl(dev->u.net.wakeup_pipe[i], F_GETFL, 0);
-            if (fl >= 0) fcntl(dev->u.net.wakeup_pipe[i], F_SETFL, fl | O_NONBLOCK);
-        }
-        if (pthread_create(&dev->u.net.thread, NULL, net_worker_main, dev) != 0) goto fail;
-        dev->u.net.thread_running = true;
     }
+    /* The worker exists in every mode so a backend socket can be attached and
+     * removed while the guest runs: with no fd it waits only on the wakeup
+     * pipe. */
+    if (pipe(dev->u.net.wakeup_pipe) < 0) goto fail;
+    for (int i = 0; i < 2; i++) {
+        int fl = fcntl(dev->u.net.wakeup_pipe[i], F_GETFL, 0);
+        if (fl >= 0) fcntl(dev->u.net.wakeup_pipe[i], F_SETFL, fl | O_NONBLOCK);
+    }
+    if (pthread_create(&dev->u.net.thread, NULL, net_worker_main, dev) != 0) goto fail;
+    dev->u.net.thread_running = true;
     return 0;
 fail:
     if (dev->u.net.dgram_fd >= 0) close(dev->u.net.dgram_fd);
@@ -174,6 +177,27 @@ fail:
 
 int vphone_pci_attach_net(vphone_pci_bus_t *bus, const uint8_t mac[6]) {
     return vphone_pci_attach_net_fd(bus, mac, -1);
+}
+
+/* Replaces the datagram socket behind the guest's NIC, or with -1 takes the
+ * network away, without touching the device the guest sees. The caller keeps
+ * `dgram_fd`; the device holds its own duplicate. */
+int vphone_pci_net_set_fd(vphone_pci_bus_t *bus, int dgram_fd) {
+    if (!bus) return -1;
+    vphone_pci_dev_t *dev = &bus->slots[3];
+    if (!dev->attached || dev->kind != DEV_KIND_NET) return -1;
+    int newfd = -1;
+    if (dgram_fd >= 0) {
+        newfd = dup(dgram_fd);
+        if (newfd < 0) return -1;
+    }
+    pthread_mutex_lock(&dev->lock);
+    int oldfd = dev->u.net.dgram_fd;
+    dev->u.net.dgram_fd = newfd;
+    vphone_pci_int_net_wakeup_worker(dev);
+    pthread_mutex_unlock(&dev->lock);
+    if (oldfd >= 0) close(oldfd);
+    return 0;
 }
 
 int vphone_pci_net_set_link(vphone_pci_bus_t *bus, bool up) {

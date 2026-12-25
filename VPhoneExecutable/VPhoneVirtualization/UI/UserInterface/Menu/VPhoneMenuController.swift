@@ -12,7 +12,7 @@ class VPhoneMenuController {
     let guestPanelsWindowController: VPhoneGuestPanelsWindowController
     weak var vm: VPhoneVirtualMachine? {
         didSet {
-            updateConditionerItem()
+            updateNetworkMenu()
             vm?.networkConditioner?.onActivityChange = { [weak self] active in
                 self?.showConditionerActivity(active)
             }
@@ -25,6 +25,10 @@ class VPhoneMenuController {
     }
 
     var conditionerItem: NSMenuItem?
+    /// NAT, Tunnel and None: ticked for the mode the VM runs now.
+    var networkModeItems: [NSMenuItem] = []
+    /// Applies a network mode to the running VM and saves it.
+    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) throws -> Void)?
     var conditionerWindow: VPhoneGuestToolWindow?
     var hardwareKeyboardItem: NSMenuItem?
     var bluetoothControllerItem: NSMenuItem?

@@ -162,11 +162,21 @@ struct NetworkPlanTests {
         #expect(VPhoneUserspaceNetworkConfiguration.default.advertisedDNSServers == [VPhoneIPv4Address(192, 168, 127, 1)])
     }
 
-    @Test func `forwards are refused where they cannot work`() {
+    @Test func `forwards wait while the network is off`() throws {
         let forward = [PortForward(hostPort: 8022, guestPort: 22)]
-        #expect(throws: VPhoneNetworkingError.portForwardUnsupported(mode: "none")) {
-            _ = try VPhoneNetworking.plan(config(.off, forwards: forward))
-        }
+        let plan = try VPhoneNetworking.plan(config(.off, forwards: forward))
+        #expect(plan.attachment == .none)
+        #expect(plan.portForwards.isEmpty)
+        let nat = try VPhoneNetworking.plan(config(.nat, forwards: forward))
+        #expect(nat.portForwards == forward)
+    }
+
+    @Test func `switching to none keeps the configured forwards`() throws {
+        let forwards = [PortForward(hostPort: 8022, guestPort: 22)]
+        let current = config(.nat, forwards: forwards)
+        let next = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mode: .off))
+        #expect(next.mode == .off)
+        #expect(next.portForwards == forwards)
     }
 
     @Test func `a host port is forwarded once per address`() {

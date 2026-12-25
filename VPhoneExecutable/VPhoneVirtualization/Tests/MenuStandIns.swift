@@ -23,6 +23,8 @@ final class VPhoneVirtualMachine {
     var memorySize: UInt64 = 4 << 30
     var tunnelNetwork: AnyObject? = NSObject()
     var networkConditioner: VPhoneNetworkConditionerModel? = VPhoneNetworkConditionerModel()
+    var networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode = .nat
+    var isDFU = false
     func pause() async throws { isPaused = true }
     func resume() async throws { isPaused = false }
     func resumeWhenSettled() async throws { isPaused = false }

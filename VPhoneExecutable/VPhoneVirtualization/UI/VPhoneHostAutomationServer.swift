@@ -128,6 +128,8 @@ class VPhoneHostAutomationServer {
     weak var control: VPhoneGuestControl?
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
+    /// For the `network` command's `"mode"`; nil in DFU mode or before the VM exists.
+    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) throws -> Void)?
     /// For the `battery` command; nil in DFU mode or before the VM exists.
     weak var batteryController: VPhoneBatteryController?
     /// Powers off the process cleanly after `snapshot.save` with `"exit": true`,

@@ -26,6 +26,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     var bluetoothIdentity: VPhoneBluetoothIdentity?
     var apiProxy: VPhoneAPIProxy?
     var portForwarder: VPhonePortForwarder?
+    /// Hands the latest network policy to the guest; a newer switch cancels it.
+    var networkPolicyTask: Task<Void, Never>?
     var sigintSource: DispatchSourceSignal?
     var sigtermSource: DispatchSourceSignal?
     var didAttemptAutoInstall = false
@@ -339,6 +341,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             mc.onDeviceFrameDisplayChange = { [weak wc] enabled in
                 wc?.setDeviceFrameDisplay(enabled)
             }
+            mc.onNetworkModeChange = { [weak self] mode in
+                try self?.switchNetworkMode(to: mode)
+            }
             mc.onUnlockAtStartupChange = { [config = command.config] enabled in
                 let manifest = try VPhoneVirtualMachineManifest.load(from: config)
                 try manifest.updating(unlocksAtStartup: enabled).write(to: config)
@@ -545,6 +550,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             vm.setControlSocket(server.boundSocket)
         }
         server.virtualMachine = vm
+        server.onNetworkModeChange = { [weak self] mode in
+            try self?.switchNetworkMode(to: mode)
+        }
         server.batteryController = batteryController
         server.onRequestImmediateExit = { [weak self] in
             self?.powerOff()

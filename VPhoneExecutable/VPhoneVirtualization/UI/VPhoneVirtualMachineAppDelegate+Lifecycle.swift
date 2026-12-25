@@ -2,6 +2,16 @@ import AppKit
 import Foundation
 import VPhoneCoreKit
 
+/// A network mode switch the machine cannot make, with the reason the menu
+/// shows.
+struct VPhoneNetworkSwitchError: LocalizedError {
+    let errorDescription: String?
+
+    init(_ message: String) {
+        errorDescription = message
+    }
+}
+
 // MARK: - Services, Restart & Termination
 
 @MainActor
@@ -24,14 +34,46 @@ extension VPhoneVirtualMachineAppDelegate {
     @MainActor
     func startNetworkServices(vm: VPhoneVirtualMachine, control: VPhoneGuestControl) {
         guard let plan = vm.networkPlan else { return }
+        applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: false)
+    }
+
+    /// Point vphoned's network policy and the host's forwarded ports at
+    /// `plan`. `applyToGuest` hands a new policy to a connected guest at once,
+    /// which is what a mode switch needs; at startup vphoned picks it up when
+    /// it connects.
+    @MainActor
+    func applyNetworkPlan(
+        _ plan: VPhoneNetworkPlan,
+        to control: VPhoneGuestControl,
+        network: VPhoneUserspaceNetwork?,
+        applyToGuest: Bool,
+    ) {
         control.guestIPv4Setting = plan.guestIPv4
         control.guestLocalHostName = plan.localHostName
-        control.guestStaticNames = {
+        let staticNames = {
             VPhoneNetworking.macStaticNames(plan: plan, macName: VPhoneNetworking.macLocalHostName())
+        }
+        control.guestStaticNames = staticNames
+        portForwarder?.stop()
+        portForwarder = nil
+        networkPolicyTask?.cancel()
+        networkPolicyTask = nil
+        control.onGuestIPAddressChange = nil
+        if applyToGuest, control.isConnected {
+            // With no network the guest goes back to DHCP, which drops an
+            // address vphoned held it to while it had one.
+            let names = staticNames()
+            networkPolicyTask = Task { @MainActor in
+                await control.applyGuestIPv4(plan.guestIPv4 ?? .dhcp)
+                guard !Task.isCancelled else { return }
+                await control.applyGuestLocalHostName(plan.localHostName)
+                guard !Task.isCancelled else { return }
+                await control.applyGuestStaticNames(names)
+            }
         }
         guard !plan.portForwards.isEmpty else { return }
 
-        let destination: VPhonePortForwarder.Destination = if let network = vm.tunnelNetwork {
+        let destination: VPhonePortForwarder.Destination = if let network {
             .tunnel(network)
         } else {
             .direct(plan.forwardingAddress)
@@ -51,6 +93,44 @@ extension VPhoneVirtualMachineAppDelegate {
             }
         }
         portForwarder = forwarder
+    }
+
+    /// Switch the running guest's network from the Features → Network menu.
+    @MainActor
+    func switchNetworkMode(to mode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) throws {
+        guard let vm else {
+            throw VPhoneNetworkSwitchError("The VM is not running.")
+        }
+        guard !vm.isDFU else {
+            throw VPhoneNetworkSwitchError("The network cannot be switched while the VM restores firmware in DFU mode.")
+        }
+        guard let control else {
+            throw VPhoneNetworkSwitchError("The VM is not running.")
+        }
+        guard vm.networkMode != mode else { return }
+        let manifest = try VPhoneVirtualMachineManifest.load(from: vm.configURL)
+        let previous = manifest.networkConfig
+        let config = try VPhoneNetworking.merge(into: previous, edit: VPhoneNetworkEdit(mode: mode))
+        let plan = try vm.applyNetworkConfiguration(config)
+        do {
+            try manifest.updating(networkConfig: config).write(to: vm.configURL)
+            try VPhoneHostFilePermissions.makeAccessible(at: vm.configURL)
+        } catch {
+            // Keep what the VM runs and what the next launch reads in step.
+            do {
+                try vm.applyNetworkConfiguration(previous)
+            } catch {
+                print("[network] could not put the previous network back: \(error)")
+            }
+            menuController?.updateNetworkMenu()
+            throw error
+        }
+        guard let plan else {
+            throw VPhoneNetworkSwitchError("The network could not be configured.")
+        }
+        applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+        menuController?.updateNetworkMenu()
+        print("[network] mode is now \(mode.rawValue)")
     }
 
     @MainActor
@@ -108,6 +188,7 @@ extension VPhoneVirtualMachineAppDelegate {
         hostAutomationServer?.stop()
         portForwarder?.stop()
         apiProxy?.stop()
+        networkPolicyTask?.cancel()
         control?.stop()
         developerTunnel?.stop()
         vm?.stopBalloonMonitoring()

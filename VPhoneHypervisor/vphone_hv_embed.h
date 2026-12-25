@@ -124,6 +124,7 @@ void                 vphone_hv_session_usb_ip_status(vphone_hv_session_t *s, boo
                                                      bool *out_attached, uint16_t *out_port);
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
 bool                 vphone_hv_session_get_net_link(vphone_hv_session_t *s);
+int                  vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd);
 
 /* Synthetic battery / power source (AvpPowerSourceDevice 0x106b:0x1a07) */
 void                 vphone_hv_session_set_battery(

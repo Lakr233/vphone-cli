@@ -4,23 +4,26 @@ import VPhoneCoreKit
 
 // MARK: - network
 
-/// The NIC of a running VM: show it, or unplug and replug it. Nothing here is
-/// saved; `vm config` changes what the next launch uses, and moving to another
-/// network needs a restart (see `VPhoneVirtualMachine.setNetworkLink`).
+/// The NIC of a running VM: show it, switch its network mode, unplug and replug
+/// it, or condition its traffic. A mode switch is saved for the next launch;
+/// link and conditioner changes last until the VM stops.
 struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "network",
         abstract: "Inspect the NIC, change link state, or condition VM traffic",
         discussion: """
-        Without options, prints the NIC's state. --link down unplugs the guest's cable and \
-        --link up plugs it back in; the guest sees the link drop and come back. Nothing is \
-        saved. To move the VM to another network, change it with vm config and restart it.
+        Without options, prints the NIC's state. --mode switches the running VM to nat, tunnel \
+        or none without restarting it, and saves the choice for the next launch. --link down \
+        unplugs the guest's cable and --link up plugs it back in; the guest sees the link drop \
+        and come back. Neither --link nor conditioner options are saved.
         """,
     )
 
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String?
     @Option(name: .long, help: "up | down") var link: String?
+    @Option(name: .long, help: "nat | tunnel | none: switch the running VM's network now, saved for the next launch")
+    var mode: String?
     @Flag(name: .shortAndLong, help: "Emit JSON") var json = false
 
     @Option(help: "Apply a network profile: \(VPhoneNetworkCondition.presets.map(\.id).joined(separator: ", "))")
@@ -72,12 +75,19 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         if let link, link != "up", link != "down" {
             throw ValidationError("--link must be up or down.")
         }
+        if let mode, !["nat", "tunnel", "none"].contains(mode) {
+            throw ValidationError("--mode must be nat, tunnel or none.")
+        }
+        if mode != nil, !settings.isEmpty || link != nil {
+            throw ValidationError("Use --mode separately from link and conditioner options.")
+        }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
         let socketPath = bundle.url.appendingPathComponent("vphone.sock").path
 
         var request: [String: Any] = ["t": "network"]
         request["link"] = link
+        request["mode"] = mode
         if !settings.isEmpty {
             request = ["t": "network.conditioner", "settings": settings]
         }
@@ -105,6 +115,9 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
             print("loss in/out:  \(number("inbound_loss"))/\(number("outbound_loss"))%")
         }
         if !settings.isEmpty { return }
+        if let mode = status["mode"] as? String {
+            print("mode:       \(mode)")
+        }
         guard status["device"] as? Bool == true else {
             print("\(name): no network device")
             return

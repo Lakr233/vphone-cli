@@ -1,6 +1,6 @@
 # Networking
 
-Each VM has one network mode. This page shows how to pick it and how to unplug a running VM's network; the other pages in this section cover tunnel mode, addresses, port forwarding and names.
+Each VM has one network mode. This page shows how to pick it, change it while the VM runs, and unplug a running VM's network; the other pages in this section cover tunnel mode, addresses, port forwarding and names.
 
 ## Network modes
 
@@ -8,11 +8,13 @@ Each VM has one network mode. This page shows how to pick it and how to unplug a
 | --- | --- | --- |
 | `nat` | Through ordinary connections that `vphone-hv` opens on the Mac | The default. |
 | [`tunnel`](tunnel.md) | The same way, and the guest's connections can also go through a SOCKS5 proxy | A tool on the Mac has to observe or filter the guest's connections. |
-| `none` | No network device | The guest must stay offline. |
+| `none` | No network: the card stays, its link is down | The guest must stay offline. |
 
 In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`, and the guest's connections follow the Mac's routing table like any other app's, so a VPN or a proxy app on the Mac carries them. See [How it works](tunnel.md#how-it-works).
 
-A change of mode applies the next time the VM starts.
+While the VM runs, choose **Features → Network → Network Mode** and pick a mode. The guest keeps its network device and moves to the new network without restarting. The choice is saved for the next launch. A mode set in Launchpad or with `vm config` applies at the next start.
+
+In `none` the guest keeps its network card with the link down. Port forwards are not served in `none` and come back when `nat` or `tunnel` is chosen again.
 
 ## Choose a mode
 
@@ -34,22 +36,23 @@ vphone-launchpad-cli exec vm config <name> --network tunnel
 
 ## Unplug a running VM
 
-`vm network` acts on a running VM, and nothing it does is saved:
+`vm network` acts on a running VM. `--mode` is saved for the next start; the link and conditioner changes are not:
 
 ```sh
 vphone-cli vm network <name>               # state of the NIC
+vphone-cli vm network <name> --mode tunnel # switch the network mode, saved for the next start
 vphone-cli vm network <name> --link down   # unplug the cable
 vphone-cli vm network <name> --link up     # plug it back in
 ```
 
-The guest sees the link drop and come back. The same request is available on `vphone.sock` as `{"t":"network"}`, with `"link":"down"` or `"link":"up"`.
+The guest sees the link drop and come back. The same request is available on `vphone.sock` as `{"t":"network"}`, with `"link":"down"` or `"link":"up"`; `"mode":"tunnel"` switches and saves the mode.
 
 > [!NOTE]
-> A running VM cannot move to another network: `vm network` only plugs the cable back into the network the VM started on. To change the mode, use `vm config` and restart the VM.
+> `vm network --link` and the conditioner options only affect the current run; they do not change the network mode. Use `vm network --mode` or the menu above. `vm config` changes the mode at the next start.
 
 ## Network Conditioner
 
-Open **Features → Network Conditioner…** on a running NAT or tunnel VM. The settings apply to both directions of that VM's Ethernet traffic, including DNS and DHCP. The Mac, other VMs and the guest control socket stay reachable. Settings last until the VM stops.
+Open **Features → Network → Network Conditioner…** on a running NAT or tunnel VM. **Features → Network** also holds **Cellular Services…** and the mode picker. The settings apply to both directions of that VM's Ethernet traffic, including DNS and DHCP. The Mac, other VMs and the guest control socket stay reachable. Settings last until the VM stops, and follow it when the network mode changes.
 
 ```sh
 vphone-cli vm network Clementine --profile poor-wifi

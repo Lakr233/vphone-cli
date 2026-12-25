@@ -20,6 +20,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case pauseFailed(Int32)
         case resumeFailed(Int32)
         case networkLinkFailed(Int32)
+        case networkBackendFailed(Int32)
         case usbIPFailed(String)
         case balloonConfigureFailed(Int32)
         case balloonDisabled
@@ -37,6 +38,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not resume Hypervisor guest (error \(code))."
             case let .networkLinkFailed(code):
                 "Could not update Hypervisor network link state (error \(code))."
+            case let .networkBackendFailed(code):
+                "Could not switch the Hypervisor network backend (error \(code))."
             case let .usbIPFailed(message):
                 "Could not offer the guest's USB device: \(message)."
             case let .balloonConfigureFailed(code):
@@ -86,7 +89,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let cameraSocketPath: String
     let usbSocketPath: String
     let usbmuxdSocketPath: String
-    let hasNetworkDevice: Bool
+    private(set) var hasNetworkDevice: Bool
     let isBalloonEnabled: Bool
     let isACPowerOnly: Bool
     let isDFU: Bool
@@ -387,6 +390,15 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = vphone_hv_session_set_net_link(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
+    }
+
+    /// Points the guest's NIC at another datagram socket (or none, with nil)
+    /// without detaching the device, so a running guest can change networks.
+    func setNetworkBackend(fd: Int32?) throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        let rc = vphone_hv_session_set_net_fd(session, fd ?? -1)
+        guard rc == 0 else { throw BackendError.networkBackendFailed(rc) }
+        hasNetworkDevice = fd != nil
     }
 
     // MARK: - USB/IP

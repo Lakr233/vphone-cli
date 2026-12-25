@@ -54,7 +54,7 @@ Stop the machine, then:
 vphone-cli vm config <name> --intercept socks5://host:1080
 ```
 
-This applies only in `tunnel` mode and takes effect at the next start. Each guest TCP connection is opened through the proxy with a SOCKS5 CONNECT to its original destination. Traffic to the gateway still connects directly to the Mac's loopback (`127.0.0.1`) and never goes through the proxy.
+This applies only in `tunnel` mode. Switching to `tunnel` while the VM runs picks up the current setting; otherwise it takes effect at the next start. Each guest TCP connection is opened through the proxy with a SOCKS5 CONNECT to its original destination. Traffic to the gateway still connects directly to the Mac's loopback (`127.0.0.1`) and never goes through the proxy.
 
 QUIC rides UDP, which the proxy does not carry, so a QUIC app would bypass the proxy. Add `--intercept-block-quic` to drop guest UDP to port 443, which makes those apps fall back to TCP the proxy can carry:
 
