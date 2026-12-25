@@ -319,7 +319,7 @@ struct VPhoneCustomFirmwarePatchMetalVertexIDFormatCommand: ParsableCommand {
 struct VPhoneCustomFirmwarePatchTextRecognitionANECommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-text-recognition-ane",
-        abstract: "Let TextRecognition choose its E5 models on the paravirtual Neural Engine",
+        abstract: "Run TextRecognition's E5 models on the CPU of a guest without a Neural Engine",
     )
 
     @Argument(
@@ -328,7 +328,7 @@ struct VPhoneCustomFirmwarePatchTextRecognitionANECommand: ParsableCommand {
     )
     var chunksDirectory: URL
 
-    @Flag(name: .customLong("dry-run"), help: "Report the patch site without writing")
+    @Flag(name: .customLong("dry-run"), help: "Report the patch sites without writing")
     var dryRun = false
 
     @OptionGroup var undo: DyldSharedCacheUndoOptions
