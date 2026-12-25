@@ -174,20 +174,39 @@ buffer code. CoreRecognition, VisionKitCore and InputToolKit ask
 `deviceHasAppleNeuralEngine` alone.
 
 **Not repaired by this patch.** `VNClassifyImageRequest` and
-`VNGenerateImageFeaturePrintRequest` failed in a 27.3.1 guest before this change,
-with "Loading espresso Network [espresso error: -2]", an input/output error, and
-nothing here changes what they load. The likely cause is of the same kind: Vision
-and VisionCore ship networks such as `SCL_v0.3.1_…` and `MRC5heads_…` with an
-`H17.espresso.hwx` for the Neural Engine and no `.espresso.weights`. Which file
-the request fails to open was not traced.
+`VNGenerateImageFeaturePrintRequest` fail in a 27.3.1 guest before and after this
+change, with "Loading espresso Network [espresso error: -2]", an input/output
+error. The likely cause is of the same kind: Vision and VisionCore ship networks
+such as `SCL_v0.3.1_…` and `MRC5heads_…` with an `H17.espresso.hwx` for the
+Neural Engine and no `.espresso.weights`. Which file the request fails to open
+was not traced.
 
 **Existing guests.** The undo log of an earlier version holds a record of the
 `tbz`. Such a record marks the earlier implementation as outdated, so an
 environment update reverts it and applies this one.
 
-**Validation.** iOS 26.x and 27.x are checked offline only so far. The tests run
-the finder on code copied from the shared caches of iPhone17,3 23G90 and 24C101,
-not on a whole cache. The `H17.e5` of the 23G90 detector names every input and
-output of the host's model, and that program is written for the iOS 18 operation
-set. The live results on 2.x (iPhone18,2, 24A446, a paravirtual Neural
-Engine) say nothing about a guest of 3.x and are no longer listed here.
+**Validation, iOS 27.3.1.** Checked in a guest: iPhone17,3 24C101 with cloudOS
+27.2, before and after an environment update that replaced the earlier change. The
+finder ran on the guest's whole shared cache and wrote three sites.
+
+| Request | Before | After |
+| --- | --- | --- |
+| `ui.ocr`, Settings | `CRImageReaderError` 9 | 20 lines on every call, 1.1 s |
+| `ui.ocr`, Home Screen | not measured | 21 to 23 lines, 1.1 to 1.3 s |
+| `ui.ocr`, first call after a restart, Lock Screen | `CRImageReaderError` 9 | 5 lines, 1.3 s |
+| Accurate, Chinese and English, a picture of five lines | fails | five lines, both Chinese lines without an error; 1.8 s, then 1.4 s |
+| Accurate, English only | not measured | the three Latin lines without an error; 1.2 s, then 1.0 s |
+| Fast | four lines, 0.02 s once warm | the same |
+| `VNDetectFaceRectanglesRequest` | no error, 0.06 s once warm | the same |
+
+`deviceHasAppleNeuralEngine` still answers 0. `ui.ocr` straight after an unlock
+can return no line, because the Lock Screen is still moving away and nothing on
+the screen has text.
+
+**Validation, iOS 26.x.** Checked offline only. The tests run the finder on code
+copied from the shared cache of iPhone17,3 23G90, not on the whole cache. The
+`H17.e5` of its detector names every input and output of the host's model, and
+that program is written for the iOS 18 operation set.
+
+The live results on 2.x (iPhone18,2, 24A446, a paravirtual Neural Engine) say
+nothing about a guest of 3.x and are no longer listed here.
