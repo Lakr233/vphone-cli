@@ -46,6 +46,7 @@ enum VPhoneVirtualMachine {
         let isDFU: Bool
         let cpuCount = 2, screenWidth = 1, screenHeight = 1, screenPPI = 1
         let screenScale = 1.0
+        var screenRefreshRate = 60
         let memorySize: UInt64 = 1 << 30
         let kernelDebugPort: Int? = nil
         let headless = false, hasInternalBattery = true
@@ -56,12 +57,14 @@ enum VPhoneVirtualMachine {
 // MARK: - The recording session
 
 nonisolated(unsafe) private var recorded: String?
+nonisolated(unsafe) private var recordedRefreshRate: UInt32 = 0
 
 @_cdecl("vphone_hv_session_create")
 func recordConfiguration(
     _ configuration: UnsafePointer<vphone_hv_config_t>, _: UnsafeMutablePointer<CChar>?, _: Int,
 ) -> OpaquePointer? {
     recorded = configuration.pointee.boot_args.map { String(cString: $0) }
+    recordedRefreshRate = configuration.pointee.screen_refresh_hz
     return nil
 }
 
@@ -76,22 +79,31 @@ enum BackendBootArgumentsTests {
             cacheMegabytes: 64, epoch: nil,
         ))
         check("local disk", disk: local, planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3")
-        check("remote disk", disk: remote, planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3")
+        check("remote disk", disk: remote, refreshRate: 120, planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3")
         check("nothing needed", disk: local, planned: nil, expected: nil)
         check("DFU", disk: local, isDFU: true, planned: "if_attach_nx=0x3", expected: nil)
-        print("backend boot arguments: 4 checks passed")
+        print("backend boot arguments and refresh rate: 4 cases passed")
     }
 
-    static func check(_ name: String, disk: VPhoneMachineDisk, isDFU: Bool = false, planned: String?, expected: String?) {
+    static func check(
+        _ name: String, disk: VPhoneMachineDisk, isDFU: Bool = false, refreshRate: Int = 60,
+        planned: String?, expected: String?,
+    ) {
         VPhoneHypervisorBootPlanner.arguments = planned
         recorded = "never created"
+        recordedRefreshRate = 0
         _ = try? VPhoneHypervisorBackend(
-            options: .init(disk: disk, isDFU: isDFU), manifest: .init(), netFD: nil, macAddress: nil, ecid: 1,
+            options: .init(disk: disk, isDFU: isDFU, screenRefreshRate: refreshRate),
+            manifest: .init(), netFD: nil, macAddress: nil, ecid: 1,
             controlSockPath: "", cameraSockPath: "", usbSockPath: "", usbmuxdSockPath: "",
             balloonEnabled: false, balloonFloorBytes: 0, headless: true, onExit: { _, _ in },
         )
         guard recorded == expected else {
             FileHandle.standardError.write(Data("FAIL \(name): \(recorded ?? "NULL")\n".utf8))
+            exit(1)
+        }
+        guard recordedRefreshRate == refreshRate else {
+            FileHandle.standardError.write(Data("FAIL \(name): expected \(refreshRate) Hz, got \(recordedRefreshRate) Hz\n".utf8))
             exit(1)
         }
     }
