@@ -306,6 +306,15 @@ public final class DyldSharedCacheSymbolResolver {
             .mapValues(\.address)
     }
 
+    /// The address that the pointer stored at `address` has after dyld's
+    /// rebasing, before any slide.
+    func rebasedPointer(at address: UInt64) throws -> UInt64 {
+        guard let offset = cache.fileOffset(of: address), let pointer = cache.resolveRebase(at: offset),
+              cache.fileOffset(of: pointer) != nil
+        else { throw PatcherError.invalidFormat("0x\(String(address, radix: 16)) holds no pointer into the shared cache") }
+        return pointer
+    }
+
     // MARK: - Image lookup
 
     private func machOFile(forImage imagePath: String) -> MachOFile? {

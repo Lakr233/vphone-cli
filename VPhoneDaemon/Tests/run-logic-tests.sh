@@ -7,8 +7,8 @@ set -euo pipefail
 # pointer scroll parameters, the Irisin package a guest takes, the
 # MobileGestalt answers vphoned adds, the value settings.set writes, the guest
 # login shell rule, the screenshot crop, scale and encode, the
-# verified-foreground outcomes, the lookup of an app that is not installed. No
-# guest is needed.
+# verified-foreground outcomes, the lookup of an app that is not installed, the
+# reason a failed text recognition gives. No guest is needed.
 
 daemon="${0:a:h:h}"
 temporary="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/vphone-logic-tests.XXXXXX")"
@@ -45,6 +45,7 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$daemon/Daemon/GuestAPI+Foreground.swift" \
     "$daemon/Daemon/GuestElementRequest.swift" \
     "$daemon/Daemon/GuestAccessibilityRequest.swift" \
+    "$daemon/Daemon/GuestTextRecognition.swift" \
     "$daemon/Tests/LogicTests.swift" \
     -o "$temporary/logic-tests"
 
@@ -80,3 +81,11 @@ for pair in "libraries:environmentLibraries" "selectedLibraries:environmentSelec
     [[ "$host_list" == "$daemon_list" ]] || { print "FAIL: host and vphoned $pair lists differ"; exit 1 }
 done
 print "environment library lists agree and include libvphonebthci.dylib"
+
+# The host writes the record that GuestTextRecognition reads.
+host_models="${daemon:h}/VPhoneExecutable/VPhoneCommand/FirmwarePatcher/CustomFirmware/CustomFirmwareTextRecognitionModels.swift"
+record="$(/usr/bin/sed -nE 's|.*static let journalPath = "([^"]+)".*|/\1|p' "$host_models")"
+/usr/bin/grep -qF "static let recordPath = \"$record\"" "$daemon/Daemon/GuestTextRecognition.swift" \
+    && /usr/bin/grep -qF 'root["LeftOut"] = journal.leftOut' "$host_models" \
+    || { print "FAIL: host and vphoned disagree about the text recognition record"; exit 1 }
+print "text recognition record agrees"

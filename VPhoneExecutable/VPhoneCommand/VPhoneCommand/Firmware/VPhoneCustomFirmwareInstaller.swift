@@ -3039,7 +3039,8 @@ struct VPhoneCustomFirmwareInstaller {
         ]
         // TextRecognition's E5 sources from the host, then the cache patch that
         // selects them. E5 selected without the sources fails every accurate
-        // request, so the patch is not applied over a set that failed to install.
+        // request, so the patch is not applied over a set that failed to install,
+        // and neither is done in a guest whose detector cannot open them.
         let textRecognition = FirmwareGuestSystemPatchSet.textRecognitionANE
         var textRecognitionModels = false
         isolate([textRecognition]) {
@@ -3049,13 +3050,22 @@ struct VPhoneCustomFirmwareInstaller {
                 notApplicable.insert(textRecognition)
                 print("  [*] Not needed: \(textRecognition) (\(fact))")
             } else if plan?.isEnabled(textRecognition) == true {
-                try installTextRecognitionModels(system: system)
-                textRecognitionModels = true
+                let probe = try DyldSharedCacheTextRecognitionANEPatcher.patch(
+                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                if let loader = probe.loader {
+                    try installTextRecognitionModels(system: system, loader: loader)
+                    textRecognitionModels = true
+                } else if case let .leftOut(reason) = probe.outcome {
+                    leftOut[textRecognition] = reason
+                } else if case let .notNeeded(fact) = probe.outcome {
+                    notApplicable.insert(textRecognition)
+                    print("  [*] Not needed: \(textRecognition) (\(fact))")
+                }
             } else if try CustomFirmwareTextRecognitionModels.uninstall(system: system) {
                 print("  [+] \(textRecognition): removed the TextRecognition model sources it added")
             }
         }
-        if textRecognitionModels || plan?.isEnabled(textRecognition) != true {
+        if textRecognitionModels || leftOut[textRecognition] != nil || plan?.isEnabled(textRecognition) != true {
             dyld.append((textRecognition, "patch-text-recognition-ane", [dsc]))
         }
         // Probe the actual binaries without changing the cache, undo log or
@@ -3182,10 +3192,18 @@ struct VPhoneCustomFirmwareInstaller {
         try applyDyldPatches(
             dyld.filter { !preservedGLES.contains($0.id) },
             dsc: dsc, cacheRelative: cacheRelative, system: system, plan: plan, priorGuest: priorGuest,
-            disabled: skippedGLES.union(skippedX1),
+            disabled: skippedGLES.union(skippedX1).union(leftOut[textRecognition] == nil ? [] : [textRecognition]),
             live: &live, notApplicable: &notApplicable, leftOut: &leftOut, failures: &failures,
         )
         try requireX1Bootstrap()
+        if plan?.isEnabled(textRecognition) == true, !live.contains(textRecognition), let reason = leftOut[textRecognition]?.reason ?? failures[textRecognition] {
+            isolate([textRecognition]) {
+                try CustomFirmwareTextRecognitionModels.leaveOut(reason, system: system, owner: Self.guestOwner)
+            }
+            if let line = leftOut[textRecognition].flatMap({ FirmwareGuestPatchOutcome.leftOut($0).line }) {
+                print("  [!] \(textRecognition):\(line.dropFirst("  [!]".count))")
+            }
+        }
 
         guard on(depthClip) == live.contains(depthClip), failures[depthClip] == nil else {
             throw ValidationError("GLES viewport update or rollback failed; the private disk clone was discarded.")
@@ -4298,9 +4316,11 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// Idempotent dyld patches whose receipts cannot identify stale implementations.
+    /// A site that a later version adds is written by the next run.
     private static let dyldPatchesRerunWhenLive: Set<String> = [
         "dyld-boot-maxslide",
         FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
+        FirmwareGuestSystemPatchSet.textRecognitionANE,
     ]
 
     /// Apply the enabled dyld cache patches whose state differs from what was
@@ -4389,16 +4409,7 @@ struct VPhoneCustomFirmwareInstaller {
                 // Already applied; leave it, no scan — unless the bytes on disk
                 // are an earlier implementation of the same identifier. Then put
                 // the originals back and apply the current one, in this run.
-                if Self.dyldPatchesRerunWhenLive.contains(entry.id) {
-                    do {
-                        try apply(entry)
-                    } catch {
-                        failures[entry.id] = FirmwarePatchMiss.reason(for: error)
-                        live.insert(entry.id)
-                        print("  [!] \(entry.id): re-running the applied patch failed, left as it was: \(error)")
-                        try requireBootstrap(entry.id, error: error)
-                    }
-                } else if let undoLog, undoLog.hasOutdatedImplementation(of: entry.id) {
+                if let undoLog, undoLog.hasOutdatedImplementation(of: entry.id) {
                     print("  [*] \(entry.id): an earlier implementation is applied; reverting it and applying the current one")
                     do {
                         try patch("patch-dsc-revert", [dsc, "--undo-log", undoAbsolute, "--patch", entry.id])
@@ -4414,6 +4425,15 @@ struct VPhoneCustomFirmwareInstaller {
                     } catch {
                         failures[entry.id] = FirmwarePatchMiss.reason(for: error)
                         print("  [!] \(entry.id): the earlier implementation was reverted but the current one failed; the cache is unpatched for it: \(error)")
+                        try requireBootstrap(entry.id, error: error)
+                    }
+                } else if Self.dyldPatchesRerunWhenLive.contains(entry.id) {
+                    do {
+                        try apply(entry)
+                    } catch {
+                        failures[entry.id] = FirmwarePatchMiss.reason(for: error)
+                        live.insert(entry.id)
+                        print("  [!] \(entry.id): re-running the applied patch failed, left as it was: \(error)")
                         try requireBootstrap(entry.id, error: error)
                     }
                 } else {
@@ -4455,14 +4475,18 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// Add the host's MIL sources for TextRecognition's E5 models, replacing
     /// what an earlier run added. Every model is checked before any write.
-    private func installTextRecognitionModels(system: VPhoneConfinedDirectory) throws {
+    private func installTextRecognitionModels(
+        system: VPhoneConfinedDirectory, loader: CustomFirmwareTextRecognitionModels.Loader,
+    ) throws {
         let resources = URL(fileURLWithPath: CustomFirmwareTextRecognitionModels.hostResources)
             .resolvingSymlinksInPath().path
         let host = try VPhoneConfinedDirectory.pin(absolutePath: resources)
         let journal = try CustomFirmwareTextRecognitionModels.readJournal(system: system)
-        let models = try CustomFirmwareTextRecognitionModels.plan(system: system, host: host, journal: journal)
+        let models = try CustomFirmwareTextRecognitionModels.plan(system: system, host: host, journal: journal, loader: loader)
         try CustomFirmwareTextRecognitionModels.install(models, system: system, journal: journal, owner: Self.guestOwner)
-        print("  [+] TextRecognition E5 sources from the host: \(models.models.joined(separator: ", "))")
+        let form = loader.detectorFolder.map { ", with plain weights in \($0)" } ?? ""
+        let size = models.files.values.reduce(0) { $0 + $1.count }
+        print("  [+] TextRecognition E5 sources from the host: \(models.models.joined(separator: ", "))\(form) (\(size) bytes)")
     }
 
     /// Restore a guest Mach-O from its `.bak`, re-sealing the bundle it lives in

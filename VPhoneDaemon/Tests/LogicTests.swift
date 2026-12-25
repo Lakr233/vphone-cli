@@ -78,8 +78,38 @@ enum LogicTests {
         do { try foregroundOutcomes() } catch { expect(false, "foreground outcomes threw \(error)") }
         elementRequests()
         accessibilityRequests()
+        do { try textRecognitionReason() } catch { expect(false, "text recognition reason threw \(error)") }
         print("\(checks) checks, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// A failed text recognition names the reason the install recorded.
+    static func textRecognitionReason() throws {
+        let vision = "System text recognition is unavailable on this device: CRImageReaderError error 6."
+        func record(_ root: [String: Any]) throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: root, format: .xml, options: 0)
+        }
+        func message(_ record: Data?, _ error: IcliError) -> String? {
+            do {
+                try GuestTextRecognition.explained(record: record) { throw error }
+                return nil
+            } catch { return (error as? IcliError)?.message }
+        }
+        let leftOut = try record(["Files": [String](), "Directories": [String](), "LeftOut": "no way to a model"])
+        let reason = "Accurate text recognition is unavailable in this guest: no way to a model"
+        expectEqual(message(leftOut, .unavailable(vision)), reason)
+        // Another failure, and guests without a recorded reason, keep Vision's words.
+        expectEqual(message(leftOut, .failed("OCR screenshot failed")), "OCR screenshot failed")
+        for other in try [nil, Data("x".utf8), record(["Files": ["a"], "Directories": [String]()]), record(["LeftOut": ""])] {
+            expectEqual(message(other, .unavailable(vision)), vision)
+        }
+        expectEqual(try GuestTextRecognition.explained(record: leftOut) { 3 }, 3)
+
+        let failed: [String: Any] = ["error": "unavailable", "message": vision]
+        expectEqual(GuestTextRecognition.explained(payload: failed, record: leftOut)["message"] as? String, reason)
+        expectEqual(GuestTextRecognition.explained(payload: failed, record: nil)["message"] as? String, vision)
+        let recognized: [String: Any] = ["count": 0, "engine": "vision"]
+        expectEqual(NSDictionary(dictionary: GuestTextRecognition.explained(payload: recognized, record: leftOut)), NSDictionary(dictionary: recognized))
     }
 
     /// The completed-bootstrap record and its conversion from earlier JSON.

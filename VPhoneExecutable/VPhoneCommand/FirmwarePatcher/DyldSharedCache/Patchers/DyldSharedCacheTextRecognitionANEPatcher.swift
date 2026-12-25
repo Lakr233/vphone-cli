@@ -26,6 +26,16 @@
 //    table structure encoder, which hands Espresso the Neural Engine) asks
 //    `deviceHasAppleNeuralEngine` instead, which stays false. Such a caller is
 //    known by the engine number, read from that predicate's own block.
+// 4. Up to iOS 26 the framework opens a model through VisionCore, which takes a
+//    folder without a hardware binary for this device only when its name has the
+//    extension of a compiled model, `mlmodelc`. The shipped folder is
+//    `NAME.mlmodelc.bundle`, so its source is never read. The detector then asks
+//    its bundle for `NAME.mlmodelc` without a type, where the install puts the
+//    source. The extension is read from VisionCore. From iOS 27 the framework
+//    compiles the shipped folder itself.
+//
+// Without a way to the models the change is left out as a whole and says why:
+// the first three alone would look applied and leave every request failing.
 //
 // A function nothing calls is refused: patching it would be reported as live
 // and change nothing.
@@ -40,6 +50,8 @@ public struct DyldSharedCacheTextRecognitionANEPatch: Sendable {
     public let sitesWritten: Int
     public let reattestation: DyldSharedCacheReattestation?
     public let outcome: FirmwareGuestPatchOutcome
+    /// Where the models' source has to be. Nil when nothing is patched.
+    public let loader: CustomFirmwareTextRecognitionModels.Loader?
 }
 
 public enum DyldSharedCacheTextRecognitionANEPatcher {
@@ -63,6 +75,15 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
     static let gestaltSymbol = "_MGGetSInt64Answer"
     static let espressoImage = "/System/Library/PrivateFrameworks/Espresso.framework/Espresso"
     static let createContextSymbol = "_espresso_create_context"
+    /// How TextRecognition opens a model: through VisionCore, or on its own.
+    static let sourceLoaderSymbol = "+[CRE5MLUtilities E5RTProgramLibraryForModelURL:error:]"
+    static let compilerSymbol = "_$s15TextRecognition18E5RTProgramLibraryC4from18compilationOptions14exclaveContextAC10Foundation3URLV_AA0cde11CompilationH0VSgAA07ExclaveJ0VtKcfc"
+    static let sourceLoaderCalls = ["isModelSourceURL:", "modelSourceFromURL:error:", "compileModelSource:options:error:"]
+    static let visionCoreImage = "/System/Library/PrivateFrameworks/VisionCore.framework/VisionCore"
+    static let sourceTestSymbol = "+[_VisionCoreE5RTCompiledMLModelSource isModelSourceURL:]"
+    /// The E5 text detector's model class, whatever its version.
+    static let detectorFolderSymbol = (prefix: "+[CRTextDetectorModel", suffix: "E5ML defaultURLOfModelInThisBundle]")
+    static let compilerImage = "/System/Library/PrivateFrameworks/MIL.framework/MIL"
     static let maximumTextSize: UInt64 = 64 << 20
 
     /// Bytes to put at an address, and whether they are there already.
@@ -70,6 +91,22 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
         let address: UInt64
         let replacement: Data
         let alreadyPatched: Bool
+    }
+
+    /// What a firmware's TextRecognition allows.
+    enum Discovery: Equatable {
+        case sites([Edit], CustomFirmwareTextRecognitionModels.Loader)
+        /// Its detector has no way to a model source, by this fact.
+        case unreachable(String)
+    }
+
+    /// How the detector asks its bundle for the model folder.
+    struct FolderRequest: Equatable {
+        let resource: String
+        /// Nil when the request is without a type, as the edit leaves it.
+        let type: String?
+        /// The two instructions that load the type.
+        let typeAddress: UInt64
     }
 
     /// What a compile option getter stores for its caller.
@@ -112,11 +149,23 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
         if let absent = try resolver.absenceFact(ofImage: imagePath) {
             return DyldSharedCacheTextRecognitionANEPatch(
                 siteVMAs: [], wasAlreadyPatched: false, sitesWritten: 0, reattestation: nil,
-                outcome: .notNeeded(absent),
+                outcome: .notNeeded(absent), loader: nil,
             )
         }
         try resolver.requireLocalSymbols()
-        let edits = try discover(chunks: chunks, resolver: resolver, log: log)
+        let edits: [Edit], loader: CustomFirmwareTextRecognitionModels.Loader
+        switch try discover(chunks: chunks, resolver: resolver, log: log) {
+        case let .sites(found, foundLoader): (edits, loader) = (found, foundLoader)
+        case let .unreachable(fact):
+            return DyldSharedCacheTextRecognitionANEPatch(
+                siteVMAs: [], wasAlreadyPatched: false, sitesWritten: 0, reattestation: nil,
+                outcome: .leftOut(FirmwarePatchLeftOut(
+                    facts: "text recognition cannot be reached on this release: \(fact)",
+                    consequence: "accurate text recognition stays unavailable in this guest",
+                )),
+                loader: nil,
+            )
+        }
         let pending = edits.filter { !$0.alreadyPatched }
         log?("  [\(pending.isEmpty ? "=" : dryRun ? "~" : "+")] E5 models on the CPU at \(edits.count) sites\(pending.isEmpty ? " already patched" : "")")
 
@@ -147,6 +196,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             sitesWritten: dryRun ? 0 : pending.count,
             reattestation: reattestation,
             outcome: pending.isEmpty ? .alreadyInPlace : .applied,
+            loader: loader,
         )
     }
 
@@ -154,7 +204,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
 
     static func discover(
         chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver, log: ((String) -> Void)?,
-    ) throws -> [Edit] {
+    ) throws -> Discovery {
         let symbols = try resolver.symbols(inImage: imagePath)
         let choices = detectorChoiceSymbols.filter { symbols[$0] != nil }
         guard choices.count == 1, let choice = choices.first else {
@@ -168,7 +218,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             return address
         }
         let disassembler = ARM64Disassembler()
-        let text = try textSection(chunks: chunks, resolver: resolver)
+        let text = try textSection(of: imagePath, chunks: chunks, resolver: resolver)
         let textEnd = text.address + UInt64(text.code.count)
         let starts = try resolver.functionStarts(inImage: imagePath).sorted()
         func body(_ range: Range<UInt64>) throws -> [ARM64Instruction] {
@@ -205,6 +255,31 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             log?("  [.] E5 compile options name no device")
         }
 
+        var loader = CustomFirmwareTextRecognitionModels.Loader(operationSets: try operationSets(chunks: chunks, resolver: resolver))
+        if symbols[sourceLoaderSymbol] != nil {
+            let opener = try code(sourceLoaderSymbol)
+            for selector in sourceLoaderCalls {
+                _ = try resolver.objcMessageTarget("_objc_msgSend$" + selector, inImage: imagePath, calledBy: opener, chunks: chunks)
+            }
+            let folders = symbols.keys.filter { $0.hasPrefix(detectorFolderSymbol.prefix) && $0.hasSuffix(detectorFolderSymbol.suffix) }
+            guard folders.count == 1, let folder = folders.first else {
+                throw PatcherError.patchSiteNotFound("expected one E5 text detector model folder, found \(folders.count)")
+            }
+            switch try modelSource(
+                request: folderRequest(in: code(folder), chunks: chunks, resolver: resolver),
+                accepted: acceptedExtension(chunks: chunks, resolver: resolver),
+            ) {
+            case let .unreachable(fact):
+                return .unreachable(fact)
+            case let .folder(name, edit):
+                edits.append(edit)
+                loader.detectorFolder = name
+                log?("  [.] VisionCore opens the detector's source in \(name)")
+            }
+        } else if symbols[compilerSymbol] == nil {
+            return .unreachable("TextRecognition neither opens a model source through VisionCore nor compiles one itself")
+        }
+
         let calls = callers(of: Set(called.map(\.address)), in: text.code, at: text.address, disassembler: disassembler)
         try requireCallers(calls, of: called)
         for function in called {
@@ -219,25 +294,33 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             engine: engine, existence: address(existenceSymbol), read: body,
         )
         log?("  [.] calls that choose Espresso engine \(engine) by it: \(engineEdits.isEmpty ? "none" : engineEdits.map { "0x\(hex($0.address))" }.joined(separator: ", "))")
-        return (edits + engineEdits).sorted { $0.address < $1.address }
+        return .sites((edits + engineEdits).sorted { $0.address < $1.address }, loader)
     }
 
     static func blockSymbol(of function: String) -> String { "__" + function + "_block_invoke" }
 
     static func textSection(
-        chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver,
+        of image: String, chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver,
     ) throws -> (address: UInt64, code: Data) {
-        let address = try resolver.headerAddress(ofImage: imagePath)
+        let text = try section("__text", of: image, chunks: chunks, resolver: resolver)
+        guard text.code.count % 4 == 0 else { throw PatcherError.invalidFormat("\(image) has no usable __text section") }
+        return text
+    }
+
+    static func section(
+        _ name: String, of image: String, chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver,
+    ) throws -> (address: UInt64, code: Data) {
+        let address = try resolver.headerAddress(ofImage: image)
         let prefix = try chunks.readAtVMA(address, length: 32)
         let commands = Int(prefix.loadLE(UInt32.self, at: 20))
         guard prefix.loadLE(UInt32.self, at: 0) == 0xFEED_FACF, commands <= 1 << 20 else {
-            throw PatcherError.invalidFormat("TextRecognition has no usable Mach-O header")
+            throw PatcherError.invalidFormat("\(image) has no usable Mach-O header")
         }
         let sections = MachOParser.parseSections(from: try chunks.readAtVMA(address, length: 32 + commands))
-        guard let text = sections["__TEXT,__text"], text.size > 0, text.size <= maximumTextSize, text.size % 4 == 0 else {
-            throw PatcherError.invalidFormat("TextRecognition has no usable __text section")
+        guard let section = sections["__TEXT,\(name)"], section.size > 0, section.size <= maximumTextSize else {
+            throw PatcherError.invalidFormat("\(image) has no usable \(name) section")
         }
-        return (text.address, try chunks.readAtVMA(text.address, length: Int(text.size)))
+        return (section.address, try chunks.readAtVMA(section.address, length: Int(section.size)))
     }
 
     // MARK: - The predicate
@@ -413,6 +496,123 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             }
         }
         return nil
+    }
+
+    // MARK: - The model source
+
+    enum ModelSource: Equatable {
+        /// The folder's name, and the edit that makes the detector ask for it.
+        case folder(String, Edit)
+        case unreachable(String)
+    }
+
+    /// The folder VisionCore takes a source from under the name the detector
+    /// already has: the resource itself, once the request gives no type.
+    static func modelSource(request: FolderRequest, accepted: String) throws -> ModelSource {
+        guard let clear = ARM64Encoder.encodeMovzX(rd: 3, imm16: 0) else {
+            throw PatcherError.patchSiteNotFound("no instruction clears the type of a resource")
+        }
+        guard !accepted.isEmpty, (request.resource as NSString).pathExtension == accepted, request.type != accepted else {
+            let asked = request.type.map { "\(request.resource).\($0)" } ?? request.resource
+            return .unreachable("VisionCore opens a model source in a .\(accepted) folder and the text detector asks for \(asked)")
+        }
+        return .folder(request.resource, Edit(address: request.typeAddress, replacement: clear + ARM64.nop, alreadyPatched: request.type == nil))
+    }
+
+    /// The extension VisionCore compares a model source's folder with.
+    static func acceptedExtension(chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver) throws -> String {
+        let address = try resolver.address(of: sourceTestSymbol, inImage: visionCoreImage)
+        let text = try textSection(of: visionCoreImage, chunks: chunks, resolver: resolver)
+        let range = try function(
+            containing: address, starts: resolver.functionStarts(inImage: visionCoreImage).sorted(), textEnd: text.address + UInt64(text.code.count),
+        )
+        let code = ARM64Disassembler().disassemble(try chunks.readAtVMA(range.lowerBound, length: Int(range.upperBound - range.lowerBound)), at: range.lowerBound)
+        func target(_ selector: String) throws -> UInt64 {
+            try resolver.objcMessageTarget("_objc_msgSend$" + selector, inImage: visionCoreImage, calledBy: code, chunks: chunks)
+        }
+        return try acceptedExtension(in: code, pathExtension: target("pathExtension"), isEqual: target("isEqualToString:")) {
+            try constantString(at: $0, chunks: chunks, resolver: resolver)
+        }
+    }
+
+    static func acceptedExtension(
+        in code: [ARM64Instruction], pathExtension: UInt64, isEqual: UInt64, readString: (UInt64) throws -> String,
+    ) throws -> String {
+        let asked = calls(to: pathExtension, in: code), compared = calls(to: isEqual, in: code)
+        guard asked.count == 1, compared.count == 1, asked[0] < compared[0],
+              let argument = constantArgument(2, before: compared[0], in: code)
+        else { throw PatcherError.patchSiteNotFound("\(sourceTestSymbol) does not compare a path extension with one string") }
+        return try readString(argument.address)
+    }
+
+    static func folderRequest(
+        in code: [ARM64Instruction], chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver,
+    ) throws -> FolderRequest {
+        let lookup = try resolver.objcMessageTarget("_objc_msgSend$pathForResource:ofType:", inImage: imagePath, calledBy: code, chunks: chunks)
+        return try folderRequest(in: code, lookup: lookup) { try constantString(at: $0, chunks: chunks, resolver: resolver) }
+    }
+
+    static func folderRequest(
+        in code: [ARM64Instruction], lookup: UInt64, readString: (UInt64) throws -> String,
+    ) throws -> FolderRequest {
+        let lookups = calls(to: lookup, in: code)
+        guard lookups.count == 1, let call = lookups.first, let resource = constantArgument(2, before: call, in: code) else {
+            throw PatcherError.patchSiteNotFound("the text detector does not ask its bundle for one constant resource")
+        }
+        if let type = constantArgument(3, before: call, in: code) {
+            return try FolderRequest(resource: readString(resource.address), type: readString(type.address), typeAddress: code[type.index].address)
+        }
+        guard let clear = code[..<call].lastIndex(where: { constantMove($0, into: 3) != nil }), constantMove(code[clear], into: 3) == 0,
+              Data(code[clear + 1].bytes) == ARM64.nop, clear > (code[..<call].lastIndex { callTarget($0) != nil } ?? -1)
+        else { throw PatcherError.patchSiteNotFound("the text detector does not ask for a resource of one constant type") }
+        return try FolderRequest(resource: readString(resource.address), type: nil, typeAddress: code[clear].address)
+    }
+
+    static func calls(to target: UInt64, in code: [ARM64Instruction]) -> [Int] {
+        code.indices.filter { DyldSharedCacheMetalVertexFormatPatcher.branchTarget(code[$0], mnemonic: "bl") == target }
+    }
+
+    /// The `adrp`/`add` pair that loads a constant into argument `register` of
+    /// the call at `call`, when nothing changes the register or calls between.
+    static func constantArgument(_ register: Int, before call: Int, in code: [ARM64Instruction]) -> (index: Int, address: UInt64)? {
+        for index in code[..<call].indices.reversed() {
+            let instruction = code[index]
+            if callTarget(instruction) != nil { return nil }
+            guard let first = instruction.detail?.operands.first, first.type == .register, first.reg == .x(register) || first.reg == .w(register) else { continue }
+            guard index > 0, let address = DyldSharedCacheGLESPointDrawPatcher.materializedAddress(code[index - 1], instruction, destination: .x(register))
+            else { return nil }
+            return (index - 1, address)
+        }
+        return nil
+    }
+
+    /// The text of a constant `CFString` of 8-bit characters.
+    static func constantString(at address: UInt64, chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver) throws -> String {
+        let object = try chunks.readAtVMA(address, length: 32)
+        let length = object.loadLE(UInt64.self, at: 24)
+        // `__CFConstantStringClassReference`'s flags for such a string.
+        guard object.loadLE(UInt64.self, at: 8) == 0x7C8, length > 0, length < 1024 else {
+            throw PatcherError.invalidFormat("0x\(hex(address)) is not a constant string")
+        }
+        let bytes = try chunks.readAtVMA(resolver.rebasedPointer(at: address + 16), length: Int(length) + 1)
+        guard bytes.last == 0, let text = String(data: bytes.dropLast(), encoding: .ascii), !text.contains("\0") else {
+            throw PatcherError.invalidFormat("0x\(hex(address)) is not a constant string")
+        }
+        return text
+    }
+
+    /// The names of the operation sets in the guest's MIL compiler. Empty when
+    /// it has no such image or names none, which proves nothing.
+    static func operationSets(chunks: DyldSharedCacheChunkSet, resolver: DyldSharedCacheSymbolResolver) throws -> Set<String> {
+        guard try resolver.absenceFact(ofImage: compilerImage) == nil else { return [] }
+        return try operationSets(in: section("__cstring", of: compilerImage, chunks: chunks, resolver: resolver).code)
+    }
+
+    static func operationSets(in strings: Data) -> Set<String> {
+        Set(strings.split(separator: 0).lazy.filter { $0.count <= 8 && $0.starts(with: Data("ios".utf8)) }.compactMap { bytes in
+            let digits = bytes.dropFirst(3)
+            return !digits.isEmpty && digits.allSatisfy { (48 ... 57).contains($0) } ? String(decoding: bytes, as: UTF8.self) : nil
+        })
     }
 
     // MARK: - Callers
