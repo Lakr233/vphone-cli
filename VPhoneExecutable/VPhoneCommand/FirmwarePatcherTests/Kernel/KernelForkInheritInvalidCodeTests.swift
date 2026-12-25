@@ -23,9 +23,9 @@ struct KernelForkInheritInvalidCodeTests {
         #expect(declaration.summary.contains(KernelCustomFirmwarePatcher.forkInheritInvalidCodeEntitlement))
     }
 
-    @Test func `Standard leaves it off and experimental turns it on from cloudOS 26.4`() throws {
+    @Test func `Standard leaves it off and experimental turns it on from cloudOS 26`() throws {
         #expect(FirmwarePatchSetCatalog.manualOnlyPatches.contains(Self.identifier))
-        for (cloud, expected) in [("26.1", false), ("26.4", true)] {
+        for (cloud, expected) in [("18.6", false), ("26.1", true), ("26.4", true)] {
             let experimental = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.experimentalPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,

@@ -90,7 +90,8 @@ extension KernelCustomFirmwarePatcher {
     /// In vm_map_protect, `vm_map_entry_cs_associate(map, current, flags)` with
     /// flags = VM_MAP_KERNEL_FLAGS_NONE + vmkf_remap_prot_copy: a single-bit
     /// `mov x2, #imm` right before the `bl`, and a callee that tests that bit
-    /// of x2 (`tbz/tbnz x2, #n`). Exactly one such call.
+    /// of x2 (`tbz/tbnz x2, #n`). Up to cloudOS 26.3 the flags take two registers,
+    /// and `mov x3, #0` stands between the two. Exactly one such call.
     private func findCsAssociateCall(in protect: Int) -> (function: Int, flags: UInt64)? {
         let end = findFuncEnd(protect, maxSize: 0x2000)
         let count = (end - protect) / 4
@@ -98,7 +99,8 @@ extension KernelCustomFirmwarePatcher {
         guard w.count == count, count > 1 else { return nil }
         var hits: [(Int, UInt64)] = []
         for i in 1 ..< count where w[i].mnemonic == "bl" {
-            guard let imm = moveImmediate(w[i - 1], to: .x(2)), imm > 0,
+            let flags = i > 1 && moveImmediate(w[i - 1], to: .x(3)) == 0 ? w[i - 2] : w[i - 1]
+            guard let imm = moveImmediate(flags, to: .x(2)), imm > 0,
                   imm & (imm - 1) == 0,
                   let callee = decodeBL(at: protect + i * 4), jbIsInCodeRange(callee)
             else { continue }

@@ -299,7 +299,7 @@ public class KernelCustomFirmwarePatcherBase: KernelPatcherBase {
     func jbDecodeBBranch(at offset: Int) -> Int? {
         guard offset + 4 <= buffer.count else { return nil }
         let insn = buffer.readU32(at: offset)
-        guard (insn & 0x7C00_0000) == 0x1400_0000 else { return nil }
+        guard (insn & 0xFC00_0000) == 0x1400_0000 else { return nil }
         let imm26 = insn & 0x03FF_FFFF
         let signedImm = Int32(bitPattern: imm26 << 6) >> 6
         return offset + Int(signedImm) * 4

@@ -1,8 +1,9 @@
 // KernelCustomFirmwarePatchThreadSetStateClausesTests.swift
 //
-// thread_set_state_internal as the two kernels ship it, from its PACIBSP to just
-// past the allow label: cloudOS 27.2 `vresearch101` (24B115) 0x1D2C734..0x1D2C9B0
-// and cloudOS 26.4 `vphone600` 0x1D58170..0x1D583E0. The fixtures are the
+// thread_set_state_internal as three kernels ship it, from its PACIBSP to just
+// past the allow label: cloudOS 27.2 `vresearch101` (24B115) 0x1D2C734..0x1D2C9B0,
+// cloudOS 26.4 `vphone600` 0x1D58170..0x1D583E0 and cloudOS 26.3 `vphone600`
+// 0xB5D0F8..0xB5D2B0. The fixtures are the
 // kernels' own bytes, so the shapes are the shipped ones and not a hand-written
 // idea of them.
 //
@@ -22,20 +23,23 @@ struct KernelCustomFirmwarePatchThreadSetStateClausesTests {
     static let fn27 = Data(base64Encoded: "fyMD1f8DAtH8bwKp+mcDqfhfBKn2VwWp9E8Gqf17B6n9wwGR+wMHqvQDBqr5AwSq9gMDqvcDAqr1AwGq8wMAqsYBADbgAxOq+AMFqsySAJThAwCq4AMbquIDFarjAxeq5AMWqt9KH5TlAxiqYAAANAABgFIYAQAU5R8AuXQASDdocsF5aA/4NoDQONW8kgCU4AsA+eADE6q5kgCU/AMAqg2QAJSYQwyRkItB+fEDGKoRUPDyMBrB2giORfjxAxCq8AMIqtFW6/IwGsHa8QMQqvFHwdofAhHrQAAAVECOONT6AxCqegwANuEDAKpocsF5yAP4NugLQPmfAwjrYAMAVLoACDf6AEg3GAAAFIAAgFLAA1/WiMCAUl8DCGpgAgBU4AMcquEHAPnrjwCUubwTlOEHQPmgAQA0oRj/0CEkM5HgC0D5ONIdlOEHQPngAAA1oRj/0CGwM5HgC0D5MtIdlOEHQPkgDQA0OwIAtGhywXnoAfg2aBdAuZCPQfkwAQC0kWMMkfEj9/IwGsHa8QMQqvFHwdofAhHrQAAAVECOONQJGkC5HwEJa+EAAFQ0Bkg2aHLBeWgD+DfaAAg3GgFINxgAABTaBgg3Ov9XNjcAABSIwIBSXwMIakACAFS/JgBxCAIAVCgAgFIIIdUaSUiAUh8BCWpgAQBUoRj/0CEkM5HgC0D5CNIdlMAAADWhGP/QIbAzkeALQPkD0h2UYAcANOADHKoE0P+XQAIANL8+AHEIAgBUKACAUggh1RoJAphSHwEJamABAFShGP/QISQzkeALQPn00R2UwAAANaEY/9AhsDOR4AtA+e/RHZTgBAA0CACA0prQONVJ00S5")!
     static let fn26 = Data(base64Encoded: "fyMD1f8DAtH8bwKp+mcDqfhfBKn2VwWp9E8Gqf17B6n9wwGR/AMHqvQDBqr5AwWq9gMDqvgDAqr1AwGq8wMAquQPAPlmAEg3aHLBeagQ+DaA0DjVr44AlOALAPngAxOqrI4AlPsDAKraiwCUd0MMkXCLQfnxAxeqEVDw8jAawdoIjkX48QMQqvADCKrRVuvyMBrB2vEDEKrxR8HaHwIR60AAAFRAjjjU+gMQqroNADbhAwCqaHLBeQgD+DboC0D5fwMI66ACAFS6AAg3+gBINxIAABSAAIBSwANf1ojAgFJfAwhqoAEAVOADG6rhBwD5uIsAlP/gEpThB0D54AAANGEX/7Ah5AKR4AtA+cvLHJThB0D5wAsANNwFALRocsF5iAX4NvnTACn5Axiq+AMVqvUDFqqWF0C54AMbqvQDAapHmf+X4QMUqt8CAGv2AxWq9QMYqvgDGar500ApoAMAVHoACDe6AFA3GgAAFIiAgFJfAwhq4AIAVOADAard4BKUgAIANPACQPlwAQC0F1Dw8vEDF6owGsHa8QMQqvFHwdofAhHrQAAAVECOONThAxCqAgAAFAEAgNKDF4C54AGAUuIDFaoEAIDSBQCAUlHy/ZeUBEg2aHLBeWgC+Dd6AAg3ugBINxAAABSIwIBSXwMIaqABAFS/JgBxaAEAVCgAgFIIIdUaSUiAUh8BCWrAAABUYRf/sCHkApHgC0D5h8sclGADADTgAxuqWNH/l6ABADS/PgBxaAEAVCgAgFIIIdUaCQKYUh8BCWrAAABUYRf/sCHkApHgC0D5eMsclIABADQIAIDSmtA41UnLRLlqghCR")!
 
+    static let fn263 = Data(base64Encoded: "fyMD1fxvuqn6ZwGp+F8CqfZXA6n0TwSp/XsFqf1DAZH0Awaq+QMFqvoDBKr1AwOq9wMCqvYDAarzAwCqZgBIN2hywXloC/g2gNA41caOAJT4AwCq4AMTqsOOAJQRQAyREIhB+RFQ8PIwGsHa8QMQqvFHwdofAhHrQAAAVECOONQRYgGREC5A+dFW6/IwGsHa8QMQqvFHwdofAhHrQAAAVECOONRwCAA2aHLBeWgD+DYfABjrIAMAVLAACDfwAEg3FgAAFIAAgFLAA1/WiMCAUh8CCGogAgBU+wMAqvwDEKrCiwCUJ5kSlPADHKroAwCq4AMbqigBADQhp/+QIegakeADGKrF3ByU8AMcqugDAKrgAxuqSAYANNQESDZocsF5yAL4N3AACDewAEg3EwAAFIjAgFIfAghqAAIAVN8mAHHIAQBUKACAUggh1hpJSIBSHwEJaiABAFQhp/+QIegakfsDAKrgAxiqrNwclOgDAKrgAxuqSAMANCTU/5egAQA03z4AcWgBAFQoAIBSCCHWGgkCmFIfAQlqwAAAVCGn/5Ah6BqR4AMYqpzcHJSAAQA0CACA0pjQONU=")!
+
     static let entitlement = "com.apple.private.thread-set-state"
 
     /// ADRP offsets of the entitlement-string references, from the function start.
     static let refs27 = [0x138, 0x1F8, 0x248]
     static let refs26 = [0x100, 0x210, 0x24C]
+    static let refs263 = [0xF8, 0x158, 0x19C]
 
     /// Expected record offsets, from the function start.
     static let exception27 = 0xF0
     static let audit27 = 0x168
     static let debug27 = 0x228
     static let exception26 = 0xB8
-    static let audit26 = 0x118
     static let debug26 = 0x22C
-
+    static let exception263 = 0xAC
+    static let debug263 = 0x17C
 
     static func words(_ data: Data) -> [UInt32] {
         stride(from: 0, to: data.count, by: 4).map { offset in
@@ -111,6 +115,7 @@ struct KernelCustomFirmwarePatchThreadSetStateClausesTests {
         patcher.patchThreadSetStateClauses()
         let byID = Self.records(patcher)
         #expect(patcher.patches.count == 3)
+        #expect(patcher.patchesNotNeeded.isEmpty)
         #expect(byID["kernel-exp-frida_tss_clause_exception"]?.fileOffset == fn + Self.exception27)
         #expect(byID["kernel-exp-frida_tss_clause_audit"]?.fileOffset == fn + Self.audit27)
         #expect(byID["kernel-exp-frida_tss_clause_debug_flavors"]?.fileOffset == fn + Self.debug27)
@@ -119,15 +124,19 @@ struct KernelCustomFirmwarePatchThreadSetStateClausesTests {
         }
     }
 
-    @Test("cloudOS 26.4: the same three clauses are found")
-    func found26() throws {
-        let (patcher, fn) = try Self.fixture(Self.fn26, refs: Self.refs26)
+    /// 26.4 reports a wrong audit token and goes on; 26.3 does not look at it.
+    @Test("Before cloudOS 26.6 no call is refused for its audit token", arguments: [
+        (fn26, refs26, exception26, debug26, "refuses none"), (fn263, refs263, exception263, debug263, "does not look"),
+    ] as [(Data, [Int], Int, Int, String)])
+    func auditTokenNotRefused(function: Data, refs: [Int], exception: Int, debug: Int, fact: String) throws {
+        let (patcher, fn) = try Self.fixture(function, refs: refs)
         patcher.patchThreadSetStateClauses()
         let byID = Self.records(patcher)
-        #expect(patcher.patches.count == 3)
-        #expect(byID["kernel-exp-frida_tss_clause_exception"]?.fileOffset == fn + Self.exception26)
-        #expect(byID["kernel-exp-frida_tss_clause_audit"]?.fileOffset == fn + Self.audit26)
-        #expect(byID["kernel-exp-frida_tss_clause_debug_flavors"]?.fileOffset == fn + Self.debug26)
+        #expect(patcher.patches.count == 2)
+        #expect(byID["kernel-exp-frida_tss_clause_exception"]?.fileOffset == fn + exception)
+        #expect(byID["kernel-exp-frida_tss_clause_debug_flavors"]?.fileOffset == fn + debug)
+        #expect(Array(patcher.patchesNotNeeded.keys) == ["kernel-exp-frida_tss_clause_audit"])
+        #expect(patcher.patchesNotNeeded.values.first?.contains(fact) == true)
     }
 
     @Test("Two copies of the function write nothing")

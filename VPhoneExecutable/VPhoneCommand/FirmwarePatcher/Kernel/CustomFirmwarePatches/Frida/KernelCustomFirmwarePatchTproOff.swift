@@ -61,7 +61,7 @@ extension KernelCustomFirmwarePatcher {
     ///     ldr  wB, [xM, #imm]
     ///     cmp  wB, wC
     ///     b.lo skip
-    ///     ldrh wF, [xN, #flags]
+    ///     ldrh wF, [xN, #flags]        ; a byte on cloudOS 26.1
     ///     orr  wF, wF, #2              ; VM_REGION_FLAG_TPRO_ENABLED
     ///     strh wF, [xN, #flags]
     private func findTproRegionFlagGuards() -> [(guardOff: Int, flagVA: UInt64)] {
@@ -106,12 +106,12 @@ extension KernelCustomFirmwarePatcher {
               ops(5)[0].imm == ops(2)[1].imm
         else { return nil }
 
-        // ldrh wF, [xN, #flags] ; orr wF, wF, #2 ; strh wF, [xN, #flags]
-        guard w[6].mnemonic == "ldrh", ops(6).count == 2, ops(6)[1].type == .memory,
+        // ldrh wF, [xN, #flags] ; orr wF, wF, #2 ; strh wF, [xN, #flags], or a byte.
+        guard ["ldrh": "strh", "ldrb": "strb"][w[6].mnemonic] == w[8].mnemonic, ops(6).count == 2, ops(6)[1].type == .memory,
               w[7].mnemonic == "orr", ops(7).count == 3,
               ops(7)[0].reg == ops(6)[0].reg, ops(7)[1].reg == ops(6)[0].reg,
               ops(7)[2].type == .immediate, ops(7)[2].imm == 2,
-              w[8].mnemonic == "strh", ops(8).count == 2, ops(8)[0].reg == ops(6)[0].reg,
+              ops(8).count == 2, ops(8)[0].reg == ops(6)[0].reg,
               ops(8)[1].type == .memory, ops(8)[1].mem == ops(6)[1].mem
         else { return nil }
 

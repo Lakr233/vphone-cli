@@ -12,13 +12,21 @@
 >
 > Hooks: 26.4 beta `0xfffffe0008dcf074` (as before), 26.4 `0xfffffe0008b05ebc`, 26.5
 > `0xfffffe0008b0718c`, 26.6 `0xfffffe0008b0fd80`, 26.7 `0xfffffe0008b1030c`, 27.2
-> `0xfffffe0008da9d84`. cloudOS 26.1 has no `vm_map_fork(%p): attempting to fork` string,
-> so there the function is not found. Only the 26.4 beta kernel has been tested in a guest.
+> `0xfffffe0008da9d84`. Only the 26.4 beta kernel has been tested in a guest.
+>
+> **26.1, 26.2 and 26.3 as well (2026-12-25).** They have no `attempting to fork` panic, so
+> the function is found by its name in the format of another one. The link takes the entry
+> as its third argument there and the flags as fourth and fifth. The finder reads from the
+> link which arguments it hands on to `vm_map_entry_cs_associate`, and the cave sets its bit
+> in the one that holds the flags. `IOTaskHasEntitlement` is now found by
+> `com.apple.private.coalition-spawn`, which posix_spawn asks for on every kernel;
+> thread_set_state has the check inlined up to 26.2. Hooks: 26.1 `0xfffffe0007bcc758`, 26.2
+> `0xfffffe0007bd3d54`, 26.3 `0xfffffe0007bd7638`. Not tested in a guest.
 
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset
-but `experimental`, gated to cloudOS 26.4+. Written for vp-fuzzer's AFL++
+but `experimental`. Written for vp-fuzzer's AFL++
 forkserver, which must `fork()` a process Frida Gum has already instrumented.
 
 Semantic, and nothing wider: **when a process forks, the child inherits the
