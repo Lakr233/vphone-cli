@@ -214,6 +214,19 @@ private func homeScreenQueryTest() throws {
         precondition(PointInputWitness.points.isEmpty)
     }
 
+    // icli verifies the Home Screen on most calls and not on others. That is no change of the foreground.
+    for (before, after) in [("runningboard", "unavailable"), ("unavailable", "runningboard")] {
+        resetHomeScreen()
+        func report(_ source: String) {
+            SemanticInputWitness.foreground["verified"] = source == "runningboard"
+            SemanticInputWitness.foreground["source"] = source
+        }
+        report(before)
+        LayoutWitness.onSemanticRead = { report(after) }
+        let answer = try GuestAPI.executeInterface(.uiTree, [:])
+        precondition(answer["count"] as? Int == 2)
+    }
+
     // ui.element_at: one wrapper call with the verified pid; out-of-screen refused before it.
     resetHomeScreen()
     let hit = try GuestAPI.executeInterface(.uiElementAt, ["x": 500, "y": 300])
