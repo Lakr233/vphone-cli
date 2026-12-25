@@ -45,6 +45,10 @@ public enum CustomFirmwareArm64eX1 {
         "autia171615", "autib171615",
     ]
 
+    /// X1 instructions without a replacement. The lowering stops at one it
+    /// reaches; one it does not reach leaves the conversion incomplete.
+    private static let refusedMnemonics: Set<String> = ["madpt", "mlapt", "pacia171615", "pacib171615"]
+
     /// Top bytes of every word `VPhoneArm64eX1Lowering` lowers or refuses.
     static let loweredTopBytes = topByteTable([0x44, 0x55, 0x9A, 0x9B, 0xD6, 0xDA, 0xF3])
 
@@ -258,14 +262,16 @@ public enum CustomFirmwareArm64eX1 {
                 // bytes; Capstone still decides, but only for words that could
                 // match, which keeps a whole-cache scan affordable.
                 switch words[index] >> 24 {
-                case 0x55, 0x9A, 0x9B, 0xD5, 0xD6, 0xDA, 0xF3: break
+                case 0x44, 0x55, 0x9A, 0x9B, 0xD5, 0xD6, 0xDA, 0xF3: break
                 default: continue
                 }
                 let address = range.address + index * 4
                 guard !excluded.contains(where: { $0.contains(address) }),
                       let item = decode(words[index], at: address)
                 else { continue }
-                if loweredMnemonics.contains(item.mnemonic) { candidates.append(address) }
+                if loweredMnemonics.contains(item.mnemonic) || refusedMnemonics.contains(item.mnemonic) {
+                    candidates.append(address)
+                }
                 if ["pacibsppc", "paciasppc", "pacnbibsppc", "pacnbiasppc", "pacibsp", "paciasp"].contains(item.mnemonic), index + 1 < words.count,
                    let next = decode(words[index + 1], at: address + 4) {
                     let ops = next.detail?.operands ?? []

@@ -143,6 +143,22 @@ struct CustomFirmwareArm64eX1InstallationTests {
         }
     }
 
+    /// `madpt`, `mlapt`, `pacia171615` and `pacib171615` behind the return, where
+    /// the walk does not go.
+    @Test(arguments: [UInt32(0x44C0_D800), 0x44C0_D000, 0xDAC1_8BFE, 0xDAC1_8FFE])
+    func `an unreached instruction without a replacement is not passed over`(word: UInt32) throws {
+        var data = Self.library(unvisited: true)
+        data.replaceSubrange(0x208 ..< 0x210, with: ARM64.encodeU32(word) + ARM64.retab)
+        let hash = CustomFirmwareArm64eX1Tests.signedFixture().1
+        data.replaceSubrange(hash ..< hash + 32, with: Data(SHA256.hash(data: data.prefix(0x400))))
+        let source = data
+        let error = #expect(throws: PatcherError.self) {
+            try CustomFirmwareArm64eX1.lowerCompletelyAndReattest(&data, identifier: Self.identifier)
+        }
+        #expect(error.map { "\($0)" }?.contains("left 1 unvisited candidates") == true, "\(String(describing: error))")
+        #expect(data == source)
+    }
+
     @Test func `incomplete and malformed images fail before guest writes`() throws {
         for source in [Self.library(unvisited: true), Self.library(fileType: 8, unvisited: true), Data("truncated".utf8),
                        CustomFirmwareArm64eX1Tests.signedFixture().0] {

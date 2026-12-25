@@ -74,6 +74,11 @@ patch of their own are left to it, also when it is off.
 - An image is lowered completely or stays as it was. One with an instruction
   that has no known replacement, or with code the walk does not reach, is a miss
   with its name; the others are still lowered.
+- The four X1 instructions without a replacement (`madpt`, `mlapt`,
+  `pacia171615`, `pacib171615`) count as X1 code also where the walk does not
+  reach them.
+- Apple TV, HomePod and HomeView guests get neither patch, also with a custom
+  preset that an older bundle exported and that cannot name them.
 - The image has to be the executable of a bundle directly in the folder. X1 code
   in another place cannot be sealed by the install and is a miss.
 - The original stays beside the image as `.bak`. Turning the patch off finds the
