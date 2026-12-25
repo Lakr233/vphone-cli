@@ -52,8 +52,11 @@ Offline runs on the launchd of each release, on copies.
 
 | System | Function | Former site | Guard | Failure block | New target |
 | --- | --- | --- | --- | --- | --- |
-| iPhone18,2 and iPad 27.3.1 (arm64e) | `0xFAD0` | `0xFB08` `cbz w0` | `0xFB34` `tbz w9, #2` | `0xFB74` | `0xFB5C` |
+| iPhone17,3, iPhone18,2 and iPad 27.3.1 (arm64e) | `0xFAD0` | `0xFB08` `cbz w0` | `0xFB34` `tbz w9, #2` | `0xFB74` | `0xFB5C` |
 | iPhone Duo 27.3.1 (arm64e.x1) | `0xF8F0` | `0xF928` `cbz w0` | `0xF954` `tbz w9, #2` | `0xF994` | `0xF97C` |
+| iPhone17,3 27.2 (arm64e) | `0xFAE4` | `0xFB1C` `cbz w0` | `0xFB48` `tbz w9, #2` | `0xFB88` | `0xFB70` |
+| iPhone Duo 27.2 (arm64e.x1) | `0xF904` | `0xF93C` `cbz w0` | `0xF968` `tbz w9, #2` | `0xF9A8` | `0xF990` |
+| Apple Vision Pro 27.3.1 | `0xF7B0` | `0xF7E8` `cbz w0` | `0xF814` `tbz w9, #2` | `0xF854` | `0xF83C` |
 | HomePod, HomeView and Apple TV 4K 27.3.1 | `0xF3EC` | `0xF424` `cbz w0` | `0xF450` `tbz w9, #2` | `0xF490` | `0xF478` |
 | Apple Watch 27.3.1 | `0xF32C` | `0xF364` `cbz w0` | `0xF390` `tbz w9, #2` | `0xF3D0` | `0xF3B8` |
 | iOS 18.4 (22E252) | `0xD5C0` | `0xD5F4` `tbnz w0, #0` | `0xD620` `tbz w9, #2` | `0xD668` | `0xD650` |
