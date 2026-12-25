@@ -463,6 +463,21 @@ initialized from boot args, not from this plist. Userland MG cache
 picks up the new build identifier on first boot after the gestalt
 cache rebuild.
 
+## Patches of another kind of device (2026-12-25)
+
+Some patches serve one kind of device: the visionOS, Apple TV, HomeView and HomePod
+adapters and the Bluetooth HCI transport. `FirmwareGuestPatchResolution.deviceRules`
+lists them with the devices they serve. A preset with a block list turns on every
+patch it does not name, so a custom preset exported by an older bundle selects the
+patches a later bundle added; release limits hid that for patches of other devices
+until those limits were removed, and `cfw install` and `cfw update-environment` then
+stopped with "BreadBoard adapters require a HomeView guest."
+
+An install now leaves out a patch of another kind of device, prints
+`[=] not needed, for another kind of device: …` and records it as not applicable. One
+that the VM's own selection (`--allow`) or the preset's allow list names still stops
+the install before anything is written.
+
 ## CFW Installer Flow Matrix (Script-Level)
 
 | Flow Item                                     | Regular (`cfw_install.sh`)      | Dev (`cfw_install_dev.sh`) | JB (`cfw_install_jb.sh`)                      | EXP (`cfw_install_exp.sh`)                            |

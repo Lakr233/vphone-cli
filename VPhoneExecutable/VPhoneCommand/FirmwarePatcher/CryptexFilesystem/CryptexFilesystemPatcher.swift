@@ -50,6 +50,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
     /// What became of ``FirmwareRestoreImagePatchSet/frameSize``: known only
     /// with the image mounted, so `findAll()` cannot say.
     var frameSizeResult: FrameSizeResult?
+    /// Every part of ``FirmwareRestoreImagePatchSet/watchAudio`` is in the image.
+    var watchAudioComplete = false
     /// `st_dev` of the mounted target volume while `targetOwnershipLedger` is
     /// active, so host-side temp file operations never pollute the guest ledger.
     var targetMountDevice: dev_t?
@@ -121,7 +123,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
     }
 
     var recordsFromApply: [PatchRecord] {
-        frameSizeResult?.record.map { [$0] } ?? []
+        (watchAudioComplete ? [Self.record(of: FirmwareRestoreImagePatchSet.watchAudio)] : [])
+            + (frameSizeResult?.record.map { [$0] } ?? [])
     }
 
     var patchesUntriedByVersion: Set<String> {
@@ -129,22 +132,29 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
         return applies(step) ? [] : [step]
     }
 
-    /// One record per step the gate lets through, but for the frame size, whose
-    /// record comes from the merge. The merge itself is the patcher: the
-    /// pipeline builds it only when the merge is on.
+    /// The steps whose outcome only the merge knows.
+    static let stepsDecidedByMerge: Set<String> = [
+        FirmwareRestoreImagePatchSet.frameSize, FirmwareRestoreImagePatchSet.watchAudio,
+    ]
+
+    /// One record per step the gate lets through, but for those whose record
+    /// comes from the merge. The merge itself is the patcher: the pipeline
+    /// builds it only when the merge is on.
     public func findAll() throws -> [PatchRecord] {
-        Self.steps.filter {
-            gate.isEnabled($0.identifier) && applies($0.identifier) && $0.identifier != FirmwareRestoreImagePatchSet.frameSize
-        }.map { step in
-            PatchRecord(
-                patchID: step.identifier,
-                component: "",
-                fileOffset: 0,
-                originalBytes: Data(),
-                patchedBytes: Data(),
-                description: step.description,
-            )
-        }
+        Self.steps.map(\.identifier).filter {
+            gate.isEnabled($0) && applies($0) && !Self.stepsDecidedByMerge.contains($0)
+        }.map(Self.record(of:))
+    }
+
+    private static func record(of identifier: String) -> PatchRecord {
+        PatchRecord(
+            patchID: identifier,
+            component: "",
+            fileOffset: 0,
+            originalBytes: Data(),
+            patchedBytes: Data(),
+            description: steps.first { $0.identifier == identifier }?.description ?? "",
+        )
     }
 
     static let steps: [(identifier: String, description: String)] = [
@@ -320,7 +330,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
             if gate.isEnabled(FirmwareRestoreImagePatchSet.watchAudio), applies(FirmwareRestoreImagePatchSet.watchAudio) {
                 print("- Adding the watch speaker…")
                 try addWatchAudio(targetMount: targetMount)
-                try patchWatchAudioBudget(targetMount: targetMount)
+                watchAudioComplete = try patchWatchAudioBudget(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareRestoreImagePatchSet.frameSize) {
                 print("- Comparing the display frame sizes…")

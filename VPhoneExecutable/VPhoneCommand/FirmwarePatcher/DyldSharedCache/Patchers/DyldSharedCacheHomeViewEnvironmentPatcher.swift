@@ -21,6 +21,12 @@ public enum DyldSharedCacheHomeViewEnvironmentPatcher {
     static let notEntitled = "Client is not entitled {client.pid=%d}"
     static let unavailable = "Service is unavailable"
 
+    /// Why this userland has no environment service, or nil when it has one.
+    public static func missingService(in chunks: DyldSharedCacheChunkSet) throws -> String? {
+        guard try !chunks.containsImage(servicesImage) else { return nil }
+        return "the shared cache has no BreadBoardServices, which holds the environment service"
+    }
+
     public static func discover(in chunks: DyldSharedCacheChunkSet) throws -> Site {
         let resolver = try DyldSharedCacheSymbolResolver(chunks: chunks)
         let getter = try resolver.address(of: getterSymbol, inImage: foundationImage)

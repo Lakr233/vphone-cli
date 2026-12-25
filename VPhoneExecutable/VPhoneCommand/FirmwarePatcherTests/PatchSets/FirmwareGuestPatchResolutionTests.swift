@@ -193,7 +193,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.missingGLESPrimitiveRestartDependencies(enabled: []).isEmpty)
     }
 
-    @Test func `HomeView environment simulation is explicit and limited to its reviewed base`() throws {
+    @Test func `HomeView environment simulation is explicit on every release`() throws {
         let id = FirmwareGuestSystemPatchSet.homeViewEnvironmentService
         for preset in FirmwarePatchSetCatalog.builtInPresets {
             let plan = try VPhonePatchPlan.resolve(
@@ -206,13 +206,14 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [id], arm64eUserland: true) == [id])
         #expect(FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: [id]) == [id])
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == id })
-        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4")))
-        for version in ["26.4", "27.0", "27.1", "27.3"] {
-            #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4")))
+        for version in ["26.4", "27.0", "27.2", "27.3.1"] {
+            #expect(declaration.applicability.matches(iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4")))
         }
     }
 
-    @Test(arguments: ["27.2", "27.3"])
+    /// Campo's lookups and the shell library were for 27.3 only by name; what
+    /// each of them hooks decides at install.
+    @Test(arguments: ["27.0", "27.2", "27.3", "27.3.1"])
     func `HomeView keeps native setup and its bypass is an explicit reversible selection`(version: String) throws {
         let plan = try VPhonePatchPlan.resolve(
             preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
@@ -222,10 +223,10 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewDisplayLookups))
         #expect(plan.isEnabled("dyld-boot-iomfb_force_kern"))
         #expect(plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback) == (version == "27.3"))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewHomeGesture) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewHomeGesture))
         #expect(plan.isEnabled("devicetree-cfw-homeview_touch"))
         #expect(plan.isEnabled("system-extensions-boot-gpu_bundle"))
         #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewSetupBypass))
@@ -238,7 +239,7 @@ struct FirmwareGuestPatchResolutionTests {
     }
 
     /// Polaris and Reality Camera can exit during startup on virtual hardware.
-    @Test(arguments: ["26.4", "27.2.1"])
+    @Test(arguments: ["26.4", "27.2.1", "27.3.1"])
     func `visionOS preset keeps headset service exits nonfatal and no other preset does`(version: String) throws {
         let identifier = FirmwareGuestSystemPatchSet.visionOSNonfatalServices
         for preset in FirmwarePatchSetCatalog.builtInPresets {
@@ -260,12 +261,12 @@ struct FirmwareGuestPatchResolutionTests {
     }
 
     /// Without any one of these the window of a default Vision Pro stays black.
-    @Test(arguments: [("26.4", "26.4"), ("27.2.1", "27.2")])
+    @Test(arguments: [("26.4", "26.4"), ("27.2.1", "27.2"), ("27.3.1", "26.4"), ("27.3.1", "27.2"), ("28.0", "28.0")])
     func `the desktop patches are on in the visionOS preset and in no other`(base: String, cloud: String) throws {
-        var desktop: Set<String> = [FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSUXMIPC,
+        let desktop: Set<String> = [FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSUXMIPC,
                                     FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPC, FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPC,
-                                    FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC, FirmwareGuestSystemPatchSet.visionOSSkipBuddy]
-        if base != "26.4" { desktop.insert(FirmwareGuestSystemPatchSet.visionOSMigrationProgress) }
+                                    FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC, FirmwareGuestSystemPatchSet.visionOSSkipBuddy,
+                                    FirmwareGuestSystemPatchSet.visionOSMigrationProgress]
         for preset in FirmwarePatchSetCatalog.builtInPresets {
             let plan = try VPhonePatchPlan.resolve(
                 preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
@@ -276,35 +277,22 @@ struct FirmwareGuestPatchResolutionTests {
         }
     }
 
-    @Test func `visionOS virtual product is available on 27.2 with the two reviewed donors`() throws {
-        let identifier = FirmwareGuestSystemPatchSet.visionOSVirtualProduct
-        let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
-        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("27.2.1"), cloudOS: VPhoneVersion("26.4")))
-        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("27.2.1"), cloudOS: VPhoneVersion("27.2")))
-        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("27.2.1"), cloudOS: VPhoneVersion("27.3")))
-        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("27.3"), cloudOS: VPhoneVersion("26.4")))
-    }
-
-    @Test func `visionOS windowless migration progress is limited to 27.2`() throws {
-        let identifier = FirmwareGuestSystemPatchSet.visionOSMigrationProgress
-        let cloud = VPhoneVersion("26.4")
-        for preset in FirmwarePatchSetCatalog.builtInPresets where preset.identifier != VPhonePatchPreset.visionOSIdentifier {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion("27.2.1"), cloudOS: cloud,
-            )
-            #expect(!plan.isEnabled(identifier), "\(preset.identifier) implicitly hides migration progress")
-        }
-        for (version, applicable) in [("26.4", false), ("27.2.1", true), ("27.3", false)] {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: FirmwarePatchSetCatalog.visionOSPreset, patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion(version), cloudOS: cloud, allowed: [identifier],
-            )
-            #expect(plan.isEnabled(identifier) == applicable)
+    /// The guest's own programs decide; see CustomFirmwareVisionOSTests.
+    @Test func `no visionOS patch names a release`() throws {
+        let patches = FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches.union([
+            FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSUXMIPC,
+            FirmwareGuestSystemPatchSet.visionOSNonfatalServices, FirmwareGuestSystemPatchSet.visionOSSkipBuddy,
+            FirmwareGuestSystemPatchSet.visionOSMigrationProgress, FirmwareGuestSystemPatchSet.visionOSFramePacing,
+            FirmwareGuestSystemPatchSet.visionOSEnvironments, FirmwareGuestSystemPatchSet.visionOSLegacyUXM,
+        ])
+        #expect(patches.count == 13)
+        for identifier in patches {
+            let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
+            #expect(declaration.applicability == .always, "\(identifier)")
         }
     }
 
-    @Test func `visionOS desktop preferences need no other patch and apply to the tested OS pairs`() throws {
+    @Test func `visionOS desktop preferences need no other patch and stay out of the other presets`() throws {
         let identifier = FirmwareGuestSystemPatchSet.visionOSSkipBuddy
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
         #expect(declaration.target == .guestFile(path: "/usr/share/vphone/VisionOSSkipBuddy.plist"))
@@ -316,29 +304,22 @@ struct FirmwareGuestPatchResolutionTests {
             )
             #expect(!plan.isEnabled(identifier), "\(preset.identifier) implicitly skips headset onboarding")
         }
-        for (base, cloud, applicable) in [
-            ("26.4", "26.4", true), ("26.4.1", "26.4.2", true),
-            ("27.2.1", "27.2", true), ("27.2.1", "26.4", true), ("27.3", "27.2", false),
-            ("26.3", "26.4", false), ("26.5", "26.4", false),
-            ("26.4", "26.3", false), ("26.4", "26.5", false), ("27.0", "26.4", false),
-        ] {
+        for (base, cloud) in [("26.4", "26.4"), ("27.2.1", "27.2"), ("27.3.1", "26.4")] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud), allowed: [identifier],
             )
-            #expect(plan.isEnabled(identifier) == applicable)
+            #expect(plan.isEnabled(identifier))
             #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.visionOSUXMIPC))
-            #expect(FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: [identifier]).isEmpty)
         }
-        #expect(!declaration.applicability.matches(iOSBase: nil, cloudOS: VPhoneVersion("26.4")))
-        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("26.4"), cloudOS: nil))
+        #expect(FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: [identifier]).isEmpty)
         #expect(FirmwareGuestPatchResolution.effectiveEnabled(planEnabled: [], selectionEnabled: [identifier]) == [identifier])
         #expect(FirmwareGuestPatchResolution.effectiveEnabled(planEnabled: [identifier], selectionEnabled: []).isEmpty)
         #expect(FirmwareGuestPatchResolution.guestPatchesOff(selectionEnabled: []).contains(identifier))
     }
 
     @Test(arguments: [FirmwareGuestSystemPatchSet.visionOSEnvironments, FirmwareGuestSystemPatchSet.visionOSFramePacing])
-    func `visionOS environment and pacing patches are independent opt in for the tested OS pair`(identifier: String) throws {
+    func `visionOS environment and pacing patches are independent opt in`(identifier: String) throws {
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
         let target: VPhonePatchTarget = identifier == FirmwareGuestSystemPatchSet.visionOSEnvironments
             ? .guestFile(path: FirmwareGuestSystemPatchSet.visionOSEnvironmentsPath)
@@ -352,26 +333,20 @@ struct FirmwareGuestPatchResolutionTests {
             )
             #expect(!plan.isEnabled(identifier))
         }
-        for (base, cloud, applicable) in [
-            ("26.4", "26.4", true), ("26.4.1", "26.4.2", true),
-            ("26.3", "26.4", false), ("26.5", "26.4", false),
-            ("26.4", "26.3", false), ("26.4", "26.5", false), ("27.0", "26.4", false),
-        ] {
+        for (base, cloud) in [("26.4", "26.4"), ("27.3.1", "26.4")] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud), allowed: [identifier],
             )
-            #expect(plan.isEnabled(identifier) == applicable)
+            #expect(plan.isEnabled(identifier))
             #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.visionOSUXMIPC))
         }
-        #expect(!declaration.applicability.matches(iOSBase: nil, cloudOS: VPhoneVersion("26.4")))
-        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("26.4"), cloudOS: nil))
         #expect(FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: [identifier]).isEmpty)
         #expect(FirmwareGuestPatchResolution.guestPatchesOff(selectionEnabled: []).contains(identifier))
     }
 
     @Test(arguments: FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches)
-    func `visionOS display and environment lookups are limited to the tested OS pairs`(identifier: String) throws {
+    func `visionOS display and environment lookups stay out of the other presets`(identifier: String) throws {
         let adapter = FirmwareGuestSystemPatchSet.visionOSUXMIPC
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
         let marker: String = switch identifier {
@@ -390,23 +365,11 @@ struct FirmwareGuestPatchResolutionTests {
             )
             #expect(!plan.isEnabled(identifier), "\(preset.identifier) implicitly enables the native UI service lookup")
         }
-        let hasVisionOS27Support = [FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPC,
-                                    FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPC,
-                                    FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC].contains(identifier)
-        for (base, cloud, applicable) in [
-            ("26.4", "26.4", true), ("26.4.1", "26.4.2", true),
-            ("26.3", "26.4", false), ("26.5", "26.4", false),
-            ("26.4", "26.3", false), ("26.4", "26.5", false), ("27.0", "26.4", false),
-            ("27.2.1", "26.4", hasVisionOS27Support), ("27.2.1", "27.2", hasVisionOS27Support),
-        ] {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud), allowed: [identifier, adapter],
-            )
-            #expect(plan.isEnabled(identifier) == applicable)
-        }
-        #expect(!declaration.applicability.matches(iOSBase: nil, cloudOS: VPhoneVersion("26.4")))
-        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("26.4"), cloudOS: nil))
+        let plan = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.3.1"), cloudOS: VPhoneVersion("26.4"), allowed: [identifier, adapter],
+        )
+        #expect(plan.isEnabled(identifier) && plan.isEnabled(adapter))
     }
 
     @Test(arguments: FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches)
@@ -430,15 +393,17 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: remaining).isEmpty)
     }
 
-    @Test func `native TV setup adapters are limited to the 27 point 2 4K preset`() throws {
+    /// They were for 27.2 only, so an Apple TV 4K with 27.3 came up without
+    /// focus in its setup. The install asks Setup's own classes instead.
+    @Test func `native TV setup adapters belong to the 4K preset on every release`() throws {
         for identifier in [FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation] {
-            for version in ["26.6", "27.0", "27.1", "27.2", "27.3"] {
+            for version in ["26.6", "27.0", "27.2", "27.3", "27.3.1"] {
                 for preset in FirmwarePatchSetCatalog.builtInPresets {
                     let plan = try VPhonePatchPlan.resolve(
                         preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
                         iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),
                     )
-                    #expect(plan.isEnabled(identifier) == (version == "27.2" && preset.identifier == VPhonePatchPreset.tvOS4KIdentifier))
+                    #expect(plan.isEnabled(identifier) == (preset.identifier == VPhonePatchPreset.tvOS4KIdentifier))
                 }
             }
             #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier], arm64eUserland: true).isEmpty)
@@ -830,6 +795,11 @@ struct FirmwareGuestPatchResolutionTests {
         let gpu = "system-extensions-boot-gpu_bundle"
         let ota = FirmwareGuestSystemPatchSet.tvOTAUserland
         let tpro: Set = [FirmwareGuestSystemPatchSet.tvTPRO, FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers]
+        // The guest's own programs decide these, not the release.
+        let setup: Set = [
+            FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation,
+            FirmwareGuestSystemPatchSet.tvSetupDisplayLookup,
+        ]
         func plan(_ preset: VPhonePatchPreset) throws -> VPhonePatchPlan {
             try VPhonePatchPlan.resolve(
                 preset: preset,
@@ -846,7 +816,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(!tv4K.isEnabled(FirmwareGuestSystemPatchSet.paravirtGPUIndexOffset))
         #expect(!tv4K.isEnabled(FirmwareGuestSystemPatchSet.paravirtGPUPrimitiveRestart))
         #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled, arm64eUserland: true).isEmpty)
-        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled) == [gpu, ota].sorted())
+        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: tv4K.enabled) == setup.union([gpu, ota]).sorted())
         // The 27 shared-cache patches are on but meet only a 27 userland.
         #expect(tv4K.enabled.isDisjoint(with: FirmwarePatchSetCatalog.tvOS27UserlandPatches))
         let tv4K27 = try VPhonePatchPlan.resolve(
@@ -877,7 +847,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(!tvHD.isEnabled(gpu) && !tvHD.isEnabled(ota))
         #expect(tvHD.enabled.isSuperset(of: tpro))
         // Otherwise the two agree.
-        #expect(tv4K.enabled.symmetricDifference(tvHD.enabled) == tpro.union([gpu, ota]))
+        #expect(tv4K.enabled.symmetricDifference(tvHD.enabled) == tpro.union(setup).union([gpu, ota]))
     }
 
     @Test

@@ -21,7 +21,6 @@ public enum FirmwareGuestDisplayPatchSet {
     public static let identifier = "com.vphone.patchset.guest.display"
     public static let swapEnd = "dyld-boot-iomfb_swapend"
     public static let homeViewSwapEnd = "dyld-exp-homeview_swapend"
-    public static let homeView273 = VPhoneVersionRequirement.release(major: 27, minor: 3)
 
     public static let manifest = VPhonePatchSetManifest(
         identifier: identifier,

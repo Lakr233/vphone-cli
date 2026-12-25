@@ -439,16 +439,16 @@ struct CustomFirmwareMachLookupExceptionTests {
                    CustomFirmwareMachLookupExceptions.exceptionKey: CustomFirmwareMachLookupExceptions.services], to: url)
         let result = try CustomFirmwareMachLookupExceptions.merge(at: url, services: CustomFirmwareMachLookupExceptions.homeViewServices, verbose: false)
         let patched = try #require(PlistComparison.load(url) as? [String: Any])
-        #expect(result.added == 1)
+        #expect(result.added == 2)
         #expect(patched.count == 2)
         #expect(patched[profile] as? String == "temporary-sandbox")
-        #expect(patched[CustomFirmwareMachLookupExceptions.exceptionKey] as? [String] == CustomFirmwareMachLookupExceptions.services + ["com.apple.MTLCompilerService"])
-        #expect(!CustomFirmwareMachLookupExceptions.services.contains("com.apple.MTLCompilerService"))
-        let icons = try CustomFirmwareMachLookupExceptions.merge(at: url, services: CustomFirmwareMachLookupExceptions.homeView273Services, verbose: false)
-        #expect(icons.added == 1)
-        let grid = try #require(PlistComparison.load(url) as? [String: Any])
-        #expect(grid[CustomFirmwareMachLookupExceptions.exceptionKey] as? [String] == CustomFirmwareMachLookupExceptions.homeViewServices + ["com.apple.iconservices"])
-        #expect(grid[profile] as? String == "temporary-sandbox")
+        #expect(patched[CustomFirmwareMachLookupExceptions.exceptionKey] as? [String] == CustomFirmwareMachLookupExceptions.services + ["com.apple.MTLCompilerService", "com.apple.iconservices"])
+        for service in ["com.apple.MTLCompilerService", "com.apple.iconservices"] {
+            #expect(!CustomFirmwareMachLookupExceptions.services.contains(service))
+        }
+        // A program that already names every service needs no change.
+        let again = try CustomFirmwareMachLookupExceptions.merge(at: url, services: CustomFirmwareMachLookupExceptions.homeViewServices, verbose: false)
+        #expect(again.added == 0)
     }
 
     @Test func `TV setup adds only PineBoard lookup and preserves its sandbox`() throws {

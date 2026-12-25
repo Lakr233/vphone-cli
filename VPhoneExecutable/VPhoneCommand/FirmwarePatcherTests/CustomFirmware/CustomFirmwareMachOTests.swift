@@ -465,19 +465,19 @@ private enum MachOCodeSignGolden {
 struct HomeViewHeaderTests {
     // The zero-length data-in-code table precedes the signature command.
     // 24 bytes of header padding precede the first non-zero section byte.
-    private func executable() -> Data {
+    static func executable(padding: Int = 24) -> Data {
         let words: [UInt32] = [
             0xFEED_FACF, 0, 0, 2, 2, 32, 0, 0,
             0x29, 16, 96, 0, 0x1D, 16, 96, 16,
         ]
         var data = words.withUnsafeBytes { Data($0) }
-        data.append(Data(repeating: 0, count: 24))
+        data.append(Data(repeating: 0, count: padding))
         data.append(Data(repeating: 1, count: 24))
         return data
     }
 
     @Test func preservesSignatureAndSection() throws {
-        var data = executable()
+        var data = Self.executable()
         let original = data
         try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
         #expect(data[16] == 1)
@@ -486,12 +486,30 @@ struct HomeViewHeaderTests {
         #expect(data[48 ..< 88].allSatisfy { $0 == 0 })
         #expect(data[88...] == original[88...])
         #expect(FirmwareGuestSystemPatchSet.homeViewLibrary.utf8.count < 16)
-        #expect(throws: (any Error).self) { try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data) }
+        // There is room now, so a second run changes nothing.
+        let prepared = data
+        try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
+        #expect(data == prepared)
+    }
+
+    @Test func leavesAHeaderWithRoomAlone() throws {
+        // No data-in-code command to reuse: 40 bytes are enough without it.
+        for (padding, fits) in [(39, false), (40, true), (200, true)] {
+            var data = Self.executable(padding: padding)
+            data[32] = 0x26
+            let original = data
+            if fits {
+                try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
+            } else {
+                #expect(throws: (any Error).self) { try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data) }
+            }
+            #expect(data == original)
+        }
     }
 
     @Test(arguments: [0, 16, 20, 32, 36, 44, 48, 52, 87])
     func rejectsUnexpectedLayout(offset: Int) {
-        var data = executable()
+        var data = Self.executable()
         data[offset] ^= 1
         let original = data
         #expect(throws: (any Error).self) { try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data) }

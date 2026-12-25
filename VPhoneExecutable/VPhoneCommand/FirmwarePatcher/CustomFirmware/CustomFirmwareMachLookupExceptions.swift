@@ -47,13 +47,12 @@ public enum CustomFirmwareMachLookupExceptions {
         "com.apple.frontboard.watchdog",
     ]
 
-    /// HomeView's shell also compiles RenderBox shaders. The older kernel's
-    /// temporary sandbox denies its compiler lookup, stalling UI transitions.
-    /// Keep this exception out of Campo's entitlement set.
-    public static let homeViewServices = services + ["com.apple.MTLCompilerService"]
-
-    /// The 27.3 app grid requests artwork from iconservicesagent over XPC.
-    public static let homeView273Services = homeViewServices + ["com.apple.iconservices"]
+    /// HomeView's shell also compiles RenderBox shaders, and its app grid
+    /// requests artwork from iconservicesagent. The older kernel's temporary
+    /// sandbox denies both lookups: transitions stall and icons stay generic.
+    /// A shell that asks for neither loses nothing by the exceptions. Keep them
+    /// out of Campo's entitlement set.
+    public static let homeViewServices = services + ["com.apple.MTLCompilerService", "com.apple.iconservices"]
 
     /// What the merge did.
     public struct Outcome: Sendable, Equatable {

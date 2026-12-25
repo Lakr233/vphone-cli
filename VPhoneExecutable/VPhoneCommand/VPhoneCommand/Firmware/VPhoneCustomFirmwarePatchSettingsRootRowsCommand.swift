@@ -7,7 +7,7 @@ import Foundation
 struct VPhoneCustomFirmwarePatchSettingsRootRowsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-settings-root-rows",
-        abstract: "Hide four root rows in reviewed 24A435 Preferences; caller must re-sign",
+        abstract: "Hide four root rows in Preferences; caller must re-sign",
     )
 
     @Argument(help: "Pristine Preferences Mach-O staged for patching", transform: URL.init(fileURLWithPath:))

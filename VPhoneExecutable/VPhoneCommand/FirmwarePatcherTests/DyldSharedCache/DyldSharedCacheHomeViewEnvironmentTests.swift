@@ -46,6 +46,21 @@ struct DyldSharedCacheHomeViewEnvironmentTests {
         )
     }
 
+    /// The patch was for 27.2 by name. A cache without the service has nothing
+    /// to open; one with the service and without the gate is a miss.
+    @Test func `a cache without the service says so, one without the gate is refused`() throws {
+        let services = DyldSharedCacheHomeViewEnvironmentPatcher.servicesImage
+        try SyntheticDyldCache(images: [.init(installName: "/usr/lib/libother.dylib", strings: [services])]).withDirectory { directory in
+            let chunks = try DyldSharedCacheChunkSet(directory: directory)
+            #expect(try DyldSharedCacheHomeViewEnvironmentPatcher.missingService(in: chunks)?.contains("BreadBoardServices") == true)
+        }
+        try SyntheticDyldCache(images: [.init(installName: services)]).withDirectory { directory in
+            let chunks = try DyldSharedCacheChunkSet(directory: directory)
+            #expect(try DyldSharedCacheHomeViewEnvironmentPatcher.missingService(in: chunks) == nil)
+            #expect(throws: (any Error).self) { try DyldSharedCacheHomeViewEnvironmentPatcher.patch(in: chunks) }
+        }
+    }
+
     @Test func `only availability gate is selected and patched form is rediscovered`() throws {
         let original = try code()
         let site = try DyldSharedCacheHomeViewEnvironmentPatcher.uniqueSite(sites(original))

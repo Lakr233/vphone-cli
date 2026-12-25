@@ -2,6 +2,23 @@
 
 # Apple Watch
 
+## The audio budget patch on any watchOS (2026-12-25)
+
+The MediaExperience budget patch was made for watchOS 26.4 and skipped, with one line
+in the log, on every other release, so music on a 27.x watch found no budget. The
+release is not looked at any more. `CMSMDeviceState_UpdateDeviceClass` still compares
+the product type with the same two virtual products, in the same order; the compiler
+lays the code out in another way since 27.2:
+
+| watchOS | First comparison | The flag store | Change |
+| --- | --- | --- | --- |
+| 26.4 | `b.ne` over the block that stores it | In the block | `b.ne` → `nop` |
+| 27.2, 27.3.1 | `b.eq` to that block | In an outlined function the block calls | `b.eq` → `b`, same target |
+
+The finder reads the flag's address from `CMSMDeviceState_IsAVirtualDevice` and accepts
+a block only if it stores 1 there. Both comparisons and both budget consumers have to be
+there; anything else is a miss.
+
 ## Frame size on watchOS 27.3 and later (2026-12-25)
 
 watchOS 27.3.1 (`24S320`) submits each frame in `0x830` bytes. The kernel of a
@@ -29,7 +46,7 @@ The `filesystem-exp-watch_audio`
 payload includes a MediaExperience budget patch: `patchWatchAudioBudget`
 NOPs the `CMSMDeviceState_UpdateDeviceClass` token-mismatch branch in the arm64e
 cache so a watch VM takes MediaExperience's virtual-device budget exit,
-version-gated to watchOS 26.4 and reported as the
+reported as the
 `filesystem-exp-watch_audio.budget_device_class` sub-record. Covered by an
 always-on synthetic discovery test plus fixture-gated real-image tests; its
 runtime effect on Playback media is confirmed on a 26.4 restore (host

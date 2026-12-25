@@ -313,15 +313,29 @@ public enum FirmwareGuestPatchResolution {
         blocked: Set<String>,
         allowed: Set<String>,
     ) -> Set<String>? {
-        guard let resolved = try? VPhonePatchPlan.resolve(
+        resolve(
+            preset: preset, iOSBaseVersion: iOSBaseVersion, cloudOSVersion: cloudOSVersion,
+            blocked: blocked, allowed: allowed,
+        ).map { effectiveEnabled(planEnabled: planEnabled, selectionEnabled: $0.enabled) }
+    }
+
+    /// `preset` with the VM's choices against the bundled sets, or nil when it
+    /// names an external one.
+    static func resolve(
+        preset: VPhonePatchPreset,
+        iOSBaseVersion: String?,
+        cloudOSVersion: String?,
+        blocked: Set<String>,
+        allowed: Set<String>,
+    ) -> VPhonePatchPlan? {
+        try? VPhonePatchPlan.resolve(
             preset: preset,
             patchSets: FirmwarePatchSetCatalog.bundled,
             iOSBase: VPhoneVersion(iOSBaseVersion),
             cloudOS: VPhoneVersion(cloudOSVersion),
             blocked: blocked,
             allowed: allowed,
-        ) else { return nil }
-        return effectiveEnabled(planEnabled: planEnabled, selectionEnabled: resolved.enabled)
+        )
     }
 
     /// The guest patches a selection leaves off — the ones a run should try to

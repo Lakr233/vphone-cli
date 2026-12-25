@@ -20,6 +20,7 @@ static pid_t test_getpid(void);
 
 static pid_t currentPID = 1;
 static int markerMissing, wrongPath, wrongIdentity, csopsFailure, unterminatedIdentity;
+static const char *polarisPath = "/usr/libexec/polarisd";
 static mode_t markerMode = S_IFREG | 0644;
 static uid_t markerOwner;
 static int hmdMarkerMissing[4] = {1, 1, 1, 1};
@@ -55,7 +56,7 @@ static int test_lstat(const char *path, struct stat *info) {
     return (isHMD ? hmdMarkerMissing[hmdIndex] : isEnvironment ? environmentMarkerMissing : markerMissing) ? -1 : 0;
 }
 int test_pidpath(int pid, void *buffer, uint32_t size) {
-    const char *path = pid == 401 ? VP_UXM_PATH : pid == 402 ? VP_POLARIS_PATH : pid == 404 ? VP_BACKBOARD_PATH : pid == 405 ? VP_ENVIRONMENT_PATH : "/tmp/other";
+    const char *path = pid == 401 ? VP_UXM_PATH : pid == 402 ? polarisPath : pid == 404 ? VP_BACKBOARD_PATH : pid == 405 ? VP_ENVIRONMENT_PATH : "/tmp/other";
     errno = ESRCH;
     return snprintf(buffer, size, "%s", wrongPath ? "/tmp/spoof" : path);
 }
@@ -107,6 +108,17 @@ int main(void) {
         expectAllowed(uxm, "mach-lookup", filter, VP_PBS_SERVICE, allowed);
         expectAllowed(polaris, "mach-lookup", filter, VP_UXM_SESSION_SERVICE, allowed);
     }
+    // Where visionOS 26.4 and 27.3.1 have it, and where none has.
+    const struct { const char *path; int allowed; } polarisPaths[] = {
+        {"/System/Library/PrivateFrameworks/Polaris.framework/polarisd", 1}, {"/usr/libexec/polarisd", 1},
+        {"/private/var/tmp/polarisd", 0}, {"/usr/local/libexec/polarisd", 0}, {"/usr/libexec", 0}, {"", 0},
+    };
+    for (size_t i = 0; i < sizeof(polarisPaths) / sizeof(polarisPaths[0]); i++) {
+        polarisPath = polarisPaths[i].path;
+        expectAllowed(polaris, "mach-lookup", 2, VP_UXM_SESSION_SERVICE, polarisPaths[i].allowed);
+        expectAllowed(polaris, "mach-lookup", 2, VP_PBS_SERVICE, 0);
+    }
+    polarisPath = "/usr/libexec/polarisd";
     expectAllowed(uxm, NULL, 2, VP_PBS_SERVICE, 0);
     expectAllowed(uxm, "mach-register", 2, VP_PBS_SERVICE, 0);
     expectAllowed(uxm, "mach-lookup", 2, NULL, 0);
