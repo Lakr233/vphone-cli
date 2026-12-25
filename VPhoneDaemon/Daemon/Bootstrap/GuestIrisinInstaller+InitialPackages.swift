@@ -10,12 +10,14 @@ extension GuestIrisinInstaller {
     static let initialPackages = ["owngoal-bootstrap-vphone"]
 
     /// The first package installation, through Irisin's own command line:
-    /// `irisin-cli install --bootstrap-install` from the repositories
-    /// Irisin's onboarding recommends, which irisin-cli refreshes into a
-    /// catalogue of its own. Bootstrap Install places every package's files
-    /// before any script runs: a first installation's scripts need the shell
-    /// and tools the same transaction brings. The app's catalogue is left
-    /// alone; the repositories are the app's to add when it is opened.
+    /// `irisin-cli install --bootstrap-install` from the minimal bootstrap and
+    /// OwnGoal repositories in Irisin's recommended list, which irisin-cli
+    /// refreshes into a catalogue of its own. Optional third-party tweak stores
+    /// are omitted here so they cannot fail the initial install. Bootstrap
+    /// Install places every package's files before any script runs: a first
+    /// installation's scripts need the shell and tools the same transaction
+    /// brings. The app's catalogue is left alone; the repositories are the
+    /// app's to add when it is opened.
     static func installPackages(_ packages: [String]) throws -> [String: Any] {
         guard !GuestBootstrapPlatform.isTVOS else {
             return ["packages": [String](), "skipped": "Irisin's Apple TV package has no irisin-cli"]
@@ -35,7 +37,7 @@ extension GuestIrisinInstaller {
                 "This Irisin's irisin-cli cannot install from named repositories with Bootstrap Install; a newer Irisin can"
             )
         }
-        let repositories = try recommendedRepositories(root: installation.root)
+        let repositories = try initialPackageRepositories(root: installation.root)
         setProgress(["phase": "packages", "layout": installation.layout, "packages": packages])
         let arguments = ["install", "-y", "--bootstrap-install"]
             + repositories.flatMap { ["--repository", $0] } + packages
@@ -50,7 +52,7 @@ extension GuestIrisinInstaller {
         return ["packages": packages, "repositories": repositories, "jbroot": installation.root]
     }
 
-    private static func recommendedRepositories(root: String) throws -> [String] {
+    private static func initialPackageRepositories(root: String) throws -> [String] {
         let app = URL(fileURLWithPath: root + "/Applications/irisin.app", isDirectory: true)
         guard let architecture = NSDictionary(contentsOf: app.appendingPathComponent("Info.plist"))?["IrisinCurrentArchitecture"] as? String else {
             throw GuestAPIError.operationFailed("Irisin's Info.plist names no bootstrap architecture")
@@ -58,13 +60,13 @@ extension GuestIrisinInstaller {
         func list(_ name: String) -> [[String: Any]]? {
             NSArray(contentsOf: app.appendingPathComponent(name + ".plist")) as? [[String: Any]]
         }
-        let sources = GuestBootstrapPlatform.recommendedSources(
+        let sources = GuestBootstrapPlatform.initialPackageSources(
             managed: list("default-list-managed"),
             packaged: list("default-list-\(architecture)"),
             majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         )
         guard !sources.isEmpty else {
-            throw GuestAPIError.operationFailed("Irisin recommends no repositories for \(architecture) on this system")
+            throw GuestAPIError.operationFailed("Irisin lists no bootstrap repositories for \(architecture) on this system")
         }
         return sources
     }
