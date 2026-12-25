@@ -24,8 +24,9 @@ enum GuestStaticNames {
         savePath: "/var/root/Library/Preferences/com.vphone.vphoned.static-names.plist",
     )
 
-    /// The list alone. IcliKit's `registered` is false only until its own
-    /// retry has brought the names back after mDNSResponder went away.
+    /// The list alone. IcliKit's `registered` is false while mDNSResponder has
+    /// not confirmed the names yet: at first, or after it went away. IcliKit
+    /// keeps trying.
     static func describe() -> [String: Any] {
         ["entries": entries()]
     }

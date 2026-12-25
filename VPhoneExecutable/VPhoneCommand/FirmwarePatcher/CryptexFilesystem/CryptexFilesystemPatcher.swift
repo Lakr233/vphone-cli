@@ -47,6 +47,9 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
     /// `noowners` APFS target volume. Applied offline onto the raw image after
     /// detach via `VPhoneAPFSInodeTable.applyLedger`.
     var targetOwnershipLedger: VPhoneAPFSOwnershipLedger?
+    /// What became of ``FirmwareRestoreImagePatchSet/frameSize``: known only
+    /// with the image mounted, so `findAll()` cannot say.
+    var frameSizeResult: FrameSizeResult?
     /// `st_dev` of the mounted target volume while `targetOwnershipLedger` is
     /// active, so host-side temp file operations never pollute the guest ledger.
     var targetMountDevice: dev_t?
@@ -99,9 +102,26 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
     /// The steps this guest has no use for. A step that finds nothing to
     /// change throws, so there is no other silent outcome here.
     var patchesNotNeeded: [String: String] {
-        Dictionary(uniqueKeysWithValues: Self.steps.map(\.identifier)
+        var facts = Dictionary(uniqueKeysWithValues: Self.steps.map(\.identifier)
             .filter { $0 != FirmwareRestoreImagePatchSet.surfaceCompression && !applies($0) }
             .map { ($0, "the guest is a \(guestFamily.rawValue)") })
+        if case let .notNeeded(fact) = frameSizeResult?.outcome {
+            facts[FirmwareRestoreImagePatchSet.frameSize] = fact
+        }
+        return facts
+    }
+
+    var patchesInPlace: Set<String> {
+        frameSizeResult?.outcome == .alreadyInPlace ? [FirmwareRestoreImagePatchSet.frameSize] : []
+    }
+
+    var patchesLeftOut: [String: FirmwarePatchLeftOut] {
+        guard case let .leftOut(leftOut) = frameSizeResult?.outcome else { return [:] }
+        return [FirmwareRestoreImagePatchSet.frameSize: leftOut]
+    }
+
+    var recordsFromApply: [PatchRecord] {
+        frameSizeResult?.record.map { [$0] } ?? []
     }
 
     var patchesUntriedByVersion: Set<String> {
@@ -109,10 +129,13 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
         return applies(step) ? [] : [step]
     }
 
-    /// One record per step the gate lets through. The merge itself is the
-    /// patcher: the pipeline builds it only when the merge is on.
+    /// One record per step the gate lets through, but for the frame size, whose
+    /// record comes from the merge. The merge itself is the patcher: the
+    /// pipeline builds it only when the merge is on.
     public func findAll() throws -> [PatchRecord] {
-        Self.steps.filter { gate.isEnabled($0.identifier) && applies($0.identifier) }.map { step in
+        Self.steps.filter {
+            gate.isEnabled($0.identifier) && applies($0.identifier) && $0.identifier != FirmwareRestoreImagePatchSet.frameSize
+        }.map { step in
             PatchRecord(
                 patchID: step.identifier,
                 component: "",
@@ -133,6 +156,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
         (FirmwareRestoreImagePatchSet.launchdCacheLoader, "Patch launchd_cache_loader"),
         (FirmwareRestoreImagePatchSet.virtualBluetooth, "Enable LE connections over the virtual Bluetooth controller"),
         (FirmwareRestoreImagePatchSet.watchAudio, "Install the virtio sound HAL plugin for a watch"),
+        (FirmwareRestoreImagePatchSet.frameSize, "Submit display frames in the size the guest's kernel accepts"),
         (FirmwareRestoreImagePatchSet.debugserver, "Re-sign debugserver so it can attach in the guest"),
         (FirmwareRestoreImagePatchSet.launchdJetsam, "Patch launchd's jetsam panic guard"),
         (FirmwareRestoreImagePatchSet.trustedDarwinOS, "Restore as trusted darwinOS and add cryptexctl"),
@@ -297,6 +321,10 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
                 print("- Adding the watch speaker…")
                 try addWatchAudio(targetMount: targetMount)
                 try patchWatchAudioBudget(targetMount: targetMount)
+            }
+            if gate.isEnabled(FirmwareRestoreImagePatchSet.frameSize) {
+                print("- Comparing the display frame sizes…")
+                try matchFrameSize(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareRestoreImagePatchSet.debugserver) {
                 print("- Re-signing debugserver for in-guest attach…")

@@ -170,7 +170,7 @@ struct FirmwareGuestPatchNotApplicableTests {
                 policy: policy, enabled: enabled, unavailable: unavailable,
             )
             let misses = FirmwareGuestPatchResolution.missedPatches(
-                enabled: enabled, live: enabled.subtracting(policy.skipped), notApplicable: [], reasons: reasons,
+                enabled: enabled, live: enabled.subtracting(policy.skipped), notApplicable: [], reasons: reasons, failed: [],
             )
             return Dictionary(uniqueKeysWithValues: misses.map { ($0.identifier, $0.reason) })
         }
@@ -199,7 +199,7 @@ struct FirmwareGuestPatchNotApplicableTests {
         func misses(without absent: Set<String>) -> [FirmwarePatchMiss] {
             FirmwareGuestPatchResolution.missedPatches(
                 enabled: wanted, live: wanted.subtracting(notApplicable).subtracting(absent),
-                notApplicable: notApplicable, reasons: [videoFlow: FirmwarePatchMiss.finderDidNotMatch],
+                notApplicable: notApplicable, reasons: [videoFlow: FirmwarePatchMiss.finderDidNotMatch], failed: [],
             )
         }
         #expect(misses(without: []).isEmpty)
@@ -213,10 +213,45 @@ struct FirmwareGuestPatchNotApplicableTests {
             #expect(line.contains(part))
         }
         #expect(FirmwarePatchMiss.summary(optional)?.contains(videoFlow) == true)
+
+        // Left out by facts: a miss that does not end the install, unless its step failed.
+        let swapEnd = FirmwareGuestDisplayPatchSet.swapEnd
+        let leftOut = FirmwarePatchLeftOut(facts: "sent 0x560, accepted 0x588", consequence: "no change is known")
+        for (reasons, isLeftOut) in [([:], true), ([swapEnd: "its step failed"], false)] as [([String: String], Bool)] {
+            let missed = FirmwareGuestPatchResolution.missedPatches(
+                enabled: [swapEnd], live: [], notApplicable: [], reasons: reasons, leftOut: [swapEnd: leftOut],
+            )
+            #expect(missed.map(\.identifier) == [swapEnd])
+            #expect(missed.map(\.isLeftOut) == [isLeftOut])
+            #expect(missed.first?.bootEssential == true)
+            let goesOn = (try? FirmwarePatchMiss.requireBootEssentials(missed, firmware: "")) != nil
+            #expect(goesOn == isLeftOut)
+        }
         #expect(FirmwarePatchMiss.summary([]) == nil)
 
         let essential = misses(without: ["dyld-boot-maxslide"])
         #expect(essential.map(\.bootEssential) == [true])
         #expect(throws: PatcherError.self) { try FirmwarePatchMiss.requireBootEssentials(essential, firmware: "") }
+    }
+    /// A step that fails leaves a patch of an earlier install in place. The guest
+    /// goes on with that version, which the run has to say.
+    @Test
+    func `A patch whose step failed is missed although the guest keeps an earlier one`() throws {
+        let jetsam = "system-launchd-boot-jetsam_panic_guard_bypass"
+        let maxSlide = "dyld-boot-maxslide"
+        let reasons = [jetsam: FirmwarePatchMiss.finderDidNotMatch]
+        func misses(enabled: Set<String>, live: Set<String>, failed: Set<String>) -> [FirmwarePatchMiss] {
+            FirmwareGuestPatchResolution.missedPatches(
+                enabled: enabled, live: live, notApplicable: [], reasons: reasons, failed: failed,
+            )
+        }
+        let both: Set<String> = [jetsam, maxSlide]
+        #expect(misses(enabled: both, live: both, failed: []).isEmpty)
+        let kept = misses(enabled: both, live: both, failed: [jetsam])
+        #expect(kept.map(\.identifier) == [jetsam])
+        #expect(kept.first?.reason == "the guest keeps what an earlier install wrote: \(FirmwarePatchMiss.finderDidNotMatch)")
+        // Not in the guest at all, and one that is off.
+        #expect(misses(enabled: both, live: [maxSlide], failed: [jetsam]).first?.reason == FirmwarePatchMiss.finderDidNotMatch)
+        #expect(misses(enabled: [maxSlide], live: both, failed: [jetsam]).isEmpty)
     }
 }

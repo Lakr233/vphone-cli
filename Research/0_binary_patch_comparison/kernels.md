@@ -319,8 +319,8 @@ compatibility patches:
 
 When iOS 27.3 (`24C69`, `iPhone17,3`) is paired with the cloudOS 26.4
 (`23E5207q`) kernel, two guest-side compatibility patches are required, enabled
-in `standard`. The second is gated to `iOSBase: .atLeast(major: 27, minor: 3)`
-with `cloudOS: .major(26)`:
+in `standard`. The first follows from the two swap sizes alone. The second is
+gated to `iOSBase: .atLeast(major: 27, minor: 3)` with `cloudOS: .major(26)`:
 
 1. **`dyld-boot-iomfb_swapend` (extended applicability).** In iOS 27.3
    `IOMobileFramebuffer`'s `_kern_SwapEnd` grew from `0x6E0` to `0x830` bytes
@@ -376,8 +376,8 @@ refuses any other:
 | cloudOS 27.2 `24B115` | | `0x6e0` |
 | iOS 27.2 `24B119` | `0x6e0` | `0x6e0` |
 | iOS 27.3 `24C69` | `0x830` | `0x830` |
-| iOS 27.3.1 `24C101`, 27.4 beta `24D5036l` | `0x830` | not read |
-| HomeView 27.3 `24V669` | `0x830` | not read |
+
+[Every size that was read](#every-swap-size-and-who-decides-2026-12-25) is listed below.
 
 Of the 101 external methods in that table, this size is the only difference
 between the iPhone17,3 kernels of 27.2 and 27.3. No cloudOS accepts `0x830`.
@@ -434,17 +434,9 @@ that (`DyldSharedCacheIOMFBSwapEndConversion`):
 - Left out: the events and the enable mask of post-blend layers. The kernel these
   guests run has no code for them.
 
-**Gate.** iOS 27.3 or later (and 26.0, 18, 17, 16 as before) on cloudOS 26 or later.
-The version decides only whether the patch is looked at. What it does follows from
-the sizes: the installer reads the one the guest's kernel accepts from the
-kernelcache in Preboot (`patch-iomfb-swapend --kernel`).
-
-- Equal sizes: nothing is written.
-- `0x830` for `0x6e0`: converted, if five setters use the offsets of the table.
-- Anything else: an error that names both sizes, and nothing is written.
-
-The resize to `0x560` for 26.0, 18, 17 and 16 is unchanged. On a cloudOS 27 kernel,
-where it never applied, it is recorded as not applicable.
+**Gate.** None since 2026-12-25: every guest is looked at and the two sizes decide.
+See [Every swap size, and who decides](#every-swap-size-and-who-decides-2026-12-25).
+Up to 3.4.5 the patch was looked at on 27.3 and later, 26.0, 18, 17 and 16 only.
 
 **Machines that exist.** An environment update applies it. One that has the earlier
 alignment is recognised by its undo record, the 4 bytes of `add x2, x19, #0x18`
@@ -468,6 +460,98 @@ window), and compared with the guest's own screenshot.
 Not run on a guest: 27.3 on cloudOS 26.4, the replacement of an earlier alignment,
 27.3.1, 27.4 beta and HomeView. For those the framework and the 26.4 kernel, with and
 without its patch, were read.
+
+### Every swap size, and who decides (2026-12-25)
+
+A list of releases decided which guests were converted. Apple TV, HomePod,
+Apple Vision Pro and Apple Watch were not on it, and neither was the restore
+image of `minimal`. Their 27.3.x systems submit `0x830` as well, which the kernels
+they are paired with refuse, and nothing said so.
+
+`dyld-boot-iomfb_swapend` (`cfw install`; `dyld-exp-homeview_swapend` for
+HomeView) and `filesystem-boot-iomfb_swapend` (`fw patch`, in the restore image of
+`minimal` and `watchos`) now have no version condition. Both read the size
+`_kern_SwapEnd` submits from the guest's shared cache and the size the kernel
+accepts from the kernelcache that guest boots, and compare them
+(`DyldSharedCacheIOMFBSwapEndPatcher.change(sent:accepted:)`):
+
+| Submitted and accepted | Outcome |
+| --- | --- |
+| equal | not needed, with the size as the fact |
+| `0x830` and `0x6e0` | the structure is converted, if five setters use the offsets of the table above |
+| below `0x560` and `0x560` | `cfw install` raises the size, as for 26.0 and 18.6.2 before; in the restore image it is left out |
+| any other pair | left out: a MISSED line with both sizes, and the run goes on |
+| a size that cannot be read | an ordinary miss, which ends `fw patch` and `cfw install` |
+
+Sizes that kernels accept, read from each kernelcache:
+
+| Kernel | Accepts |
+| --- | --- |
+| cloudOS 18.1 | `0x508` |
+| cloudOS 18.2.1, 18.3.1, 18.5, 18.6, 18.7, 18.7.2 | `0x514` |
+| cloudOS 26.1, 26.2 | `0x560` |
+| cloudOS 26.3, 26.4 beta `23E5207q`, 26.4, 26.5, 26.6, 26.7 | `0x588` |
+| cloudOS 26.4 beta with `kernel-boot-iomfb_swapend`'s size patch for a 27 system | `0x6e0` |
+| cloudOS 27.2 `24B115`, and the watch mix with the kexts of `24S116` | `0x6e0` |
+
+Sizes that systems submit, read from each shared cache:
+
+| System | Submits |
+| --- | --- |
+| iOS 17.7, 18.1 | `0x508` |
+| iOS 18.2.1, 18.6.2, 18.7.2 | `0x514` |
+| iOS 26.0 | `0x548` |
+| iOS 26.1, 26.2, 26.2.1, iPadOS 26.1 | `0x560` |
+| iOS 26.3.1, 26.4.2, 26.5.2, 26.6.2, iPadOS 26.6.2, HomePod 26.5, watchOS 26.4 `23T240`, tvOS 26.6.1 `23L781` (Apple TV HD) | `0x588` |
+| iOS 27.0 `24A435`, 27.0.1, 27.2 `24B119`, 27.2.1, iPadOS 27.0.1 and 27.2.1, HomePod 27.0, 27.2 and 27.2.1, watchOS 27.2 `24S116`, visionOS 27.2.1 `24N124` | `0x6e0` |
+| iOS 27.3 `24C69`, 27.3.1 `24C101`, 27.4 beta `24D5036l`, iPadOS 27.3.1, HomePod 27.3, watchOS 27.3.1 `24S320`, visionOS 27.3.1 `24N340`, tvOS and HomePod 27.3.1 `24K330`, HomeView 27.3 `24V669` and 27.3.1 `24V690` | `0x830` |
+
+An Apple TV HD has a plain `arm64` cache and no other; the reader opens it.
+
+**Every offered pairing.** All recommended ones resolve: iOS 18.1 to 18.7.2 on
+their own cloudOS, 26.1 to 26.6.2, watchOS 26.4 and the Apple TV HD are equal;
+18.6.2, 26.0 and 26.0.1 on cloudOS 26.1 are raised to `0x560` by `cfw install`; 27.0 to 27.2.1 are
+equal, on cloudOS 26.4 through the kernel patch; 27.3 and later are converted.
+`minimal` never raised a size and still does not: see the next paragraph.
+
+**What a raise submits.** The field offsets of all `_kern_Swap*` setters, from the
+disassembled framework of 18.6.2 `22G100`, 26.0 `23A341` and 26.1 `23B85`, relative
+to the swap at `+0x18` of the connection:
+
+| Swap | Against the `0x560` one of 26.1 |
+| --- | --- |
+| `0x548` (26.0) | Every setter stores at the same offsets. 26.1 adds seven fields at `0x548`, which only `_kern_SwapSecureLayer` writes, and 26.0 has no such function. What a raised swap has there is the next field of the 26.0 connection, a pointer that `_kern_GetLayerDefaultSurface` stores at `+0x560`. QuartzCore calls that function (seen in 26.1; the 26.0 cache was not searched), so the kernel may read the pointer as the secure layer |
+| `0x514` (18.6.2) | Same up to `0x35c`. Brightness, its limits, the EDR values and the user adjustment sit one byte lower, ambient light and contrast two, the blit rectangle and the last two flags eighteen |
+
+So a raised 18.6.2 swap shows the right picture and gives the kernel misplaced
+brightness and blit values. `cfw install` has done that since 18.6.2 was
+supported, and it stays. The restore image never did, so there both pairs are
+left out and the guest is made as before.
+
+A cloudOS chosen by hand can give a pair without a known change: 26.0, 26.1, 26.2 or
+18.6.2 on 26.3 and later (`0x588`), 26.3 and later on 26.1 or 26.2 (`0x560`), and any 26.x
+on 27.2 (`0x6e0`). Their window was black before as well. The check is exact, not
+a minimum: the handler in the 26.4 beta kernel compares `w2` with `0x588`, takes
+`b.ne`, logs "CLCDTransaction size mismatch" and returns `0xE00002BC`, and the
+method table holds `0x588` for the same method. These machines are still made as
+before, so the patch is *left out* there instead of ending the run.
+
+**Left out.** The fourth outcome besides applied, not needed and missed
+(`FirmwarePatchLeftOut`). It is a miss: it prints the MISSED line, counts in the
+summary and is written to `Missed` in the plan and the receipt. It does not end the
+run. Only a finder that matched and read every fact may report it, and it has to
+name them. A finder that did not match throws, as before.
+
+**In the restore image.** The conversion changes one page of one cache file. The
+code signature's slot for that page is written again, and the trust cache of the
+image is generated afterwards from the finished files, so it lists the new hash of
+that file. On a copy of the cache of `24S320` with the kernel of cloudOS 27.2: 161
+bytes of `dyld_shared_cache_arm64e.03` change, a second run changes nothing, and the
+undo record restores the original byte for byte.
+
+**Not run on a guest yet:** the conversion on Apple TV, HomePod, Apple Vision Pro
+and Apple Watch, and in the restore image of `minimal`. For these the sizes, the
+exact check and the changed bytes were read, not the picture.
 
 **Finding it again.** Resolve `_kern_SwapEnd` and read the `mov w3, #size` of the
 selector 5 call. In the kernelcache, find the one `cmp w2, #0x400...0xfff ; b.ne` in

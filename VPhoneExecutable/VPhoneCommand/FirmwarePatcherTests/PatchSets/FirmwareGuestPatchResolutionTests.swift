@@ -221,7 +221,7 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewProfileLookup))
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewDisplayLookups))
         #expect(plan.isEnabled("dyld-boot-iomfb_force_kern"))
-        #expect(plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd))
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay) == (version == "27.3"))
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork) == (version == "27.3"))
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback) == (version == "27.3"))

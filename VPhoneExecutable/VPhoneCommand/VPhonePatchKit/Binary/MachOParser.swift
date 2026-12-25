@@ -184,6 +184,43 @@ public enum MachOParser {
         return result
     }
 
+    /// Virtual addresses of the image's functions, ascending, from
+    /// `LC_FUNCTION_STARTS`: ULEB128 deltas, the first from `__TEXT`. Empty when
+    /// the image has none or the table is malformed.
+    public static func functionStarts(from data: Data) -> [UInt64] {
+        guard data.count > 32, data.loadLE(UInt32.self, at: 0) == 0xFEED_FACF,
+              var address = parseSegments(from: data).first(where: { $0.name == "__TEXT" })?.vmAddr
+        else { return [] }
+
+        var table: Range<Int>?
+        forEachLoadCommand(in: data) { cmd, offset, cmdsize in
+            guard table == nil, cmd == 0x26, cmdsize >= 16 else { return } // LC_FUNCTION_STARTS
+            let start = Int(data.loadLE(UInt32.self, at: offset + 8))
+            let size = Int(data.loadLE(UInt32.self, at: offset + 12))
+            guard start <= data.count, size <= data.count - start else { return }
+            table = start ..< start + size
+        }
+        guard let table else { return [] }
+
+        var starts: [UInt64] = []
+        var delta: UInt64 = 0
+        var shift: UInt64 = 0
+        for offset in table {
+            let byte = data[data.startIndex + offset]
+            guard shift < 63 else { return [] }
+            delta |= UInt64(byte & 0x7F) << shift
+            shift += 7
+            guard byte & 0x80 == 0 else { continue }
+            // A zero delta ends the table; what follows is padding.
+            guard delta != 0 else { break }
+            address &+= delta
+            starts.append(address)
+            delta = 0
+            shift = 0
+        }
+        return starts
+    }
+
     /// Find a symbol containing the given name fragment. Returns its virtual address.
     public static func findSymbol(containing fragment: String, in data: Data) -> UInt64? {
         guard let symtab = parseSymtab(from: data) else { return nil }
