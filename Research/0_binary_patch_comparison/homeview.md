@@ -58,6 +58,26 @@ the bottom edge between DismissApp and ShowAppDrawer. These selections
 use a single BreadBoard library with independent policy keys.
 See [HomeView firmware sources](../Firmware/homeview_bringup/results.md#firmware-sources).
 
+## Network status without a Wi-Fi service (2026-12-25)
+
+On 24V690 (27.3.1) `system-breadboard-exp-wired_network` was installed and every app
+still showed the Wi-Fi warning. launchd starts `com.apple.wifid` only on a device tree
+with one of the nodes in its `_LimitLoadToDeviceTree` (`wlan`, `marconi-wifi`, …), and a
+VM has none. `com.apple.private.corewifi-xpc` is not published then. BreadBoard's
+WifiMonitor logs "Could not start monitoring for CWFEvents" with Cocoa error 4099 at the
+first event it asks for, and gives up.
+
+The library answers a start that fails with this one error, a lost XPC connection, as
+started. Any other refusal is passed on. CoreWiFi also drops the interface's event
+handler together with the connection, sometimes before the first start, so the library
+remembers the one BreadBoard set. Without it a path that came up after BreadBoard had
+read the first state was never reported: the warning stayed after three of four restarts
+of the shell.
+
+To check it, restart BreadBoard and read its log: "WifiPublisher observed state change
+from WifiMonitor true", and World Clock shows no warning. `make test-homeview-network` in
+`VPhoneGuestComponents` runs the order of events without a guest.
+
 ## HomeView distance simulation (2026-10-30, runtime validation pending)
 
 `dyld-exp-homeview_environment_service` opens only BreadBoardServices'
