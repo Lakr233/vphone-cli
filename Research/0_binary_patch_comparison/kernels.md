@@ -388,7 +388,7 @@ accepts from the kernelcache that guest boots, and compare them
 | --- | --- |
 | equal | not needed, with the size as the fact |
 | `0x830` and `0x6e0` | the structure is converted, if five setters use the offsets of the table above |
-| below `0x560` and `0x560` | the size is raised, as for 26.0 and 18.6.2 before |
+| below `0x560` and `0x560` | `cfw install` raises the size, as for 26.0 and 18.6.2 before; the restore image only for `0x548` |
 | any other pair | left out: a MISSED line with both sizes, and the run goes on |
 | a size that cannot be read | an ordinary miss, which ends `fw patch` and `cfw install` |
 
@@ -421,10 +421,22 @@ An Apple TV HD has a plain `arm64` cache and no other; the reader opens it.
 their own cloudOS, 26.1 to 26.6.2, watchOS 26.4 and the Apple TV HD are equal;
 18.6.2, 26.0 and 26.0.1 on cloudOS 26.1 are raised to `0x560`; 27.0 to 27.2.1 are
 equal, on cloudOS 26.4 through the kernel patch; 27.3 and later are converted.
-In `minimal` the raise is new, because that preset never resized. A release that is
-not in the table is taken to submit what its neighbours do (iOS 26.2.1, 27.0.1,
-27.2.1, the iPadOS releases, HomePod 26.5 to 27.3, tvOS 27.0 and 27.2, HomeView
-27.2); the patch reads the real size in any case.
+In `minimal` the raise is new, because that preset never resized: see the next
+paragraph. @@ASSUMED@@
+
+**What a raise submits.** The field offsets of all `_kern_Swap*` setters, from the
+disassembled framework of 18.6.2 `22G100`, 26.0 `23A341` and 26.1 `23B85`, relative
+to the swap at `+0x18` of the connection:
+
+| Swap | Against the `0x560` one of 26.1 |
+| --- | --- |
+| `0x548` (26.0) | Every setter stores at the same offsets. 26.1 adds seven fields at `0x548`, which only `_kern_SwapSecureLayer` writes, and 26.0 has no such function. @@TAIL@@ |
+| `0x514` (18.6.2) | Same up to `0x35c`. Brightness, its limits, the EDR values and the user adjustment sit one byte lower, ambient light and contrast two, the blit rectangle and the last two flags eighteen |
+
+So a raised 18.6.2 swap shows the right picture and gives the kernel misplaced
+brightness and blit values. `cfw install` has done that since 18.6.2 was
+supported, and it stays. The restore image never did, so there the pair is left
+out (`resizeSources`) and the guest is made as before.
 
 A cloudOS chosen by hand can give a pair without a known change: 26.0, 26.1, 26.2 or
 18.6.2 on 26.3 and later (`0x588`), 26.3 and later on 26.1 or 26.2 (`0x560`), and any 26.x
