@@ -89,7 +89,7 @@ iOS 18.1 to 18.7.2 run on their own release's cloudOS, with the userland of the 
 
 iOS 27.3 hands each frame to the display driver in a larger structure, which the kernel of cloudOS 27.2 refuses. `VPhone.bundle` 3.3.0 and newer convert every frame. A machine whose guest environment is older shows a black window until you update it; see [Troubleshooting](../help/troubleshooting.md#the-vm-window-stays-black-on-ios-273).
 
-iOS 27.3.1 and the 27.4 beta use the same structure and should work, but have not been run.
+iOS 27.3.1 uses the same structure and has run with 3.4.6. The 27.4 beta should work, but has not been run.
 
 watchOS, tvOS, visionOS, HomePod Software and HomeView 27.3.1 use it as well. `VPhone.bundle` 3.4.6 and newer convert their frames, and those of the `minimal` preset. An Apple Watch machine, or one with `minimal`, gets this only when you create it again: an update of the guest environment does not change its system files.
 
@@ -101,22 +101,25 @@ Checked with iPhone19,4 on iOS 27.2. The other iPhone19 models have not been run
 
 ## Results with 3.x
 
-From the release notes of each version. The 3.3.3 and 3.4.0 runs were on Macs with M4 and M1 and macOS 27.3.1; neither was tested on macOS 26 or earlier.
+From the release notes of each version. The 3.3.3 and 3.4.0 runs were on Macs with M4 and M1 and macOS 27.3.1; the 3.4.6 runs were on Macs with M4 and macOS 27.3.1. None of these versions was tested on macOS 26 or earlier.
 
 | Guest | Release | Last run with |
 | --- | --- | --- |
-| iPhone17,3 | iOS 27.3 on cloudOS 27.2 | 3.4.0 |
+| iPhone17,3 | iOS 27.3.1 on cloudOS 27.2 | 3.4.6 |
+| iPhone17,3 | iOS 26.6.2 | 3.4.6 |
+| iPhone19,4 (iPhone Duo) | iOS 27.3.1 | 3.4.6 |
 | iPhone19,4 (iPhone Duo) | iOS 27.2 on cloudOS 27.2 | 3.4.0 |
 | iPhone19,4 (iPhone Duo) | iOS 27.1 on cloudOS 26.4 | 3.3.3 |
 | iPhone17,2 | iOS 26.5 | 3.3.3 |
 | iPhone (model not recorded) | iOS 18.6.2, 27.0.1 and 27.2 | 3.3.2 |
-| iPad | iPadOS 27.0.1 | 3.4.0 |
+| iPad (iPad16,1) | iPadOS 27.3.1 | 3.4.6 |
 | Apple TV 4K | tvOS 26.6 | 3.4.0 |
-| Apple TV 4K (AppleTV14,1) | tvOS 27.0 | 3.3.1 |
-| HomePod | HomePod Software 27.2 | 3.3.3 |
-| HomeView (HomeAccessory17,1) | 27.3, setup skipped | 3.3.3 |
-| Apple Watch | watchOS 27.2, up to the pairing screen | 3.3.3 |
-| Apple Vision Pro | visionOS 27.2.1 | 3.3.3 |
+| Apple TV 4K (AppleTV14,1) | tvOS 27.3.1 | 3.4.6 |
+| Apple TV HD (AppleTV5,3) | tvOS 26.6.1 | 3.4.6 |
+| HomePod mini (AudioAccessory5,1) | HomePod Software 27.3.1 | 3.4.6 |
+| HomeView (HomeAccessory17,1) | 27.3.1, setup skipped | 3.4.6 |
+| Apple Watch (Watch7,18) | watchOS 27.3.1 on cloudOS 27.2, up to the pairing screen | 3.4.6 |
+| Apple Vision Pro | visionOS 27.3.1 on cloudOS 27.2 | 3.4.6 |
 
 ## Other iPhone models
 
@@ -134,7 +137,7 @@ Without the patch, `cfw install` refuses such a cache instead of leaving a guest
 
 ## iPadOS
 
-iPad guests are described in [iPadOS guests](ipados.md). iPadOS 27.0.1 has run with 3.4.0. iPad16,1 on iPadOS 26.6.2 with cloudOS `26.4-23E5207q` was last checked [with 2.x](../legacy/firmware-results.md#ipados).
+iPad guests are described in [iPadOS guests](ipados.md). iPadOS 27.0.1 has run with 3.4.0, and 27.3.1 with 3.4.6. iPad16,1 on iPadOS 26.6.2 with cloudOS `26.4-23E5207q` was last checked [with 2.x](../legacy/firmware-results.md#ipados).
 
 ## Apple TV, HomePod and HomeView
 
@@ -142,7 +145,7 @@ The OTAs of tvOS 27.0 (24J361), tvOS 27.2 beta (24K120), tvOS 27.3.1 (24K330) an
 
 Apple TV 4K (4th generation), `AppleTV18,1` / `J265AP`, is available for bring-up only, with the tvOS 27.2 beta and tvOS 27.3.1. It requires macOS 27 and the `tvos-4k` preset. It was last checked with 2.x, where it booted to the Language screen; setup was not completed. See the [bring-up notes](../../../Research/Firmware/tvos_support/apple-tv-4k.md).
 
-Apple TV HD (AppleTV5,3) on tvOS 26.6, HomePod mini on 27.0 and Watch7,18 on watchOS 26.4 were also last checked [with 2.x](../legacy/firmware-results.md#macos-2662-hosts).
+Older releases, such as HomePod mini on 27.0 and Watch7,18 on watchOS 26.4, were last checked [with 2.x](../legacy/firmware-results.md#macos-2662-hosts).
 
 For the full list of patches and where each applies, see the [patch inventory](../../../Research/0_binary_patch_comparison.md).
 

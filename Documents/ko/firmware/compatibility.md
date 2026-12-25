@@ -89,7 +89,7 @@ iOS 18.1~18.7.2는 해당 릴리스 자체의 cloudOS에서, iPhone XS 계열 IP
 
 iOS 27.3은 각 프레임을 더 큰 구조체로 디스플레이 드라이버에 넘기는데, cloudOS 27.2의 커널은 이를 거부합니다. `VPhone.bundle` 3.3.0 이상은 모든 프레임을 변환합니다. 게스트 환경이 그보다 오래된 머신은 업데이트할 때까지 창이 검게 보입니다. [문제 해결](../help/troubleshooting.md#ios-273에서-가상-머신-창이-계속-검게-보임)을 참고하세요.
 
-iOS 27.3.1과 27.4 베타도 같은 구조체를 사용하므로 동작할 것으로 보이지만 아직 실행해 보지 않았습니다.
+iOS 27.3.1도 같은 구조체를 사용하며 3.4.6에서 실행되었습니다. 27.4 베타도 동작할 것으로 보이지만 아직 실행해 보지 않았습니다.
 
 watchOS, tvOS, visionOS, HomePod 소프트웨어, HomeView의 27.3.1도 이 구조체를 사용합니다. `VPhone.bundle` 3.4.6 이상은 이들의 프레임과 `minimal` 프리셋의 프레임도 변환합니다. Apple Watch 머신과 `minimal` 머신은 다시 만들어야 적용됩니다. 게스트 환경을 업데이트해도 시스템 파일은 바뀌지 않습니다.
 
@@ -101,22 +101,25 @@ iOS 27.2의 iPhone19,4로 확인했습니다. 다른 iPhone19 모델은 수정 �
 
 ## 3.x 결과
 
-각 버전의 릴리스 노트에서 가져온 결과입니다. 3.3.3과 3.4.0은 macOS 27.3.1을 실행하는 M4 및 M1 Mac에서 실행했으며, 두 버전 모두 macOS 26 이하에서는 테스트하지 않았습니다.
+각 버전의 릴리스 노트에서 가져온 결과입니다. 3.3.3과 3.4.0은 macOS 27.3.1을 실행하는 M4 및 M1 Mac에서 실행했고, 3.4.6은 macOS 27.3.1을 실행하는 M4 Mac에서 실행했습니다. 모두 macOS 26 이하에서는 테스트하지 않았습니다.
 
 | 게스트 | 릴리스 | 마지막으로 실행한 버전 |
 | --- | --- | --- |
-| iPhone17,3 | cloudOS 27.2의 iOS 27.3 | 3.4.0 |
+| iPhone17,3 | cloudOS 27.2의 iOS 27.3.1 | 3.4.6 |
+| iPhone17,3 | iOS 26.6.2 | 3.4.6 |
+| iPhone19,4 (iPhone Duo) | iOS 27.3.1 | 3.4.6 |
 | iPhone19,4 (iPhone Duo) | cloudOS 27.2의 iOS 27.2 | 3.4.0 |
 | iPhone19,4 (iPhone Duo) | cloudOS 26.4의 iOS 27.1 | 3.3.3 |
 | iPhone17,2 | iOS 26.5 | 3.3.3 |
 | iPhone(모델 기록 없음) | iOS 18.6.2, 27.0.1, 27.2 | 3.3.2 |
-| iPad | iPadOS 27.0.1 | 3.4.0 |
+| iPad (iPad16,1) | iPadOS 27.3.1 | 3.4.6 |
 | Apple TV 4K | tvOS 26.6 | 3.4.0 |
-| Apple TV 4K (AppleTV14,1) | tvOS 27.0 | 3.3.1 |
-| HomePod | HomePod 소프트웨어 27.2 | 3.3.3 |
-| HomeView (HomeAccessory17,1) | 27.3, 초기 설정은 건너뜀 | 3.3.3 |
-| Apple Watch | watchOS 27.2, 페어링 화면까지 | 3.3.3 |
-| Apple Vision Pro | visionOS 27.2.1 | 3.3.3 |
+| Apple TV 4K (AppleTV14,1) | tvOS 27.3.1 | 3.4.6 |
+| Apple TV HD (AppleTV5,3) | tvOS 26.6.1 | 3.4.6 |
+| HomePod mini (AudioAccessory5,1) | HomePod 소프트웨어 27.3.1 | 3.4.6 |
+| HomeView (HomeAccessory17,1) | 27.3.1, 초기 설정은 건너뜀 | 3.4.6 |
+| Apple Watch (Watch7,18) | cloudOS 27.2의 watchOS 27.3.1, 페어링 화면까지 | 3.4.6 |
+| Apple Vision Pro | cloudOS 27.2의 visionOS 27.3.1 | 3.4.6 |
 
 ## 다른 iPhone 모델
 
@@ -134,7 +137,7 @@ iPhone17,3 이외의 모델은 [다른 iPhone 모델](iphone-models.md)에서 �
 
 ## iPadOS
 
-iPad 게스트는 [iPadOS 게스트](ipados.md)에서 설명합니다. iPadOS 27.0.1은 3.4.0에서 실행되었습니다. cloudOS `26.4-23E5207q`의 iPadOS 26.6.2를 사용하는 iPad16,1은 [2.x로 마지막으로 확인](../legacy/firmware-results.md#ipados)했습니다.
+iPad 게스트는 [iPadOS 게스트](ipados.md)에서 설명합니다. iPadOS 27.0.1은 3.4.0에서, 27.3.1은 3.4.6에서 실행되었습니다. cloudOS `26.4-23E5207q`의 iPadOS 26.6.2를 사용하는 iPad16,1은 [2.x로 마지막으로 확인](../legacy/firmware-results.md#ipados)했습니다.
 
 ## Apple TV, HomePod, HomeView
 
@@ -142,7 +145,7 @@ tvOS 27.0(24J361), tvOS 27.2 베타(24K120), tvOS 27.3.1(24K330), HomeView 소�
 
 Apple TV 4K(4세대), `AppleTV18,1` / `J265AP`는 초기 구동(bring-up) 용도로만 제공되며, tvOS 27.2 베타와 tvOS 27.3.1을 사용합니다. macOS 27과 `tvos-4k` 프리셋이 필요합니다. 2.x로 마지막으로 확인했을 때 언어 화면까지 부팅했지만, 설정은 완료하지 않았습니다. [초기 구동 기록](../../../Research/Firmware/tvos_support/apple-tv-4k.md)을 참고하세요.
 
-tvOS 26.6의 Apple TV HD(AppleTV5,3), 27.0의 HomePod mini, watchOS 26.4의 Watch7,18도 [2.x로 마지막으로 확인](../legacy/firmware-results.md#macos-2662-호스트)했습니다.
+27.0의 HomePod mini, watchOS 26.4의 Watch7,18 같은 이전 릴리스는 [2.x로 마지막으로 확인](../legacy/firmware-results.md#macos-2662-호스트)했습니다.
 
 모든 패치와 각 패치가 적용되는 위치는 [패치 목록](../../../Research/0_binary_patch_comparison.md)을 참고하세요.
 
