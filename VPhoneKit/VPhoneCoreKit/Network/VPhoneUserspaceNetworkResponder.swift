@@ -218,6 +218,7 @@ final class VPhoneUserspaceNetworkResponder {
 
     init(configuration: VPhoneUserspaceNetworkConfiguration) {
         self.configuration = configuration
+        guestMAC = configuration.guestMAC
     }
 
     var netmask: VPhoneIPv4Address {

@@ -36,7 +36,7 @@ vphone-launchpad-cli exec vm config <name> --network tunnel
 
 ## 실행 중인 가상 머신의 네트워크 분리하기
 
-`vm network`는 실행 중인 가상 머신에 작용합니다. `--mode` 선택은 다음 시작을 위해 저장되며, 링크와 컨디셔너 변경은 저장되지 않습니다:
+`vm network`는 실행 중인 가상 머신에 작용합니다. `--mode` 선택은 다음 시작을 위해 저장되며, 링크와 네트워크 조절기 변경은 저장되지 않습니다:
 
 ```sh
 vphone-cli vm network <name>               # state of the NIC

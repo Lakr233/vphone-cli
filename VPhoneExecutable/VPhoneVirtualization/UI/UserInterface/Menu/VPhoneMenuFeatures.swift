@@ -58,7 +58,8 @@ extension VPhoneMenuController {
 
     func updateNetworkModeItems() {
         let current = vm?.networkMode.rawValue
-        let enabled = vm != nil && vm?.isDFU != true
+        let busy = isSwitchingNetworkMode || isConfirmingNetworkMode || vm?.isSwitchingNetworkMode == true
+        let enabled = vm != nil && vm?.isDFU != true && !busy
         for item in networkModeItems {
             item.state = (item.representedObject as? String) == current ? .on : .off
             item.isEnabled = enabled
@@ -66,20 +67,56 @@ extension VPhoneMenuController {
     }
 
     @objc private func selectNetworkMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
+        guard !isSwitchingNetworkMode,
+              !isConfirmingNetworkMode,
+              vm?.isSwitchingNetworkMode != true,
+              let raw = sender.representedObject as? String,
               let mode = VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode(rawValue: raw),
-              let onNetworkModeChange
+              vm?.networkMode != mode,
+              onNetworkModeChange != nil
         else { return }
-        do {
-            try onNetworkModeChange(mode)
-        } catch {
+        if willClearInterceptionOnModeChange?(mode) == true {
+            isConfirmingNetworkMode = true
+            updateNetworkModeItems()
             VPhoneAlert.present(
-                title: "Unable to Change Network Mode",
-                message: error.localizedDescription,
+                title: "Disable Proxy Interception?",
+                message: "Switching out of Tunnel mode removes the saved SOCKS5 proxy and interception settings from this machine's configuration.",
                 style: .warning,
-            )
+                buttons: ["Switch Mode", "Cancel"],
+            ) { [weak self] response in
+                guard let self else { return }
+                isConfirmingNetworkMode = false
+                updateNetworkModeItems()
+                guard response == .alertFirstButtonReturn else { return }
+                performNetworkModeChange(mode)
+            }
+            return
         }
-        updateNetworkMenu()
+        performNetworkModeChange(mode)
+    }
+
+    private func performNetworkModeChange(_ mode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) {
+        guard !isSwitchingNetworkMode, vm?.isSwitchingNetworkMode != true, let onNetworkModeChange else { return }
+        isSwitchingNetworkMode = true
+        updateNetworkModeItems()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                isSwitchingNetworkMode = false
+                updateNetworkMenu()
+            }
+            do {
+                try await onNetworkModeChange(mode)
+            } catch {
+                // Skip showing a stale error sheet if the VM was torn down or restarted.
+                guard vm != nil else { return }
+                VPhoneAlert.present(
+                    title: "Unable to Change Network Mode",
+                    message: error.localizedDescription,
+                    style: .warning,
+                )
+            }
+        }
     }
 
     // MARK: - Network Conditioner
@@ -94,7 +131,13 @@ extension VPhoneMenuController {
     }
 
     func updateConditionerItem() {
-        conditionerItem?.isEnabled = vm?.tunnelNetwork != nil
+        let hasNetwork = vm?.tunnelNetwork != nil
+        conditionerItem?.isEnabled = hasNetwork
+        if !hasNetwork {
+            conditionerWindow?.close()
+            showConditionerActivity(false)
+            return
+        }
         // A VM that started without a network gets its conditioner with the
         // first mode switched on.
         if let conditioner = vm?.networkConditioner {

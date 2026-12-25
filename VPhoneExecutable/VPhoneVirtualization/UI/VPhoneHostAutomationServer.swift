@@ -52,6 +52,7 @@ import VPhoneCoreKit
 ///   {"t":"network.conditioner","settings":{"enabled":true,"inbound_ms":50}} → omit settings to read
 ///   {"t":"network"}                             → the NIC's state, in `"result"`
 ///   {"t":"network","link":"down"}               → unplug (`up` replugs); not saved
+///   {"t":"network","mode":"tunnel"}             → switch network mode (`nat`, `tunnel`, `none`); saved for the next launch
 ///   {"t":"usbip"}                               → whether a USB/IP client on this Mac can take or has the
 ///                                                 guest's USB device: `available` (else `reason` and
 ///                                                 `message`), `listening`, `attached`, `bus_id`, and `port`
@@ -129,7 +130,7 @@ class VPhoneHostAutomationServer {
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
     /// For the `network` command's `"mode"`; nil in DFU mode or before the VM exists.
-    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) throws -> Void)?
+    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) async throws -> VPhoneNetworkSwitchResult)?
     /// For the `battery` command; nil in DFU mode or before the VM exists.
     weak var batteryController: VPhoneBatteryController?
     /// Powers off the process cleanly after `snapshot.save` with `"exit": true`,

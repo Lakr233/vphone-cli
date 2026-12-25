@@ -27,14 +27,26 @@ static void *net_worker_main(void *arg) {
         struct pollfd pfds[2];
         nfds_t nfds = 0;
         pthread_mutex_lock(&dev->lock);
-        if (dev->u.net.stop) { pthread_mutex_unlock(&dev->lock); break; }
+        if (dev->u.net.stop) {
+            pthread_cond_broadcast(&dev->u.net.fd_cv);
+            pthread_mutex_unlock(&dev->lock);
+            break;
+        }
         pfds[nfds++] = (struct pollfd){ .fd = dev->u.net.wakeup_pipe[0], .events = POLLIN };
         if (dev->u.net.dgram_fd >= 0 && (dev->device_status & 0x04U) &&
             dev->vqs[0].enable && vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0])) {
             pfds[nfds++] = (struct pollfd){ .fd = dev->u.net.dgram_fd, .events = POLLIN };
+            dev->u.net.polled_fd = dev->u.net.dgram_fd;
         }
         pthread_mutex_unlock(&dev->lock);
-        if (poll(pfds, nfds, -1) <= 0) continue;
+        int prc = poll(pfds, nfds, -1);
+        if (nfds > 1) {
+            pthread_mutex_lock(&dev->lock);
+            dev->u.net.polled_fd = -1;
+            pthread_cond_broadcast(&dev->u.net.fd_cv);
+            pthread_mutex_unlock(&dev->lock);
+        }
+        if (prc <= 0) continue;
         if (pfds[0].revents & POLLIN) {
             uint8_t drain[32];
             while (read(dev->u.net.wakeup_pipe[0], drain, sizeof(drain)) > 0) {}
@@ -146,13 +158,17 @@ int vphone_pci_attach_net_fd(vphone_pci_bus_t *bus, const uint8_t mac[6], int dg
     vphone_pci_dev_t *dev = &bus->slots[3];
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     memcpy(dev->u.net.cfg.mac, mac ? mac : def_mac, 6);
-    dev->u.net.cfg.status = NET_S_LINK_UP;
+    dev->u.net.cfg.status = (dgram_fd >= 0) ? NET_S_LINK_UP : 0U;
     dev->u.net.cfg.max_virtqueue_pairs = 1U; dev->u.net.cfg.mtu = 1500U;
     dev->dev_cfg = &dev->u.net.cfg; dev->dev_cfg_len = sizeof(dev->u.net.cfg);
     dev->u.net.dgram_fd = -1;
+    dev->u.net.polled_fd = -1;
     dev->u.net.wakeup_pipe[0] = dev->u.net.wakeup_pipe[1] = -1;
+    bool fd_cv_ready = false;
+    if (pthread_cond_init(&dev->u.net.fd_cv, NULL) != 0) goto fail;
+    fd_cv_ready = true;
     if (dgram_fd >= 0) {
-        int dfd = dup(dgram_fd);
+        int dfd = fcntl(dgram_fd, F_DUPFD_CLOEXEC, 0);
         if (dfd < 0) goto fail;
         dev->u.net.dgram_fd = dfd;
     }
@@ -171,6 +187,7 @@ fail:
     if (dev->u.net.dgram_fd >= 0) close(dev->u.net.dgram_fd);
     if (dev->u.net.wakeup_pipe[0] >= 0) close(dev->u.net.wakeup_pipe[0]);
     if (dev->u.net.wakeup_pipe[1] >= 0) close(dev->u.net.wakeup_pipe[1]);
+    if (fd_cv_ready) pthread_cond_destroy(&dev->u.net.fd_cv);
     dev->attached = false; pthread_mutex_destroy(&dev->lock);
     return -1;
 }
@@ -181,20 +198,27 @@ int vphone_pci_attach_net(vphone_pci_bus_t *bus, const uint8_t mac[6]) {
 
 /* Replaces the datagram socket behind the guest's NIC, or with -1 takes the
  * network away, without touching the device the guest sees. The caller keeps
- * `dgram_fd`; the device holds its own duplicate. */
+ * `dgram_fd`; the device holds its own duplicate. Waits for the worker to stop
+ * polling `oldfd` before closing it so no other thread can reuse the descriptor
+ * number while poll(2) still references it. */
 int vphone_pci_net_set_fd(vphone_pci_bus_t *bus, int dgram_fd) {
     if (!bus) return -1;
     vphone_pci_dev_t *dev = &bus->slots[3];
     if (!dev->attached || dev->kind != DEV_KIND_NET) return -1;
     int newfd = -1;
     if (dgram_fd >= 0) {
-        newfd = dup(dgram_fd);
+        newfd = fcntl(dgram_fd, F_DUPFD_CLOEXEC, 0);
         if (newfd < 0) return -1;
     }
     pthread_mutex_lock(&dev->lock);
     int oldfd = dev->u.net.dgram_fd;
     dev->u.net.dgram_fd = newfd;
     vphone_pci_int_net_wakeup_worker(dev);
+    while (oldfd >= 0 && dev->u.net.thread_running && !dev->u.net.stop &&
+           dev->u.net.polled_fd == oldfd) {
+        vphone_pci_int_net_wakeup_worker(dev);
+        pthread_cond_wait(&dev->u.net.fd_cv, &dev->lock);
+    }
     pthread_mutex_unlock(&dev->lock);
     if (oldfd >= 0) close(oldfd);
     return 0;

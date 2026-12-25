@@ -173,13 +173,13 @@ extension VPhoneVirtualMachineWindowController {
         }
         if let vm = virtualMachine, !vm.isDFU {
             let mode: String? = switch vm.networkMode {
-            case .nat: "NAT"
-            case .tunnel: "Tunnel"
-            case .off: "None"
+            case .nat: VPhoneLocalization.text("NAT")
+            case .tunnel: VPhoneLocalization.text("Tunnel")
+            case .off: VPhoneLocalization.text("No Network")
             case .hostOnly: nil
             }
             if let mode {
-                parts.append(VPhoneLocalization.text(mode))
+                parts.append(mode)
             }
         }
         if let frameRate {

@@ -179,6 +179,28 @@ struct NetworkPlanTests {
         #expect(next.portForwards == forwards)
     }
 
+    @Test func `forwards are still validated while the network is off`() {
+        let invalid = [PortForward(hostPort: 0, guestPort: 22)]
+        #expect(throws: VPhoneNetworkingError.invalidPortForward(invalid[0].description)) {
+            _ = try VPhoneNetworking.plan(config(.off, forwards: invalid))
+        }
+        let clashing = [
+            PortForward(hostPort: 8022, guestPort: 22),
+            PortForward(hostAddress: "0.0.0.0", hostPort: 8022, guestPort: 2222),
+        ]
+        #expect(throws: VPhoneNetworkingError.duplicatePortForward("tcp:8022")) {
+            _ = try VPhoneNetworking.plan(config(.off, forwards: clashing))
+        }
+    }
+
+    @Test func `userspace configuration seeds the guest MAC when configured`() throws {
+        let mac = "02:11:22:33:44:55"
+        let nat = try #require(try VPhoneNetworking.userspaceConfiguration(for: config(.nat, mac: mac)))
+        #expect(nat.guestMAC?.description == mac)
+        let tunnel = try #require(try VPhoneNetworking.userspaceConfiguration(for: config(.tunnel, mac: mac)))
+        #expect(tunnel.guestMAC?.description == mac)
+    }
+
     @Test func `a host port is forwarded once per address`() {
         let clashing = [
             PortForward(hostPort: 8022, guestPort: 22),

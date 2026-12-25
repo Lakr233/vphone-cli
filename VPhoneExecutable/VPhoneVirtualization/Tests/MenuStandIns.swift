@@ -25,6 +25,7 @@ final class VPhoneVirtualMachine {
     var networkConditioner: VPhoneNetworkConditionerModel? = VPhoneNetworkConditionerModel()
     var networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode = .nat
     var isDFU = false
+    var isSwitchingNetworkMode = false
     func pause() async throws { isPaused = true }
     func resume() async throws { isPaused = false }
     func resumeWhenSettled() async throws { isPaused = false }
@@ -197,6 +198,7 @@ final class VPhoneDeveloperTunnel {
 final class VPhoneGuestToolWindow {
     init(title _: String, autosaveName _: String, size _: NSSize, minSize _: NSSize, controller _: @escaping () -> NSViewController) {}
     func show() {}
+    func close() {}
 }
 
 @MainActor

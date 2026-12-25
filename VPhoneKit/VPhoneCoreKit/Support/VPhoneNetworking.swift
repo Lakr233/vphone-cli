@@ -723,10 +723,10 @@ public enum VPhoneNetworking {
     static func validatePortForwards(_ forwards: [PortForward], mode: NetworkMode) throws {
         guard !forwards.isEmpty else { return }
         // Mode none has no network to forward into, but keeps the configured
-        // forwards so turning the network back on serves them again.
-        guard mode != .off else { return }
-        guard mode == .nat || mode == .tunnel else {
-            throw VPhoneNetworkingError.portForwardUnsupported(mode: mode == .off ? "none" : mode.rawValue)
+        // forwards (still validated below) so turning the network back on serves
+        // them again.
+        guard mode == .nat || mode == .tunnel || mode == .off else {
+            throw VPhoneNetworkingError.portForwardUnsupported(mode: mode.rawValue)
         }
         var seen: [PortForward] = []
         for forward in forwards {
@@ -794,7 +794,7 @@ public enum VPhoneNetworking {
                                      resolvesMacName: false, macAddressForGuest: nil, forwardingAddress: nil)
 
         case .nat:
-            let configuration = userspaceNetwork(resolved, vmName: vmName, vmID: vmID)
+            let configuration = userspaceNetwork(resolved, mac: mac, vmName: vmName, vmID: vmID)
             let guestIPv4: VPhoneGuestIPv4Setting = resolved.map {
                 .manual(address: $0.address, subnet: $0.subnet, router: $0.router, dns: $0.dns.isEmpty ? [$0.router] : $0.dns)
             } ?? .dhcp
@@ -806,7 +806,7 @@ public enum VPhoneNetworking {
             )
 
         case .tunnel:
-            var configuration = userspaceNetwork(resolved, vmName: vmName, vmID: vmID)
+            var configuration = userspaceNetwork(resolved, mac: mac, vmName: vmName, vmID: vmID)
             // A set intercept MUST parse: on any reject plan() throws the
             // already-redacted parse error rather than failing open.
             // A nil upstream means "intercept absent" only — a set-but-
@@ -829,7 +829,12 @@ public enum VPhoneNetworking {
     /// a guest on DHCP. `${vm.name}`/`${vm.id}` in an intercept are substituted
     /// at start() from the names; the caller holds the bundle, so they are
     /// threaded in here.
-    private static func userspaceNetwork(_ resolved: ResolvedIPv4?, vmName: String, vmID: String?) -> VPhoneUserspaceNetworkConfiguration {
+    private static func userspaceNetwork(
+        _ resolved: ResolvedIPv4?,
+        mac: VPhoneMACAddress? = nil,
+        vmName: String,
+        vmID: String?,
+    ) -> VPhoneUserspaceNetworkConfiguration {
         var configuration = resolved.map {
             VPhoneUserspaceNetworkConfiguration(
                 hostAddress: $0.router,
@@ -840,6 +845,7 @@ public enum VPhoneNetworking {
         } ?? .default
         configuration.vmName = vmName
         configuration.vmID = vmID
+        configuration.guestMAC = mac
         return configuration
     }
 
@@ -850,13 +856,19 @@ public enum VPhoneNetworking {
         vmName: String = "",
         vmID: String? = nil,
     ) throws -> VPhoneUserspaceNetworkConfiguration? {
-        switch try plan(cfg, vmName: vmName, vmID: vmID).attachment {
+        let planned = try plan(cfg, vmName: vmName, vmID: vmID)
+        switch planned.attachment {
         case .none:
-            nil
+            return nil
         case .sharedNAT:
-            try userspaceNetwork(cfg.ipv4.map { try resolve($0, mode: .nat) }, vmName: vmName, vmID: vmID)
+            return try userspaceNetwork(
+                cfg.ipv4.map { try resolve($0, mode: .nat) },
+                mac: planned.macAddress,
+                vmName: vmName,
+                vmID: vmID,
+            )
         case let .tunnel(configuration):
-            configuration
+            return configuration
         }
     }
 }

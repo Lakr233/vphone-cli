@@ -28,6 +28,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     var portForwarder: VPhonePortForwarder?
     /// Hands the latest network policy to the guest; a newer switch cancels it.
     var networkPolicyTask: Task<Void, Never>?
+    /// Deferred guest network policy push queued while the VM was paused.
+    var hasPendingNetworkPolicy = false
     var sigintSource: DispatchSourceSignal?
     var sigtermSource: DispatchSourceSignal?
     var didAttemptAutoInstall = false
@@ -341,8 +343,12 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             mc.onDeviceFrameDisplayChange = { [weak wc] enabled in
                 wc?.setDeviceFrameDisplay(enabled)
             }
+            mc.willClearInterceptionOnModeChange = { [weak self] mode in
+                self?.willClearInterception(switchingTo: mode) ?? false
+            }
             mc.onNetworkModeChange = { [weak self] mode in
-                try self?.switchNetworkMode(to: mode)
+                guard let self else { return }
+                _ = try await switchNetworkMode(to: mode)
             }
             mc.onUnlockAtStartupChange = { [config = command.config] enabled in
                 let manifest = try VPhoneVirtualMachineManifest.load(from: config)
@@ -550,8 +556,13 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             vm.setControlSocket(server.boundSocket)
         }
         server.virtualMachine = vm
-        server.onNetworkModeChange = { [weak self] mode in
-            try self?.switchNetworkMode(to: mode)
+        if !vm.isDFU {
+            server.onNetworkModeChange = { [weak self] mode in
+                guard let self else {
+                    throw VPhoneNetworkSwitchError("The VM is not running.")
+                }
+                return try await switchNetworkMode(to: mode)
+            }
         }
         server.batteryController = batteryController
         server.onRequestImmediateExit = { [weak self] in
@@ -582,6 +593,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         control?.isGuestPaused = vm.isPaused
         windowController?.isGuestPaused = vm.isPaused
         menuController?.updatePauseItem()
+        if !vm.isPaused, hasPendingNetworkPolicy, let control, let plan = vm.networkPlan {
+            hasPendingNetworkPolicy = false
+            applyGuestNetworkPolicy(plan, to: control)
+        }
     }
 
 }

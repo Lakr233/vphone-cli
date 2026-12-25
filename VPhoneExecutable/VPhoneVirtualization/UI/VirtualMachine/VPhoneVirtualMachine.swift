@@ -61,6 +61,11 @@ class VPhoneVirtualMachine: NSObject {
     private(set) var networkPlan: VPhoneNetworkPlan?
     /// The network the guest has now, switched from the menu while it runs.
     private(set) var networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode
+    /// The active network configuration running in the VM, kept separately from
+    /// disk so rollback restores the live network even if `config.plist` changed.
+    private(set) var currentNetworkConfig: VPhoneVirtualMachineManifest.NetworkConfig
+    /// Guards against overlapping async network mode switches.
+    private(set) var isSwitchingNetworkMode = false
     /// Guest OS family for this VM (drives balloon & power-source eligibility).
     let guestFamily: VPhoneGuestDevice.Family
     /// Whether this guest presents an internal battery (`false` on Apple TV,
@@ -227,6 +232,7 @@ class VPhoneVirtualMachine: NSObject {
             try VPhoneHostFilePermissions.makeAccessible(at: options.configURL)
             print("[vphone] Created MAC address \(mac) -> saved to config.plist")
         }
+        currentNetworkConfig = manifest.networkConfig
 
         unlocksAtStartup = manifest.unlocksScreenAtStartup
         syncsHostLocation = manifest.sharesHostLocation
@@ -533,9 +539,10 @@ class VPhoneVirtualMachine: NSObject {
 
     // MARK: - Network
 
-    enum NetworkControlError: Error, CustomStringConvertible {
+    enum NetworkControlError: LocalizedError, CustomStringConvertible {
         case noNetworkDevice
         case networkUnavailableInDFU
+        case networkSwitchInProgress
 
         var description: String {
             switch self {
@@ -543,8 +550,12 @@ class VPhoneVirtualMachine: NSObject {
                 "This VM has no active network device."
             case .networkUnavailableInDFU:
                 "The network cannot be switched while the VM restores firmware in DFU mode."
+            case .networkSwitchInProgress:
+                "A network mode switch is already in progress."
             }
         }
+
+        var errorDescription: String? { description }
     }
 
     /// The in-process userspace network when the guest has a NIC.
@@ -558,7 +569,7 @@ class VPhoneVirtualMachine: NSObject {
         status["mode"] = networkMode.rawValue
         if let plan = networkPlan {
             status["configured"] = Self.describe(plan)
-            status["mac"] = plan.macAddress?.description ?? ""
+            status["mac"] = plan.macAddress?.description ?? currentNetworkConfig.macAddress
             status["guest_ipv4"] = plan.guestIPv4?.description ?? ""
             status["forwards"] = plan.portForwards.map(\.description)
             status["local_host_name"] = plan.localHostName.map { "\($0).local" } ?? ""
@@ -577,6 +588,9 @@ class VPhoneVirtualMachine: NSObject {
     /// Unplug or replug the guest's cable without stopping it. Neither is
     /// saved: the next launch reads config.plist again.
     func setNetworkLink(up: Bool) throws {
+        guard !isSwitchingNetworkMode else {
+            throw NetworkControlError.networkSwitchInProgress
+        }
         guard hypervisorBackend.hasNetworkDevice else {
             throw NetworkControlError.noNetworkDevice
         }
@@ -590,8 +604,12 @@ class VPhoneVirtualMachine: NSObject {
     /// follow the new network. The caller saves the configuration and points
     /// vphoned and the port forwards at the returned plan.
     @discardableResult
-    func applyNetworkConfiguration(_ config: VPhoneVirtualMachineManifest.NetworkConfig) throws -> VPhoneNetworkPlan? {
+    func applyNetworkConfiguration(_ config: VPhoneVirtualMachineManifest.NetworkConfig) async throws -> VPhoneNetworkPlan {
         guard !isDFU else { throw NetworkControlError.networkUnavailableInDFU }
+        guard !isSwitchingNetworkMode else { throw NetworkControlError.networkSwitchInProgress }
+        isSwitchingNetworkMode = true
+        defer { isSwitchingNetworkMode = false }
+
         let plan = try VPhoneNetworking.plan(config, vmName: vmName, vmID: udid)
         let userspace = try VPhoneNetworking.userspaceConfiguration(
             for: config,
@@ -602,31 +620,58 @@ class VPhoneVirtualMachine: NSObject {
         let network = try userspace.map {
             try VPhoneUserspaceNetwork(configuration: $0, guestFileDescriptorOut: &guestFD)
         }
+        if let network {
+            // `start()` may resolve a SOCKS5 proxy host with a 5 s deadline;
+            // keep it off `@MainActor` so the UI and control server stay responsive.
+            await Task.detached(priority: .userInitiated) {
+                network.start()
+            }.value
+        }
+
         let old = userspaceNetwork
+        let wasLinkUp = hypervisorBackend.isNetworkLinkUp
+        let createdConditioner = network != nil && networkConditioner == nil
         if let network {
             if let conditioner = networkConditioner {
                 conditioner.retarget(network)
             } else {
                 networkConditioner = VPhoneNetworkConditioner(network)
             }
-            network.start()
         } else {
             networkConditioner?.retarget(nil)
         }
         do {
-            try hypervisorBackend.setNetworkBackend(fd: network == nil ? nil : guestFD)
-            try hypervisorBackend.setNetworkLink(up: network != nil)
+            if old != nil, network != nil, wasLinkUp {
+                // Bounce the carrier so the guest observes the backend change,
+                // drops stale sockets, and renews DHCP if its settings changed.
+                try hypervisorBackend.setNetworkLink(up: false)
+                try hypervisorBackend.setNetworkBackend(fd: guestFD)
+                try? await Task.sleep(for: .milliseconds(150))
+                try hypervisorBackend.setNetworkLink(up: true)
+            } else {
+                try hypervisorBackend.setNetworkBackend(fd: network == nil ? nil : guestFD)
+                try hypervisorBackend.setNetworkLink(up: network != nil)
+            }
         } catch {
-            // Nothing may be left half switched: put the old backend back.
+            // Nothing may be left half switched: restore the old backend before
+            // stopping the failed replacement, unless the VM was torn down while
+            // we suspended.
+            if userspaceNetwork === old {
+                try? hypervisorBackend.setNetworkBackend(fd: old?.guestSocketFileDescriptor)
+                try? hypervisorBackend.setNetworkLink(up: old != nil && wasLinkUp)
+            }
             network?.stop()
-            networkConditioner?.retarget(old)
-            try? hypervisorBackend.setNetworkBackend(fd: old?.guestSocketFileDescriptor)
-            try? hypervisorBackend.setNetworkLink(up: old != nil)
+            if createdConditioner {
+                networkConditioner = nil
+            } else {
+                networkConditioner?.retarget(userspaceNetwork)
+            }
             throw error
         }
         userspaceNetwork = network
         networkPlan = plan
         networkMode = config.mode
+        currentNetworkConfig = config
         old?.stop()
         print("[vphone] Network: \(Self.describe(plan))")
         return plan

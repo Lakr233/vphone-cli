@@ -98,6 +98,9 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         guard reply["ok"] as? Bool == true, let status = reply["result"] as? [String: Any] else {
             throw ValidationError(reply["error"] as? String ?? "the VM refused the request")
         }
+        if status["proxying_disabled"] as? Bool == true {
+            FileHandle.standardError.write(Data("proxying disabled (requires tunnel mode)\n".utf8))
+        }
 
         if json {
             let data = try JSONSerialization.data(withJSONObject: status, options: [.prettyPrinted, .sortedKeys])
@@ -119,7 +122,11 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
             print("mode:       \(mode)")
         }
         guard status["device"] as? Bool == true else {
-            print("\(name): no network device")
+            if status["mode"] as? String == "none" {
+                print("link:       down")
+            } else {
+                print("\(name): no network device")
+            }
             return
         }
         print("link:       \(status["link"] as? String ?? "?")")

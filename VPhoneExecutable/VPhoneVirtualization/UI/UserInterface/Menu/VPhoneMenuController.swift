@@ -13,9 +13,6 @@ class VPhoneMenuController {
     weak var vm: VPhoneVirtualMachine? {
         didSet {
             updateNetworkMenu()
-            vm?.networkConditioner?.onActivityChange = { [weak self] active in
-                self?.showConditionerActivity(active)
-            }
             updateMemoryDumpItem()
             updatePauseItem()
             hardwareKeyboardItem?.state = vm?.usesHardwareKeyboard == true ? .on : .off
@@ -27,8 +24,14 @@ class VPhoneMenuController {
     var conditionerItem: NSMenuItem?
     /// NAT, Tunnel and None: ticked for the mode the VM runs now.
     var networkModeItems: [NSMenuItem] = []
+    /// True while an async network mode switch is running.
+    var isSwitchingNetworkMode = false
+    /// True while the interception-removal confirmation sheet is on screen.
+    var isConfirmingNetworkMode = false
+    /// Returns true when switching to `mode` would clear saved SOCKS5 interception settings.
+    var willClearInterceptionOnModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) -> Bool)?
     /// Applies a network mode to the running VM and saves it.
-    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) throws -> Void)?
+    var onNetworkModeChange: ((VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) async throws -> Void)?
     var conditionerWindow: VPhoneGuestToolWindow?
     var hardwareKeyboardItem: NSMenuItem?
     var bluetoothControllerItem: NSMenuItem?

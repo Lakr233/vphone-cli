@@ -305,11 +305,6 @@ extension VPhoneVirtualMachine {
         } else {
             print("[vphone] VM started - booting normally")
         }
-        if !forceDFU, userspaceNetwork == nil {
-            // The NIC is attached in every mode; with no backend it reports
-            // its link down until a network mode is switched on.
-            try? hv.setNetworkLink(up: false)
-        }
         if FileManager.default.fileExists(atPath: hv.usbmuxdSocketPath) {
             let assignment = VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(
                 in: URL(fileURLWithPath: hv.usbmuxdSocketPath).deletingLastPathComponent(),

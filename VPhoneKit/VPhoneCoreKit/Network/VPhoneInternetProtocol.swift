@@ -173,6 +173,10 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
     /// source for a `${vm.id}` token. Nil when there is no predicted UDID, which
     /// makes a `${vm.id}` token undefined and fails resolution closed.
     public var vmID: String?
+    /// Known MAC address of the guest NIC, when available. Seeding the responder
+    /// with it allows inbound port forwards to reach an idle guest immediately
+    /// after a runtime network switch without waiting for an outbound frame.
+    public var guestMAC: VPhoneMACAddress?
 
     public static let `default` = VPhoneUserspaceNetworkConfiguration(
         hostAddress: VPhoneIPv4Address(192, 168, 127, 1),
@@ -192,6 +196,7 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         interceptDNS: VPhoneIPv4Address? = nil,
         vmName: String = "",
         vmID: String? = nil,
+        guestMAC: VPhoneMACAddress? = nil,
     ) {
         self.hostAddress = hostAddress
         self.guestAddress = guestAddress
@@ -204,6 +209,7 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         self.interceptDNS = interceptDNS
         self.vmName = vmName
         self.vmID = vmID
+        self.guestMAC = guestMAC
     }
 
     /// The guest's subnet.
