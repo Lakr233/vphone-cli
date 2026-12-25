@@ -157,6 +157,21 @@ static vcc_timing_state_t *cfx_cmsb_timing_locked(int cam) {
   return &cfx_cmsb_timing[cam];
 }
 
+// Data-output frames keep the host time clock instead: a client compares
+// them with the microphone's samples, and a recorder that waits for the
+// video to catch up with the audio never finishes on a 0-based timeline.
+// Kept apart from cfx_cmsb_timing, whose timestamps are the Mac's epoch.
+// Call with cfx_cmsb_lock held.
+static vcc_timing_state_t *cfx_delivery_timing_locked(int cam) {
+  static vcc_timing_state_t timing[VPHONE_VCAM_CAMERA_COUNT];
+  static BOOL ready[VPHONE_VCAM_CAMERA_COUNT];
+  if (!ready[cam]) {
+    vcc_timing_init_host_clock(&timing[cam]);
+    ready[cam] = YES;
+  }
+  return &timing[cam];
+}
+
 CMSampleBufferRef cfx_build_cmsb(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   vcc_frame_desc_t frame;
@@ -315,7 +330,7 @@ CMSampleBufferRef cfx_build_oriented_cmsb(int cam, uint32_t fmt_out, uint32_t pr
   }
   pthread_mutex_lock(&cfx_cmsb_lock);
   CMTime pts, dur;
-  vcc_timing_advance(cfx_cmsb_timing_locked(cam), frame.timestamp_ns, &pts, &dur);
+  vcc_timing_advance(cfx_delivery_timing_locked(cam), frame.timestamp_ns, &pts, &dur);
   pthread_mutex_unlock(&cfx_cmsb_lock);
   CMSampleBufferRef sb = vcc_cmsb_create(pb, desc, pts, dur, w, h);
   if (sb) cfx_stamp_exif(sb, luma);

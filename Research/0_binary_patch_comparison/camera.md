@@ -74,3 +74,12 @@ and 26.6.2. On 26.x it also sets `CAMCaptureCapabilities._videoSupported`,
 which comes from `AVGQVideoCameraCapability` and is NO on a guest, so the
 VIDEO tab appears. Details and validation:
 [`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#cameraapp-video-recording-2026-10-22).
+
+## Camera hook: data-output timestamps (2026-12-25)
+
+no new patch and no
+new library; `libcamfix.dylib` changes behaviour only. Frames for
+`AVCaptureVideoDataOutput` delegates carry the host time clock, like the
+microphone's samples, instead of a timeline that begins at zero. An app that
+writes its own movie can finish it again. Details and validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#data-output-timestamps-on-the-host-clock-2026-12-25).
