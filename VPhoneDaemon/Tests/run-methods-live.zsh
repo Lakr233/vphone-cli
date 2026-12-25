@@ -630,6 +630,10 @@ e services.kickstart '{"kill":true}' 'label is required'
 e apps.remove_system '{}' 'bundle_ids must list the apps to remove'
 e apps.restore_system '{"bundle_ids":[]}' 'bundle_ids must list bundle identifiers'
 e apfs.snapshot.delete '{"name":"a","prefix":"b"}' 'Pass name or prefix, not both'
+# a URL opened in a given app: a missing app is an error, not "URL launched"
+e apps.open_url '{"url":"nothing","bundle_id":"com.example.none"}' 'url needs a scheme when bundle_id is given: nothing'
+s=$(strs "$(rpc '{"method":"apps.open_url","params":{"url":"https://example.com/","bundle_id":"com.example.none"}}')")
+print -r -- "$s" | grep -q '^com.example.none did not open https://example.com/' && chk "apps.open_url in a missing app" ok || chk "apps.open_url in a missing app" bad "com.example.none did not open https://example.com/" "'$s'"
 # invalid and unforced: today's handler checked force first
 e services.profile.apply '{}' 'Pass force: true to apply a service profile'
 e ota.apps.apply '{"removed_bundle_ids":"x"}' 'Pass force: true to update retained Apple app programs from the installed OTA'

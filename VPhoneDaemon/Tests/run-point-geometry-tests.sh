@@ -30,7 +30,8 @@ flags=(-swift-version 6 -warnings-as-errors -module-cache-path "$temporary/modul
 # Compile the pinned selector and semantic operations as well as the geometry
 # core. Only UIKit/AX/HID acquisition is replaced at the test boundary.
 print -r -- 'import Foundation' > "$temporary/Selectors.swift"
-sed -n '/^public struct ElementSelector {/,/^func validatePoint(/p' "$icli/Sources/IcliKit/Input/Screen.swift" | sed '$d' >> "$temporary/Selectors.swift"
+sed -n '/^public struct ElementSelector {/,/^}/p' "$icli/Sources/IcliKit/Input/Screen.swift" >> "$temporary/Selectors.swift"
+sed -n '/^func ensure(/,/^}/p' "$icli/Sources/IcliKit/Internal.swift" >> "$temporary/Selectors.swift"
 "${compiler[@]}" "${flags[@]}" -emit-library -emit-module -module-name IcliKit \
     "$icli/Sources/IcliKit/Input/InterfaceGeometry.swift" "$daemon/Tests/PointGeometry/IcliTestSupport.swift" "$daemon/Tests/IcliForegroundStub.swift" \
     "$temporary/Selectors.swift" "$temporary/geometry.o" -o "$temporary/libIcliKit.$extension"

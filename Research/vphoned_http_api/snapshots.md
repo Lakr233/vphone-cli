@@ -77,7 +77,7 @@ identifier, such as `News.container` backups made by hand before this verb
 existed.
 
 **`apfs.snapshots {mount?: "/"}`** lists snapshots with
-`fs_snapshot_list` (`VPhoneDaemon/Native/vphoned_apfs.m`).
+`fs_snapshot_list`, through IcliKit (`VPhoneDaemon/Daemon/GuestAPI+Storage.swift`).
 **`apfs.snapshot.delete {mount?: "/", name? | prefix?, force}`** deletes with
 `fs_snapshot_delete` only snapshots named `orig-fs.disabled.rn-*`, the sealed
 update snapshot CFW install renamed (`GuestSnapshotPolicy.swift`). A `name` or

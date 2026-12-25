@@ -73,14 +73,14 @@ enum DeviceMethod: String, GuestMethod {
                                               .required("uptime_seconds", .number),
                                               .required("volume", .number)])
         case .deviceNetwork: MethodSpec(summary: "List the guest's network interface addresses", result: [.required("addresses", .array)])
-        case .networkIpv4Get: MethodSpec(.optional("interface", .string, "Network interface name", default: "en0"), summary: "Read the IPv4 configuration (DHCP or manual, address, router, DNS) of a network interface", result: [.optional("address", .any), .required("dns", .array), .required("interface", .string), .required("managed", .boolean), .required("method", .string), .optional("router", .string), .required("service", .string), .optional("subnet_mask", .any)])
+        case .networkIpv4Get: MethodSpec(.optional("interface", .string, "Network interface name", default: "en0"), summary: "Read the IPv4 configuration (DHCP or manual, address, router, DNS) of a network interface", result: [.optional("address", .string), .required("dns", .array), .required("interface", .string), .required("managed", .boolean), .required("method", .string), .optional("router", .string), .required("service", .string), .optional("subnet_mask", .string)])
         case .networkIpv4Set:
             MethodSpec(.optional("interface", .string, "Network interface name", default: "en0"),
                        .required("method", .string, "dhcp restores DHCP; manual needs address, subnet_mask, router and dns", values: ["dhcp", "manual"]),
                        .optional("address", .string, "Dotted IPv4 address; required when method is manual"),
                        .optional("subnet_mask", .string, "Dotted IPv4 subnet mask; required when method is manual"),
                        .optional("router", .string, "Dotted IPv4 router address; required when method is manual"),
-                       .optional("dns", .array, "Array of dotted IPv4 DNS server addresses for manual; may be empty"), summary: "Set an interface to DHCP or a manual IPv4 address, router and DNS", result: [.optional("address", .any), .required("changed", .boolean), .required("dns", .array), .required("interface", .string), .required("managed", .boolean), .required("method", .string), .optional("router", .string), .required("service", .string), .optional("subnet_mask", .any)])
+                       .optional("dns", .array, "Array of dotted IPv4 DNS server addresses for manual; may be empty"), summary: "Set an interface to DHCP or a manual IPv4 address, router and DNS", result: [.optional("address", .string), .required("changed", .boolean), .required("dns", .array), .required("interface", .string), .required("managed", .boolean), .required("method", .string), .optional("router", .string), .required("service", .string), .optional("subnet_mask", .string)])
         case .networkResolve:
             MethodSpec(.required("host", .string, "Host name to resolve"),
                        .optional("port", .integer, "TCP port to connect to for each resolved address; omit to only resolve"),

@@ -51,7 +51,9 @@ extension GuestAPI {
         case .servicesSignal:
             let label = try string(params, "label")
             let signal = try string(params, "signal")
-            return try signalService(label, signal: signal)
+            var result = try signalService(label, signal: signal)
+            result["method"] = nil // icli's addition
+            return result
         case .servicesLoad, .servicesUnload:
             let paths = try servicePaths(params)
             let load = m == .servicesLoad

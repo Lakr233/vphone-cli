@@ -66,7 +66,7 @@ extension GuestAPI {
         case .appsLaunch:
             let id = try string(params, "bundle_id")
             if let url = params["url"] as? String {
-                _ = try openURLChecked(url, bundleID: id, approve: params["approve"] as? Bool ?? false)
+                _ = try openURLChecked(url, bundleID: id)
             } else {
                 let wasRunning = try GuestAppLookup.pid(of: id) != nil
                 do {
@@ -110,11 +110,7 @@ extension GuestAPI {
                 "source": front["source"] ?? "",
             ]
         case .appsOpenUrl:
-            return try openURLChecked(
-                string(params, "url"),
-                bundleID: params["bundle_id"] as? String,
-                approve: params["approve"] as? Bool ?? false,
-            )
+            return try openURLChecked(string(params, "url"), bundleID: params["bundle_id"] as? String)
         case .appsInstall:
             let path = try string(params, "path")
             let certificate = params["cert_path"] as? String ?? ""

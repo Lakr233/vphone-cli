@@ -7,6 +7,7 @@ public enum IcliError: Error {
     case failed(String), unavailable(String)
     public var code: String { "unavailable" }
     public var message: String { switch self { case let .failed(s), let .unavailable(s): s } }
+    public var payload: [String: Any] { ["error": code, "message": message] }
 }
 
 public enum SemanticInputWitness {
@@ -19,6 +20,8 @@ public enum SemanticInputWitness {
     nonisolated(unsafe) public static var truncated = false
     nonisolated(unsafe) public static var queriedWidths: [Double] = []
     nonisolated(unsafe) public static var afterQuery: (() -> Void)?
+    /// What `describeScreen` answers.
+    nonisolated(unsafe) public static var description: [String: Any] = [:]
 }
 public func frontmostApp() -> [String: Any] { SemanticInputWitness.foreground }
 /// Stands in for the daemon's own type, which needs RunningBoard.

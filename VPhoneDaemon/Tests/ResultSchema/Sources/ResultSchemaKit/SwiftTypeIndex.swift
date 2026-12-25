@@ -294,7 +294,7 @@ final class TypeIndexBuilder: SyntaxVisitor {
 
     override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
         guard let type = stack.last else { return .skipChildren }
-        for binding in node.bindings {
+        for (position, binding) in node.bindings.enumerated() {
             guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
             if let annotation = binding.typeAnnotation {
                 index.addProp(type, name, TypeRef.of(annotation.type))
@@ -303,7 +303,9 @@ final class TypeIndexBuilder: SyntaxVisitor {
                 env.index = index
                 index.addProp(type, name, env.ref(initializer.value))
             } else {
-                index.addProp(type, name, TypeRef())
+                // `let a, b: T`: the next annotation is the type of all before it.
+                let annotation = node.bindings.dropFirst(position).lazy.compactMap(\.typeAnnotation).first
+                index.addProp(type, name, annotation.map { TypeRef.of($0.type) } ?? TypeRef())
             }
         }
         return .skipChildren

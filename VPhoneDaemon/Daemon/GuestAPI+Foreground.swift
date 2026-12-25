@@ -5,15 +5,20 @@ import IcliKit
 // MARK: - Verified foreground
 
 /// The process that owns the interface an accessibility operation targets.
-/// `==` compares the process, not how it was identified.
+/// `==` compares the process, not how it was identified: icli verifies
+/// SpringBoard on most calls, and on others cannot.
 struct ForegroundApp: Equatable {
     let bundle: String
     let pid: Int
     let verified: Bool
     let source: String
 
+    var json: [String: Any] {
+        ["bundle_id": bundle, "pid": pid, "verified": verified, "source": source]
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.bundle == rhs.bundle && lhs.pid == rhs.pid && lhs.verified == rhs.verified
+        lhs.bundle == rhs.bundle && lhs.pid == rhs.pid
     }
 }
 
