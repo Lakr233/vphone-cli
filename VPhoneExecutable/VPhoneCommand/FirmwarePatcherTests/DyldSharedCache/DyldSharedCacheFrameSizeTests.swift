@@ -158,8 +158,8 @@ struct DyldSharedCacheFrameSizeTests {
     /// `cfw install` raises both sizes, and has since those releases came out.
     /// The restore image never did, and a raised swap has bytes in it that the
     /// guest did not mean for the kernel.
-    @Test(arguments: [("0x514", 0x514), ("0x548", 0x548)] as [(String, UInt32)])
-    func `A restore image never sends a longer swap than its own`(name: String, size: UInt32) throws {
+    @Test(arguments: [("0x514", 0x514), ("0x548", 0x548)] as [(String, UInt16)])
+    func `A restore image never sends a longer swap than its own`(name: String, size: UInt16) throws {
         try Self.cache(size: size).withDirectory { directory in
             let before = try Self.contents(directory)
             let result = try CryptexFilesystemPatcher.matchFrameSize(cacheDirectory: directory, accepted: 0x560)
