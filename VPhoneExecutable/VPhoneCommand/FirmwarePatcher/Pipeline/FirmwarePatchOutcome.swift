@@ -119,6 +119,8 @@ struct PatchOutcomes: Equatable {
 /// that says why not.
 public struct FirmwarePatchMiss: Hashable, Sendable {
     public static let finderDidNotMatch = "the finder did not match"
+    /// For a kernelcache an earlier `fw patch` wrote. No finder of this version ran.
+    public static let notWrittenByLastRun = "the last `fw patch` did not write it"
 
     public let identifier: String
     /// The part the patch belongs to: a boot-chain component, or its file in the guest.
@@ -165,10 +167,16 @@ public struct FirmwarePatchMiss: Hashable, Sendable {
     /// Repeats every miss at the end of a run, or nil when there is none.
     public static func summary(_ misses: [FirmwarePatchMiss]) -> String? {
         guard !misses.isEmpty else { return nil }
+        let cause = if misses.allSatisfy(\.isLeftOut) {
+            ": no known change fits this firmware."
+        } else if misses.allSatisfy({ $0.reason == notWrittenByLastRun }) {
+            ": the last `fw patch` did not write them. This kernel may have no use for them."
+        } else {
+            "; the finder needs a repair for this firmware."
+        }
         return "[!] \(misses.count) selected patch(es) MISSED: "
             + misses.map(\.identifier).sorted().joined(separator: ", ")
-            + ". They are not in effect as this version writes them"
-            + (misses.allSatisfy(\.isLeftOut) ? ": no known change fits this firmware." : "; the finder needs a repair for this firmware.")
+            + ". They are not in effect as this version writes them" + cause
     }
 
     /// Ends the run when a patch the guest cannot boot without was missed.
