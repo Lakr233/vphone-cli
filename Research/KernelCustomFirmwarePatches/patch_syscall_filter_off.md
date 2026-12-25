@@ -1,5 +1,11 @@
 # `patchSyscallFilterOff` (`kernel-exp-frida_syscall_filter_off`)
 
+> **3.4.6:** the question left open below, why `kernel-boot-syscallmask` did not help these
+> processes, is answered: that patch never took effect
+> ([page](patch_syscallmask_apply_to_proc.md)). It installs no filter at all now, which
+> covers sites 1 and 2 for every process that gets its masks from Sandbox. This patch
+> stays for Frida, since it also covers masks inherited from before and the MACF hook.
+
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset

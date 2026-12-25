@@ -1,5 +1,25 @@
 # patch_shared_region_size — widen the arm64 shared region for an iOS 27 userland
 
+> **3.4.6: the cloudOS 26.1 to 26.3 form.** There the compiler gave size and base a
+> register each, so there is no `dup` and one instruction is enough:
+>
+> ```
+> mov  x25, #0x180000000        ; size, becomes mov x25, #0x1c0000000
+> mov  x8,  #0x180000000        ; base
+> b    <common>
+> common: str x8, [sp, #0x70] … ldr x22, [sp, #0x70] ; mov x1, x22 ; mov x2, x25 ; bl
+> ```
+>
+> The two `mov` are equal, so the roles come from the join: the slot that is stored
+> there and passed in `x1` is the base, and the other register, passed in `x2` of the
+> same call, is the size. Without that proof, with the roles the other way round, or
+> with two such blocks the patch refuses. `0x1c0000000` is a run of ones and fits one
+> `mov` (`ARM64Encoder.encodeMovXOnes`). It is tried only where the `dup` form of §7
+> has no hit. Sites: 26.1 `0xfffffe0007c08310`, 26.2 `0xfffffe0007c0fa90`, 26.3
+> `0xfffffe0007c13478`. An iOS 27 guest on these kernels has not been started.
+>
+> cloudOS 27.2 chooses `0x380000000` itself, in `0xfffffe0008df66d0`.
+
 ## 1. Patch Metadata
 
 - Patch ID: `kernel-boot-shared_region_size` (record: one, same ID)

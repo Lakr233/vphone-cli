@@ -186,6 +186,59 @@ struct KernelCustomFirmwarePatchSharedRegionSizeTests {
         #expect(Array(patcher.patchedData[blockOff ..< (blockOff + 16)]) == expected)
     }
 
+    // MARK: - The 26.1 to 26.3 form
+
+    /// Size and base in registers of their own, and the first call that takes both:
+    /// the base from its stack slot in x1, the size in x2. Keystone's words.
+    static let separateBlock: [UInt32] = [
+        0xB261_07F9, // mov x25, #0x180000000
+        0xB261_07E8, // mov x8, #0x180000000
+        0x1400_0003, // b common
+        0xD2A2_0019, // mov x25, #0x10000000
+        0xD2A8_0008, // mov x8, #0x40000000
+        // common:
+        0xF900_3BE8, // str x8, [sp, #0x70]
+        0xAA18_03E0, // mov x0, x24
+        0xF940_3BF6, // ldr x22, [sp, #0x70]
+        0xAA16_03E1, // mov x1, x22
+        0xAA19_03E2, // mov x2, x25
+        0x97FF_FFFB, // bl common
+    ]
+
+    static func patcher(_ block: [UInt32]) -> (patcher: KernelCustomFirmwarePatcher, blockOff: Int) {
+        let bytes = block.reduce(into: Data()) { $0.append(ARM64.encodeU32($1)) }
+        let (data, blockOff) = kernel(withBlock: Array(bytes))
+        let patcher = KernelCustomFirmwarePatcher(data: data, verbose: false)
+        patcher.parseMachO()
+        return (patcher, blockOff)
+    }
+
+    @Test func `widens a size that has a register of its own`() throws {
+        let (patcher, blockOff) = Self.patcher(Self.separateBlock)
+        #expect(patcher.patchSharedRegionSize())
+        let record = try #require(patcher.patches.first)
+        #expect(patcher.patches.count == 1)
+        #expect(record.patchID == "kernel-boot-shared_region_size")
+        #expect(record.fileOffset == blockOff)
+        // mov x25, #0x1c0000000
+        #expect(record.patchedBytes == ARM64.encodeU32(0xB262_0BF9))
+    }
+
+    @Test func `refuses a block whose first constant is the base`() {
+        var block = Self.separateBlock
+        block[8] = 0xAA19_03E1 // mov x1, x25
+        block[9] = 0xAA16_03E2 // mov x2, x22
+        let (patcher, _) = Self.patcher(block)
+        #expect(!patcher.patchSharedRegionSize())
+        #expect(patcher.patches.isEmpty)
+    }
+
+    @Test func `refuses two such blocks`() {
+        let (patcher, _) = Self.patcher(Self.separateBlock + Self.separateBlock)
+        #expect(!patcher.patchSharedRegionSize())
+        #expect(patcher.patches.isEmpty)
+    }
+
     // MARK: - The real kernel
 
     /// Runs the patch over a real vphone600 kernelcache (IM4P or raw) and

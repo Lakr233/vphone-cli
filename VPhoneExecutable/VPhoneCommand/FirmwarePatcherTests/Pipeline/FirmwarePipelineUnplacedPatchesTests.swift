@@ -117,7 +117,7 @@ struct FirmwarePipelineUnplacedPatchesTests {
     }
 
     @Test func `a patch that finds its change already made counts`() throws {
-        let shared: Set = ["kernel-boot-post_validation_unsigned", "kernel-boot-bsd_init_auth"]
+        let shared: Set = ["kernel-boot-post_validation", "kernel-boot-bsd_init_rootvp"]
         #expect(try patched(missed: shared, inPlace: shared).pipeline.unplacedPatches.isEmpty)
         let missed = try patched(missed: shared)
         #expect(missed.pipeline.unplacedPatches == shared)

@@ -61,7 +61,7 @@ public struct VPhoneVirtualMachinePatchSelection: Codable, Sendable, Hashable {
             ?? VPhonePatchPreset.standardIdentifier
         // A record outlives the bundle that wrote it, so a renamed patch is read
         // under the name this bundle declares.
-        blockedPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        blockedPatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .blockedPatches) ?? [],
         )
         allowedPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
@@ -133,10 +133,10 @@ public struct VPhoneVirtualMachinePatchReceipt: Codable, Sendable, Hashable {
             writer = try container.decode(String.self, forKey: .writer)
             bundleVersion = try container.decodeIfPresent(String.self, forKey: .bundleVersion)
             date = try container.decode(Date.self, forKey: .date)
-            notApplicable = try FirmwarePatchSetCatalog.currentIdentifiers(
+            notApplicable = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
                 container.decodeIfPresent([String].self, forKey: .notApplicable) ?? [],
             ).sorted()
-            missed = try FirmwarePatchSetCatalog.currentIdentifiers(
+            missed = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
                 container.decodeIfPresent([String].self, forKey: .missed) ?? [],
             ).sorted()
         }
@@ -238,7 +238,7 @@ public enum VPhonePatchPresetStore {
         var presets = shippedPresets()
         let claimed = Set(presets.map(\.identifier))
         if let user = try? VPhonePatchPreset.readAll(fromDirectory: userPresetsDirectory()) {
-            presets.append(contentsOf: user.filter { !claimed.contains($0.identifier) })
+            presets.append(contentsOf: user.filter { !claimed.contains($0.identifier) }.map(FirmwarePatchSetCatalog.current))
         }
         return presets
     }
@@ -292,7 +292,7 @@ public enum VPhonePatchPresetStore {
         guard let data, let copy = try? VPhonePatchPreset.decode(data), copy.identifier == identifier,
               !isShipped(identifier)
         else { return nil }
-        return copy
+        return FirmwarePatchSetCatalog.current(copy)
     }
 
     // MARK: Preset Files
@@ -333,7 +333,7 @@ public enum VPhonePatchPresetStore {
         let data = try VPhoneInvokingUserFile.read(url, kind: "preset file")
         let preset: VPhonePatchPreset
         do {
-            preset = try VPhonePatchPreset.decode(data)
+            preset = try FirmwarePatchSetCatalog.current(VPhonePatchPreset.decode(data))
         } catch {
             throw ValidationError("Preset file \(url.path) is not a valid preset: \(error)")
         }

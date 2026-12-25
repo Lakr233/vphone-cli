@@ -23,12 +23,8 @@ struct VerboseCustomFirmwareDebug {
         let r2 = patcher.patchTaskConversionEvalInternal()
         print("Result: \(r2)")
 
-        print("\n=== BSD INIT AUTH ===")
-        let r3 = patcher.patchBsdInitAuth()
-        print("Result: \(r3)")
-
         print("\n=== IOUC MACF ===")
-        let r4 = patcher.patchIoucFailedMacf()
-        print("Result: \(r4)")
+        let r3 = patcher.patchIoucFailedMacf()
+        print("Result: \(r3)")
     }
 }

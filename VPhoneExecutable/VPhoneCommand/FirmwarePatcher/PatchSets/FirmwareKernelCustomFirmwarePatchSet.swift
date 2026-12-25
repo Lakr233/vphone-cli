@@ -47,13 +47,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 bootEssential: true,
             ),
             VPhonePatchDeclaration(
-                identifier: "kernel-boot-post_validation_unsigned",
-                title: "Unsigned post-validation",
-                summary: "Completes the base post-validation patch for unsigned pages.",
-                target: .firmware(.kernelcache),
-                bootEssential: true,
-            ),
-            VPhonePatchDeclaration(
                 identifier: "kernel-boot-cred_label_update_execve",
                 title: "Credential label on execve",
                 summary: "Grants the platform label to every binary the guest executes.",
@@ -64,13 +57,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 identifier: "kernel-boot-hook_cred_label",
                 title: "Credential label hook",
                 summary: "Retargets the MACF credential hook to the patched handler.",
-                target: .firmware(.kernelcache),
-                bootEssential: true,
-            ),
-            VPhonePatchDeclaration(
-                identifier: "kernel-boot-amfi_execve",
-                title: "AMFI execve kill",
-                summary: "Stops AMFI killing a process whose signature it dislikes.",
                 target: .firmware(.kernelcache),
                 bootEssential: true,
             ),
@@ -167,13 +153,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
             // MARK: Filesystem
 
             VPhonePatchDeclaration(
-                identifier: "kernel-boot-bsd_init_auth",
-                title: "bsd_init imageboot gate",
-                summary: "Skips the imageboot authentication branch during startup.",
-                target: .firmware(.kernelcache),
-                bootEssential: true,
-            ),
-            VPhonePatchDeclaration(
                 identifier: "kernel-boot-io_secure_bsd_root",
                 title: "Secure BSD root",
                 summary: "Reports the root device as not security-locked.",
@@ -184,13 +163,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 identifier: "kernel-boot-mac_mount",
                 title: "MACF mount flags",
                 summary: "Lets the guest mount writable over a sealed path.",
-                target: .firmware(.kernelcache),
-                bootEssential: true,
-            ),
-            VPhonePatchDeclaration(
-                identifier: "kernel-boot-dounmount",
-                title: "dounmount cleanup",
-                summary: "Skips the unmount cleanup call that would undo the bind mounts.",
                 target: .firmware(.kernelcache),
                 bootEssential: true,
             ),

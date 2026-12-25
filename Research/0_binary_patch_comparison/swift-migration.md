@@ -16,7 +16,7 @@
   - `kernelcache_jb` 84/84
 - JB parity fixes completed in Swift:
   - C23 `vnode_getattr` resolution now follows the Python backward BL scan and resolves `0x00CD44F8`.
-  - C22 syscallmask cave encodings were corrected and centralized in `ARM64Constants.swift`.
+  - C22 syscallmask cave encodings were corrected and centralized in `ARM64Constants.swift`. (Since 3.4.6 the patch has no cave; the constants stay for patch sets built against the kit.)
   - Task-conversion matcher masks and kernel-text scan range were corrected, restoring the patch at `0x00B0C400`.
   - `jbDecodeBranchTarget()` now correctly decodes `cbz/cbnz`, restoring the real `_bsd_init` rootauth gate at `0x00F7798C`.
   - IOUC MACF matching now uses Python-equivalent disassembly semantics for the aggregator shape, restoring the deny-to-allow patch at `0x01260644`.

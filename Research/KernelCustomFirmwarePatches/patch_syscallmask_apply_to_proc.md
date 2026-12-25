@@ -1,5 +1,57 @@
 # C22 `patch_syscallmask_apply_to_proc`
 
+## Current state (3.4.6)
+
+**The patch never took effect before 3.4.6.** Its last write, the branch from the
+wrapper's tail to the cave, landed one function too far. `findFuncEnd` took the next
+`pacibsp` for the start of the next function, and the function after the wrapper is a
+leaf without one, so the "last `b`" of the range was the leaf's. The wrapper itself
+kept its own tail and installed Sandbox's mask, and the cave ran for nobody. That is
+also why `kernel-exp-frida_syscall_filter_off` found the filters of `trustd` and
+others still in force. The "exactly 3 writes" validation below (`0x023955E8` for the
+tail) records the fault: the wrapper's tail is at `0x02395584`.
+
+Two repairs:
+
+- `findFuncEnd` (`KernelPatcherControlFlow.swift`) follows the control flow. A
+  function ends behind the last instruction that a branch of its own reaches and that
+  does not fall through.
+- The patch is one instruction, the `NULL` variant this page used to call a separate
+  experiment. The wrapper keeps the mask in a callee-saved register across the length
+  lookup and hands it on with `mov x2, x19` in front of the tail branch; that becomes
+  `mov x2, #0`. The setter takes a `NULL` mask as "no filter" for all three kinds and
+  skips the length check (read on 26.1, 26.4 beta, 26.5, 26.6 and 27.2).
+
+Why not the all-ones cave. It wrote through `zalloc_ro_mut` into the read-only
+allocation that Sandbox hands over, which belongs to the *profile* and is shared by
+every process that uses it, and it needed the zone, the length and a 256 byte blob to
+be right on every kernel. With `NULL` no process points at a mask of a profile, so
+nothing is written and nothing can outlive the profile when Sandbox frees it.
+`NULL` also covers `KOBJ_IDX_NOT_SET`, which an all-ones mask still sends to the policy.
+
+Reveal: the function that refers to all three `failed to apply … mask` strings calls
+one function three times with `w1` = 0, 1 and 2. In that callee, one register holds
+`x2` from the entry on, one `mov x2, <that register>` stands in the block that ends in
+the tail branch, and the branch leaves the function. Where it leads must be the setter:
+it compares `w1` with 1 and 2 and tests `x2` for NULL once per kind. Anything else is
+refused.
+Record: `kernel-boot-syscallmask.null_mask`.
+
+| cloudOS | wrapper | patched `mov x2, x19` | tail `b` and setter |
+| --- | --- | --- | --- |
+| 26.1 | `0xfffffe00093994f8` | `0xfffffe0009399564` | `0xfffffe0009399584` to `0xfffffe0007fc7220` |
+| 26.2 | `0xfffffe00093a3ff8` | `0xfffffe00093a4064` | `0xfffffe00093a4084` to `0xfffffe0007fcfadc` |
+| 26.3 | `0xfffffe00093ae5e8` | `0xfffffe00093ae654` | `0xfffffe00093ae674` to `0xfffffe0007fd0c74` |
+| 26.4 beta | `0xfffffe0008a8f9c8` | `0xfffffe0008a8fa1c` | `0xfffffe0008a8fa3c` to `0xfffffe00091ddab8` |
+| 26.4 | `0xfffffe00087d0728` | `0xfffffe00087d077c` | `0xfffffe00087d079c` to `_proc_set_syscall_filter_mask` |
+| 26.5 | `0xfffffe00087d12e8` | `0xfffffe00087d133c` | `0xfffffe00087d135c` to `_proc_set_syscall_filter_mask` |
+| 26.6 | `0xfffffe00087d70a8` | `0xfffffe00087d70fc` | `0xfffffe00087d711c` to `_proc_set_syscall_filter_mask` |
+| 26.7 | `0xfffffe00087d80e8` | `0xfffffe00087d813c` | `0xfffffe00087d815c` to `_proc_set_syscall_filter_mask` |
+| 27.2 (mix) | `0xfffffe0008adb8f8` | `0xfffffe0008adb950` | `0xfffffe0008adb970` to `0xfffffe0009277f40` |
+
+Not yet seen in a running guest: a sandboxed process that calls a filtered system call.
+Everything below is the older record; its site lists are the ones this section corrects.
+
 ## Status
 
 - Re-analysis date: `2026-03-06`

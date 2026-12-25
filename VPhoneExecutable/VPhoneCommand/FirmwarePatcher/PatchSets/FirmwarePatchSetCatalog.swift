@@ -139,13 +139,51 @@ public enum FirmwarePatchSetCatalog {
         "filesystem-boot-launchd_cache_loader_unsecure_cache_gate": FirmwareRestoreImagePatchSet.launchdCacheLoader,
     ]
 
-    /// The identifiers this bundle declares for ones a VM recorded, in order, each
-    /// once.
+    /// Patches that wrote what another one writes, old to the one that does it.
+    ///
+    /// A list of patches to turn on reads the old name as the new one. A list of
+    /// patches to leave off drops it: leaving off one of two that wrote the same
+    /// instruction never had an effect, and must not start to turn off the other.
+    public static let mergedPatches: [String: String] = [
+        "kernel-boot-amfi_execve": "kernel-boot-cred_label_update_execve",
+        "kernel-boot-bsd_init_auth": "kernel-boot-bsd_init_rootvp",
+        "kernel-boot-post_validation_unsigned": "kernel-boot-post_validation",
+    ]
+
+    /// Patches that are gone without a successor, since what they wrote was wrong.
+    public static let withdrawnPatches: Set<String> = [
+        // It removed `vnode_rele(coveredvp)`, so each unmount left a use count on
+        // the vnode below.
+        "kernel-boot-dounmount",
+    ]
+
+    /// The identifiers this bundle declares for ones a VM recorded as turned on
+    /// or written, in order, each once.
     public static func currentIdentifiers(_ identifiers: [String]) -> [String] {
         var seen = Set<String>()
         return identifiers
-            .map { renamedPatches[$0] ?? $0 }
+            .filter { !withdrawnPatches.contains($0) }
+            .map { renamedPatches[$0] ?? mergedPatches[$0] ?? $0 }
             .filter { seen.insert($0).inserted }
+    }
+
+    /// As ``currentIdentifiers(_:)``, for identifiers recorded as left off, not
+    /// needed or missed: a merged patch says nothing about the one that remains.
+    public static func currentExcludedIdentifiers(_ identifiers: [String]) -> [String] {
+        currentIdentifiers(identifiers.filter { mergedPatches[$0] == nil })
+    }
+
+    /// `preset` with the identifiers this bundle declares. A preset file a user
+    /// keeps can name a patch that was renamed, merged or withdrawn since.
+    public static func current(_ preset: VPhonePatchPreset) -> VPhonePatchPreset {
+        var preset = preset
+        switch preset.selection {
+        case .all: break
+        case let .allow(identifiers): preset.selection = .allow(Set(currentIdentifiers(identifiers.sorted())))
+        case let .block(identifiers): preset.selection = .block(Set(currentExcludedIdentifiers(identifiers.sorted())))
+        @unknown default: break
+        }
+        return preset
     }
 
     /// A narrow IOUserClient sandbox allowlist for the paravirtual devices, on a

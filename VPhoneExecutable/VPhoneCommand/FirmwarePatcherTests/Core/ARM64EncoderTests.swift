@@ -847,6 +847,22 @@ struct ARM64EncoderRangeTests {
         #expect(ARM64Encoder.encodeAddImm12(rd: 0, rn: 0, imm12: 4096) == nil)
     }
 
+    /// Keystone 0.9.2: `mov x25, #0x1c0000000`, `mov x25, #0x180000000`,
+    /// `mov x9, #0x7ffffffffffffffe`, `orr x30, xzr, #0xff`, `orr x3, xzr, #0x8000000000000000`,
+    /// `orr x0, xzr, #1`.
+    @Test func `mov of a run of ones matches Keystone and refuses other values`() {
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 25, value: 0x1_C000_0000) == ARM64.encodeU32(0xB262_0BF9))
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 25, value: 0x1_8000_0000) == ARM64.encodeU32(0xB261_07F9))
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 9, value: 0x7FFF_FFFF_FFFF_FFFE) == ARM64.encodeU32(0xB27F_F7E9))
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 30, value: 0xFF) == ARM64.encodeU32(0xB240_1FFE))
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 3, value: 1 << 63) == ARM64.encodeU32(0xB241_03E3))
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 0, value: 1) == ARM64.encodeU32(0xB240_03E0))
+        for value: UInt64 in [0, .max, 5, 0x3_8000_0001] {
+            #expect(ARM64Encoder.encodeMovXOnes(rd: 0, value: value) == nil)
+        }
+        #expect(ARM64Encoder.encodeMovXOnes(rd: 31, value: 1) == nil)
+    }
+
     @Test func `movz refuses unrepresentable shift`() {
         #expect(ARM64Encoder.encodeMovzW(rd: 0, imm16: 1, shift: 32) == nil, "W has hw 0..1")
         #expect(ARM64Encoder.encodeMovzX(rd: 0, imm16: 1, shift: 64) == nil, "X has hw 0..3")

@@ -159,6 +159,8 @@ public enum ARM64 {
 
     // MARK: Syscallmask C22 Cave Instructions (verified via clang/as)
 
+    // No patch of ours uses these any more; they stay for already-built patch bundles.
+
     public static let syscallmask_cbzX2_0x6c: UInt32 = 0xB400_0362 // cbz x2, #+0x6c
     public static let syscallmask_subSP_0x40: UInt32 = 0xD101_03FF // sub sp, sp, #0x40
     public static let syscallmask_stpX19X20_0x10: UInt32 = 0xA901_53F3 // stp x19, x20, [sp, #0x10]
@@ -196,6 +198,8 @@ public enum ARM64 {
     /// ahead of a called function's `PACIBSP`, so a `BL` lands there and not on
     /// the prologue `findFunctionStart` reports.
     public static let btiCU32: UInt32 = 0xD503_245F
+    /// `BTI J`, the landing pad of a jump table's cases.
+    public static let btiJU32: UInt32 = 0xD503_249F
     public static let movX0_0_U32: UInt32 = 0xD280_0000 // MOV X0, #0 (MOVZ X0, #0)
 
     /// Set of instruction uint32 values that indicate function boundaries.
