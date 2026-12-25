@@ -16,6 +16,8 @@ struct KernelCaveRunner {
 
     var x: [UInt64] = (0 ..< 31).map { 0xDEAD_0000 + $0 }
     var sp: UInt64 = 0xFFFF_FE40_0001_0000
+    /// TPIDR_EL1
+    var thread: UInt64 = 0xFFFF_FE60_0000_0000
     /// Bytes nobody wrote read as 0xA5.
     var memory: [UInt64: UInt8] = [:]
     /// Every address written outside the cave's own frame.
@@ -64,11 +66,12 @@ struct KernelCaveRunner {
 
     // MARK: - Run
 
-    /// Runs `code` from its first instruction until it branches out of itself,
-    /// and returns where it went.
+    /// Runs `code` from its first instruction until it branches out of itself or
+    /// returns to x30, and returns where it went.
     mutating func run(_ code: Data, at start: Int, call: (inout KernelCaveRunner, Int) -> Void) throws -> Int {
         let top = sp
         var place = start
+        var equal = false
         for _ in 0 ..< 500 {
             guard place >= start, place < start + code.count else { return place }
             guard let instruction = disassembler.disassembleOne(in: code, at: place - start, address: UInt64(place)),
@@ -96,6 +99,19 @@ struct KernelCaveRunner {
                 if (value(operands[0]) >> UInt64(operands[1].imm) & 1 == 0) == (instruction.mnemonic == "tbz") {
                     next = target
                 }
+            case "cmp":
+                equal = value(operands[0]) == value(operands[1])
+            case "b.eq":
+                if equal {
+                    next = target
+                }
+            case "ret":
+                return Int(truncatingIfNeeded: x[30])
+            case "mrs":
+                guard instruction.bytes == ARM64Encoder.encodeMrsTPIDREL1(rt: UInt32(Self.registers[operands[0].reg]?.number ?? 32)).map(Array.init) else {
+                    throw Failure.unsupported(instruction.description)
+                }
+                set(operands[0], thread)
             case "mov", "movz":
                 set(operands[0], value(operands[1]))
             case "movk":

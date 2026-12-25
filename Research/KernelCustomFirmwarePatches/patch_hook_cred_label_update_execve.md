@@ -99,8 +99,10 @@ size, file identifier and file system identifiers) and no longer `0x380`.
 4. That proves the code and its place, not the effect. In a guest, with a file
    owned by root on the data volume: `chmod 4755` a program that prints `getuid()`
    and `geteuid()`, start it as mobile and expect `501 0`; without the bit,
-   `501 501`. Then start processes for some minutes: a wrong `p_flag` shows
-   itself as a panic or as processes that never exit.
+   `501 501`. `issetugid()` has to be 1, and `seteuid(501)` followed by
+   `seteuid(0)` has to work. Then start processes for some minutes: a wrong
+   `p_flag` shows itself as a panic or as processes that never exit. Passed on
+   iOS 27.3.1 (24C101) with the cloudOS 27.2 kernel, 2026-12-25.
 
 ## Scope
 
