@@ -24,7 +24,7 @@
 //      its address.
 //   3. Function — the entry of `LC_FUNCTION_STARTS` around the reference. Not a
 //      `pacibsp` search: a tvOS or HomePod launchd is arm64 and has none, and
-//      the iPhone Duo's signs with `pacnbibsppc`.
+//      the iPhone Duo's signs with `pacibsppc`.
 //   4. Failure block — the basic block containing the reference. Nothing falls
 //      through into it.
 //   5. Guard — the one conditional branch whose target is that block.
@@ -37,7 +37,8 @@
 // Until 2026-12 the patch took the earliest conditional branch into the return
 // block and made it unconditional. That is the `cbz` after
 // `strcmp(name, "Global")`: every named entry of every overlay was dropped, and
-// limits meant for the Developer disk image's daemons never applied.
+// limits meant for the Developer disk image's daemons never applied. A file that
+// still carries that edit gets Apple's branch back, or is refused.
 //
 // The replacement comes from the `ARM64Encoder` branch encoders and is decoded
 // again to prove that only the destination differs. Branches are classified
@@ -114,8 +115,11 @@ public enum CustomFirmwareJetsamPatcher {
         public let failureOffset: Int
         /// File offset of the enclosing function's first instruction.
         public let functionOffset: Int
-        /// The record of the single write, on a run that wrote or would write.
+        /// The record of the guard's write, on a run that wrote or would write it.
         public let record: PatchRecord?
+        /// The record of the write that takes back the edit of version 3.4.5 or
+        /// earlier, on a run that found one.
+        public let restored: PatchRecord?
         /// Slot hashes re-attestation replaced, on a run that wrote with
         /// `reattest: true`.
         public let rehashes: [CustomFirmwareSlotRehash]
@@ -128,7 +132,8 @@ public enum CustomFirmwareJetsamPatcher {
             failureOffset: Int,
             functionOffset: Int,
             record: PatchRecord? = nil,
-            rehashes: [CustomFirmwareSlotRehash] = []
+            restored: PatchRecord? = nil,
+            rehashes: [CustomFirmwareSlotRehash] = [],
         ) {
             self.verdict = verdict
             self.gateOffset = gateOffset
@@ -137,12 +142,13 @@ public enum CustomFirmwareJetsamPatcher {
             self.failureOffset = failureOffset
             self.functionOffset = functionOffset
             self.record = record
+            self.restored = restored
             self.rehashes = rehashes
         }
 
-        /// Sites this run put on disk — 1 on a live patch, 0 otherwise.
+        /// Sites this run put on disk.
         public var sitesWritten: Int {
-            verdict == .patched ? 1 : 0
+            verdict == .patched ? [record, restored].compactMap(\.self).count : 0
         }
     }
 
@@ -158,7 +164,7 @@ public enum CustomFirmwareJetsamPatcher {
         fileAt url: URL,
         dryRun: Bool = false,
         reattest: Bool = false,
-        log: ((String) -> Void)? = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+        log: ((String) -> Void)? = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) },
     ) throws -> Outcome {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw PatcherError.fileNotFound(url.path)
@@ -177,7 +183,7 @@ public enum CustomFirmwareJetsamPatcher {
         _ data: inout Data,
         dryRun: Bool = false,
         reattest: Bool = false,
-        log: ((String) -> Void)? = nil
+        log: ((String) -> Void)? = nil,
     ) throws -> Outcome {
         if data.startIndex != 0 {
             data = Data(data)
@@ -193,94 +199,104 @@ public enum CustomFirmwareJetsamPatcher {
         log?(String(format: "    failure block at foff:0x%X", site.failureOffset))
         log?(String(format: "    return block at foff:0x%X", site.returnBlockOffset))
 
-        if site.isAlreadyPatched {
-            log?(String(
-                format: "  [=] already patched at 0x%X: %@ (jetsam panic guard bypass)",
-                site.gateOffset,
-                describe(Data(data[site.gateOffset ..< site.gateOffset + 4]), at: site.gateOffset)
-            ))
-            return Outcome(
-                verdict: .alreadyPatched,
-                gateOffset: site.gateOffset,
-                gateVMA: gateVMA,
-                returnBlockOffset: site.returnBlockOffset,
-                failureOffset: site.failureOffset,
-                functionOffset: site.functionOffset
-            )
-        }
-
-        guard let branch = retarget(data, at: site.gateOffset, to: site.returnBlockOffset) else {
-            throw PatcherError.invalidFormat(
-                String(
-                    format: "launchd jetsam: the guard at 0x%X cannot branch to 0x%X",
-                    site.gateOffset,
-                    site.returnBlockOffset
-                )
-            )
-        }
-
-        let original = Data(data[site.gateOffset ..< site.gateOffset + 4])
-        let record = PatchRecord(
-            patchID: "system-launchd-boot-jetsam_panic_guard_bypass",
-            component: "launchd_jetsam",
-            fileOffset: site.gateOffset,
-            virtualAddress: gateVMA,
-            originalBytes: original,
-            patchedBytes: branch,
-            beforeDisasm: describe(original, at: site.gateOffset),
-            afterDisasm: describe(branch, at: site.gateOffset),
-            description: String(
-                format: "guard 0x%X -> 0x%X (jetsam panic guard bypass)",
-                site.failureOffset,
-                site.returnBlockOffset
-            )
-        )
-
-        log?(String(
-            format: "  %@ at 0x%X: %@ -> %@",
-            dryRun ? "[.] would patch" : "[+] patching",
-            site.gateOffset,
-            record.beforeDisasm,
-            record.afterDisasm
-        ))
-
-        guard !dryRun else {
-            return Outcome(
-                verdict: .wouldPatch,
+        func outcome(
+            _ verdict: Outcome.Verdict,
+            record: PatchRecord? = nil,
+            restored: PatchRecord? = nil,
+            rehashes: [CustomFirmwareSlotRehash] = [],
+        ) -> Outcome {
+            Outcome(
+                verdict: verdict,
                 gateOffset: site.gateOffset,
                 gateVMA: gateVMA,
                 returnBlockOffset: site.returnBlockOffset,
                 failureOffset: site.failureOffset,
                 functionOffset: site.functionOffset,
-                record: record
+                record: record,
+                restored: restored,
+                rehashes: rehashes,
+            )
+        }
+        func edit(at offset: Int, to bytes: Data, _ description: String) -> PatchRecord {
+            let original = Data(data[offset ..< offset + 4])
+            return PatchRecord(
+                patchID: "system-launchd-boot-jetsam_panic_guard_bypass",
+                component: "launchd_jetsam",
+                fileOffset: offset,
+                virtualAddress: image.virtualAddress(ofTextOffset: offset),
+                originalBytes: original,
+                patchedBytes: bytes,
+                beforeDisasm: describe(original, at: offset),
+                afterDisasm: describe(bytes, at: offset),
+                description: description,
             )
         }
 
-        data.replaceSubrange(site.gateOffset ..< site.gateOffset + 4, with: branch)
-        guard Data(data[site.gateOffset ..< site.gateOffset + 4]) == branch else {
+        let restored = site.formerEdit.map {
+            edit(at: $0.offset, to: $0.original, "edit of version 3.4.5 or earlier taken back: overlay entries apply again")
+        }
+        var guarded: PatchRecord?
+        if !site.isAlreadyPatched {
+            guard let branch = retarget(data, at: site.gateOffset, to: site.returnBlockOffset) else {
+                throw PatcherError.invalidFormat(
+                    String(
+                        format: "launchd jetsam: the guard at 0x%X cannot branch to 0x%X",
+                        site.gateOffset,
+                        site.returnBlockOffset,
+                    ),
+                )
+            }
+            guarded = edit(at: site.gateOffset, to: branch, String(
+                format: "guard 0x%X -> 0x%X (jetsam panic guard bypass)", site.failureOffset, site.returnBlockOffset,
+            ))
+        }
+
+        let records = [restored, guarded].compactMap(\.self)
+        guard !records.isEmpty else {
+            log?(String(
+                format: "  [=] already patched at 0x%X: %@ (jetsam panic guard bypass)",
+                site.gateOffset,
+                describe(Data(data[site.gateOffset ..< site.gateOffset + 4]), at: site.gateOffset),
+            ))
+            return outcome(.alreadyPatched)
+        }
+        for record in records {
+            log?(String(
+                format: "  %@ at 0x%X: %@ -> %@ (%@)",
+                dryRun ? "[.] would patch" : "[+] patching",
+                record.fileOffset,
+                record.beforeDisasm,
+                record.afterDisasm,
+                record.description,
+            ))
+        }
+        guard !dryRun else {
+            return outcome(.wouldPatch, record: guarded, restored: restored)
+        }
+
+        var written = data
+        for record in records {
+            written.replaceSubrange(record.fileOffset ..< record.fileOffset + 4, with: record.patchedBytes)
+        }
+        // The finder reads its own result: the guard retargeted, and no earlier
+        // edit left in front of it.
+        let result = try locate(in: Image(data: written))
+        guard result.isAlreadyPatched, result.formerEdit == nil else {
             throw PatcherError.patchVerificationFailed(
-                String(format: "launchd jetsam: post-write verify failed at 0x%X", site.gateOffset)
+                String(format: "launchd jetsam: the result does not read as patched at 0x%X", site.gateOffset),
             )
         }
 
         var rehashes: [CustomFirmwareSlotRehash] = []
         if reattest {
-            rehashes = try CustomFirmwareMachOCodeSignature.reattest(&data, modifiedOffsets: [site.gateOffset])
+            rehashes = try CustomFirmwareMachOCodeSignature.reattest(&written, modifiedOffsets: records.map(\.fileOffset))
             for rehash in rehashes {
                 log?("  [.] re-attest \(rehash)")
             }
         }
+        data = written
 
         log?(String(format: "  [+] Patched at 0x%X: jetsam panic guard bypass", site.gateOffset))
-        return Outcome(
-            verdict: .patched,
-            gateOffset: site.gateOffset,
-            gateVMA: gateVMA,
-            returnBlockOffset: site.returnBlockOffset,
-            failureOffset: site.failureOffset,
-            functionOffset: site.functionOffset,
-            record: record,
-            rehashes: rehashes
-        )
+        return outcome(.patched, record: guarded, restored: restored, rehashes: rehashes)
     }
 }

@@ -13,8 +13,8 @@ import VPhonePatchKit
 
 // MARK: - A synthetic launchd
 
-/// A thin Mach-O with `__text`, `__cstring` and `LC_FUNCTION_STARTS`, assembled
-/// from labels.
+/// A thin Mach-O with `__text`, `__cstring`, one imported function and
+/// `LC_FUNCTION_STARTS`, assembled from labels.
 private struct SyntheticLaunchd {
     typealias Encode = (_ pc: Int, _ labels: [String: Int]) throws -> Data
 
@@ -23,19 +23,37 @@ private struct SyntheticLaunchd {
         case none
         /// arm64e: `pacibsp` and `retab`.
         case returnAddress
-        /// arm64e.x1: `pacnbibsppc` and `retabsppc`.
+        /// arm64e.x1: `pacibsppc` and `retabsppc`.
         case returnAddressAndPC
+    }
+
+    /// How the merge learns that an entry is named "Global".
+    enum Comparison: CaseIterable {
+        /// `strcmp`, 0 for equal names.
+        case strcmp
+        /// launchd's own helper around it, true for equal names.
+        case helper
+
+        func encode(from pc: Int, to target: Int) -> Data? {
+            switch self {
+            case .strcmp: ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: pc, to: target)
+            case .helper: ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 0, bit: 0, from: pc, to: target)
+            }
+        }
     }
 
     static let textAddress: UInt64 = 0x1_0000_0000
     static let textOffset = 0x200
     static let stringsOffset = 0x1000
+    static let stubOffset = 0x2000
+    static let commandsSize = 72 + 3 * 80 + 24 + 80
 
     var words: [Encode] = []
     var labels: [String: Int] = [:]
     var functions: [Int] = []
     var strings = ["Global", CustomFirmwareJetsamPatcher.failureMessage]
     var hasFunctionStarts = true
+    var importedName = "_strcmp"
 
     var pc: Int {
         Self.textOffset + words.count * 4
@@ -90,7 +108,7 @@ private struct SyntheticLaunchd {
         case .none: emit(ARM64.ret)
         case .returnAddress: emit(ARM64.retab)
         case .returnAddressAndPC:
-            // retabsppc <the pacnbibsppc>: imm16 counts words backwards.
+            // retabsppc <the pacibsppc>: imm16 counts words backwards.
             words.append { pc, labels in
                 let start = try #require(labels[name])
                 return ARM64.encodeU32(0x5520_001F | UInt32((pc - start) / 4) << 5)
@@ -134,22 +152,33 @@ private struct SyntheticLaunchd {
         func name(_ value: String) {
             image.append(Data(value.utf8) + Data(repeating: 0, count: 16 - value.utf8.count))
         }
-        func section(_ sectionName: String, offset: Int, size: Int) {
+        func section(_ sectionName: String, offset: Int, size: Int, flags: UInt32 = 0, entrySize: UInt32 = 0) {
             name(sectionName)
             name("__TEXT")
             append64(Self.textAddress + UInt64(offset), UInt64(size))
-            append(UInt32(offset), 0, 0, 0, 0, 0, 0, 0)
+            append(UInt32(offset), 0, 0, 0, flags, 0, entrySize, 0)
         }
-        let segmentSize = 72 + 2 * 80
-        append(0xFEED_FACF, 0x0100_000C, 0, 2, hasFunctionStarts ? 2 : 1, UInt32(segmentSize + 16), 0, 0)
-        append(0x19, UInt32(segmentSize))
+        let commands = hasFunctionStarts ? (count: 4, size: Self.commandsSize + 16) : (count: 3, size: Self.commandsSize)
+        append(0xFEED_FACF, 0x0100_000C, 0, 2, UInt32(commands.count), UInt32(commands.size), 0, 0)
+        append(0x19, 72 + 3 * 80)
         name("__TEXT")
         append64(Self.textAddress, 0x4000, 0, 0x4000)
-        append(5, 5, 2, 0)
+        append(5, 5, 3, 0)
         section("__text", offset: Self.textOffset, size: text.count)
         section("__cstring", offset: Self.stringsOffset, size: cstrings.count)
-        append(0x26, 16, UInt32(startsOffset), UInt32(starts.count))
+        section("__stubs", offset: Self.stubOffset, size: 16, flags: 8, entrySize: 16)
+        let symbolOffset = Self.stubOffset + 0x100
+        let nameOffset = symbolOffset + 0x100
+        let indirectOffset = nameOffset + 0x100
+        append(0x02, 24, UInt32(symbolOffset), 1, UInt32(nameOffset), UInt32(importedName.utf8.count + 2))
+        append(0x0B, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt32(indirectOffset), 1, 0, 0, 0, 0)
+        if hasFunctionStarts {
+            append(0x26, 16, UInt32(startsOffset), UInt32(starts.count))
+        }
         image.append(Data(repeating: 0, count: 0x4000 - image.count))
+        // One undefined external symbol, whose name is at index 1.
+        image.replaceSubrange(symbolOffset ..< symbolOffset + 5, with: [1, 0, 0, 0, 1])
+        image.replaceSubrange(nameOffset + 1 ..< nameOffset + 1 + importedName.utf8.count, with: Data(importedName.utf8))
         image.replaceSubrange(Self.textOffset ..< Self.textOffset + text.count, with: text)
         image.replaceSubrange(Self.stringsOffset ..< Self.stringsOffset + cstrings.count, with: cstrings)
         image.replaceSubrange(startsOffset ..< startsOffset + starts.count, with: starts)
@@ -181,9 +210,11 @@ extension SyntheticLaunchd {
     static func overlay(
         signing: Signing = .returnAddress,
         guard check: Guard = .bitClear,
-        edit: (inout SyntheticLaunchd, _ point: Point) -> Void = { _, _ in }
+        comparison: Comparison = .strcmp,
+        edit: (inout SyntheticLaunchd, _ point: Point) -> Void = { _, _ in },
     ) -> SyntheticLaunchd {
         var image = SyntheticLaunchd()
+        image.labels["strcmp"] = stubOffset
         image.function("neighbour")
         image.prologue(signing)
         image.branch(to: "neighbour return") { ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: $0, to: $1) }
@@ -199,9 +230,9 @@ extension SyntheticLaunchd {
             ARM64Encoder.encodeCompareBranch(nonzero: false, register: 1, from: $0, to: $1, width64: true)
         }
         image.string(0, into: 1)
-        image.branch(to: "helper", ARM64Encoder.encodeBL)
+        image.branch(to: comparison == .strcmp ? "strcmp" : "names are equal", ARM64Encoder.encodeBL)
         image.label("Global")
-        image.branch(to: "return") { ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: $0, to: $1) }
+        image.branch(to: "return", comparison.encode)
         image.label("value")
         image.branch(to: "helper", ARM64Encoder.encodeBL)
         image.label("type")
@@ -223,11 +254,48 @@ extension SyntheticLaunchd {
 
         image.function("helper")
         image.emit(ARM64.ret)
+        image.namesAreEqual()
         edit(&image, .end)
         return image
     }
 
     enum Point { case beforeGuard, afterMerge, beforeFailure, end }
+
+    /// launchd's comparison: true for two nil pointers, false for one, else
+    /// `strcmp(a, b) == 0`.
+    private mutating func namesAreEqual() {
+        function("names are equal")
+        emit(0xAA00_03E8) // mov x8, x0
+        emit(0xAA01_0009) // orr x9, x0, x1
+        emit(0xF100_013F) // cmp x9, #0
+        emit(0x1A9F_17E0) // cset w0, eq
+        for register: UInt32 in [8, 1] {
+            branch(to: "compared") {
+                ARM64Encoder.encodeCompareBranch(nonzero: false, register: register, from: $0, to: $1, width64: true)
+            }
+        }
+        emit(0xA9BF_7BFD) // stp x29, x30, [sp, #-0x10]!
+        emit(0x9100_03FD) // mov x29, sp
+        emit(0xAA08_03E0) // mov x0, x8
+        branch(to: "strcmp", ARM64Encoder.encodeBL)
+        emit(0x7100_001F) // cmp w0, #0
+        label("result")
+        emit(0x1A9F_17E0) // cset w0, eq
+        emit(0xA8C1_7BFD) // ldp x29, x30, [sp], #0x10
+        label("compared")
+        emit(ARM64.ret)
+    }
+
+    /// The edit of version 3.4.5 and earlier: the first conditional branch to
+    /// the return block, the one after the comparison with "Global", without
+    /// its condition.
+    func withFormerEdit(in data: Data, at check: String = "Global") throws -> Data {
+        var data = data
+        let offset = try #require(labels[check])
+        let target = try #require(labels["return"])
+        try data.replaceSubrange(offset ..< offset + 4, with: #require(ARM64Encoder.encodeB(from: offset, to: target)))
+        return data
+    }
 }
 
 // MARK: - The guard
@@ -296,10 +364,85 @@ struct CustomFirmwareJetsamSyntheticTests {
         #expect(data == pristine)
     }
 
+    // MARK: The edit of earlier versions
+
+    /// The result is byte for byte what a pristine file gives, whether the file
+    /// carries the earlier edit alone or with the guard already retargeted.
+    @Test(arguments: SyntheticLaunchd.Comparison.allCases, SyntheticLaunchd.Signing.allCases)
+    private func `the earlier edit is taken back`(
+        comparison: SyntheticLaunchd.Comparison,
+        signing: SyntheticLaunchd.Signing,
+    ) throws {
+        let synthetic = SyntheticLaunchd.overlay(signing: signing, comparison: comparison)
+        let pristine = try synthetic.build()
+        var expected = pristine
+        try CustomFirmwareJetsamPatcher.patch(&expected)
+
+        for start in [pristine, expected] {
+            let former = try synthetic.withFormerEdit(in: start)
+            var dry = former
+            let plan = try CustomFirmwareJetsamPatcher.patch(&dry, dryRun: true)
+            #expect(plan.verdict == .wouldPatch)
+            #expect(dry == former)
+
+            var data = former
+            let outcome = try CustomFirmwareJetsamPatcher.patch(&data)
+            #expect(outcome.verdict == .patched)
+            #expect(outcome.restored?.fileOffset == synthetic.labels["Global"])
+            #expect(outcome.sitesWritten == (start == pristine ? 2 : 1))
+            #expect(data == expected)
+            #expect(try CustomFirmwareJetsamPatcher.patch(&data).verdict == .alreadyPatched)
+        }
+    }
+
+    /// Without proof of the original condition the file is refused, and never
+    /// passes for patched.
+    @Test
+    func `an earlier edit whose condition is unknown is refused`() throws {
+        func refusesFormerEdit(_ reason: String, _ synthetic: SyntheticLaunchd, at check: String = "Global") throws {
+            let pristine = try synthetic.build()
+            try refuses(reason, data: synthetic.withFormerEdit(in: pristine, at: check))
+            var patched = pristine
+            try CustomFirmwareJetsamPatcher.patch(&patched)
+            try refuses(reason, data: synthetic.withFormerEdit(in: patched, at: check))
+        }
+        // Another function than strcmp.
+        for comparison in SyntheticLaunchd.Comparison.allCases {
+            var synthetic = SyntheticLaunchd.overlay(comparison: comparison)
+            synthetic.importedName = "_strcoll"
+            try refusesFormerEdit("cannot be recovered", synthetic)
+        }
+        // A helper that returns true for different names.
+        var inverted = SyntheticLaunchd.overlay(comparison: .helper)
+        let result = try inverted.wordIndex(of: "result")
+        inverted.words[result] = { _, _ in ARM64.encodeU32(0x1A9F_07E0) } // cset w0, ne
+        try refusesFormerEdit("cannot be recovered", inverted)
+        // The same edit of another check, which leaves code nothing leads to.
+        try refusesFormerEdit("not the known one", .overlay(), at: "type")
+    }
+
+    /// A jump to the return block that ends a block of its own is Apple's.
+    @Test
+    func `a jump to the return block is no earlier edit`() throws {
+        let synthetic = SyntheticLaunchd.overlay { image, point in
+            guard point == .beforeGuard else { return }
+            image.branch(to: "guard") { ARM64Encoder.encodeCompareBranch(nonzero: true, register: 3, from: $0, to: $1) }
+            image.branch(to: "return", ARM64Encoder.encodeB)
+        }
+        var data = try synthetic.build()
+        let outcome = try CustomFirmwareJetsamPatcher.patch(&data)
+        #expect(outcome.gateOffset == synthetic.labels["guard"])
+        #expect(outcome.restored == nil)
+        #expect(outcome.sitesWritten == 1)
+    }
+
     // MARK: Refusals
 
     private func refuses(_ reason: String, _ synthetic: SyntheticLaunchd) throws {
-        let pristine = try synthetic.build()
+        try refuses(reason, data: synthetic.build())
+    }
+
+    private func refuses(_ reason: String, data pristine: Data) throws {
         var data = pristine
         let error = #expect(throws: PatcherError.self) { try CustomFirmwareJetsamPatcher.patch(&data) }
         let text = String(describing: error)
@@ -396,8 +539,8 @@ struct CustomFirmwareJetsamSyntheticTests {
     @Test
     func `a truncated function start table yields nothing`() throws {
         var data = try SyntheticLaunchd.overlay().build()
-        #expect(MachOParser.functionStarts(from: data).count == 3)
-        let command = 32 + 72 + 2 * 80
+        #expect(MachOParser.functionStarts(from: data).count == 4)
+        let command = 32 + SyntheticLaunchd.commandsSize
         data.replaceSubrange(command + 8 ..< command + 12, with: ARM64.encodeU32(.max))
         #expect(MachOParser.functionStarts(from: data).isEmpty)
         #expect(MachOParser.functionStarts(from: Data()).isEmpty)
@@ -579,7 +722,7 @@ struct CustomFirmwareJetsamDecodeTests {
             register: 8,
             bit: 1,
             from: 0,
-            to: 8
+            to: 8,
         ))
         let tbzInsn = try #require(disassembler.disassembleOne(tbz, at: 0))
         #expect(tbzInsn.mnemonic == "tbz")

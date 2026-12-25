@@ -13,10 +13,12 @@ Same declarations, `system-launchd-boot-jetsam_panic_guard_bypass` and
 | Effect | launchd passes over every entry of a jetsam overlay | launchd passes over the entries of categories it has not loaded, and applies the others |
 | Function bounds | `pacibsp`, else `0x300` bytes ahead of the message | `LC_FUNCTION_STARTS` |
 
-The former site was wrong on every launchd checked (iPhone, iPhone Duo,
-HomePod and HomeView 27.3.1, Apple TV HD 26.6.1). The guest stayed up, which
-hid it: a Developer disk image or a cryptex brought limits that launchd dropped
-without a word. Method and site table:
+The former site was wrong on every launchd checked (27.3.1 of iPhone, iPhone
+Duo, iPad, Apple Watch, Apple TV 4K, HomePod and HomeView, Apple TV HD 26.6.1,
+iOS 18.4). The guest stayed up, which hid it: a Developer disk image or a
+cryptex brought limits that launchd dropped without a word. A launchd that still
+carries the former edit gets Apple's branch back, or is refused. Method and site
+table:
 [`patch-launchd-jetsam`](../Patches/cfw_patch_launchd_jetsam.md).
 
 The launchd and SystemHook spawn hooks multiply a spawn's jetsam limits as

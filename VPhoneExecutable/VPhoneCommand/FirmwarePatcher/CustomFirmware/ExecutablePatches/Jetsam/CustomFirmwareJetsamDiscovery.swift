@@ -65,10 +65,10 @@ extension CustomFirmwareJetsamPatcher {
             offset >= textOffset && offset < textEnd
         }
 
-        /// VA of a `__TEXT,__text` file offset. `__text` is one contiguous
-        /// mapping, so the two differ by a constant.
+        /// VA of a `__TEXT` file offset. `__TEXT` is one contiguous mapping, so
+        /// the two differ by a constant. A stub can lie ahead of `__text`.
         func virtualAddress(ofTextOffset offset: Int) -> UInt64 {
-            textVMA &+ UInt64(offset - textOffset)
+            textVMA &+ UInt64(bitPattern: Int64(offset - textOffset))
         }
 
         /// The file-backed section containing `offset`, if any.
@@ -102,6 +102,8 @@ extension CustomFirmwareJetsamPatcher {
         let returnBlockOffset: Int
         /// True when nothing in the function reaches the failure block any more.
         let isAlreadyPatched: Bool
+        /// What an earlier version changed in this function, to be put back.
+        let formerEdit: FormerEdit?
     }
 
     /// Find the one branch that leads to the failure message, and the block the
@@ -143,20 +145,22 @@ extension CustomFirmwareJetsamPatcher {
             guard !flow.hasComputedJump, let gate = passes.last else {
                 throw missing(String(format: "no branch reaches the block reporting the category at 0x%X", xref))
             }
-            return Site(
+            return try Site(
                 stringVMA: stringVMA, xrefOffset: xref, functionOffset: bounds.lowerBound, failureOffset: failure,
-                gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: true
+                gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: true,
+                formerEdit: formerEdit(in: flow, returnBlock: returnBlock, before: failure, image: image),
             )
         }
         guard entries.count == 1, let gate = entries.first, gate.isConditional else {
             throw missing(String(
                 format: "expected one conditional branch into the block reporting the category at 0x%X, found %@",
-                xref, entries.count == 1 ? "an unconditional one" : "\(entries.count) branches"
+                xref, entries.count == 1 ? "an unconditional one" : "\(entries.count) branches",
             ))
         }
-        return Site(
+        return try Site(
             stringVMA: stringVMA, xrefOffset: xref, functionOffset: bounds.lowerBound, failureOffset: failure,
-            gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: false
+            gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: false,
+            formerEdit: formerEdit(in: flow, returnBlock: returnBlock, before: failure, image: image),
         )
     }
 
@@ -167,7 +171,16 @@ extension CustomFirmwareJetsamPatcher {
     /// Address of the failure message, which has to be a whole C string and the
     /// only one of its kind.
     static func failureMessageAddress(in image: Image) throws -> UInt64 {
-        let message = Data(failureMessage.utf8) + [0]
+        let addresses = addresses(ofString: failureMessage, in: image)
+        guard addresses.count == 1, let address = addresses.first else {
+            throw missing("\(addresses.count) strings read \"\(failureMessage)\", expected one")
+        }
+        return address
+    }
+
+    /// Addresses at which a whole C string reads `text`.
+    static func addresses(ofString text: String, in image: Image) -> [UInt64] {
+        let message = Data(text.utf8) + [0]
         var addresses: [UInt64] = []
         var from = image.data.startIndex
         while let hit = image.data.range(of: message, in: from ..< image.data.endIndex) {
@@ -177,10 +190,7 @@ extension CustomFirmwareJetsamPatcher {
             guard hit.lowerBound == start || image.data[hit.lowerBound - 1] == 0 else { continue }
             addresses.append(section.address &+ UInt64(hit.lowerBound - start))
         }
-        guard addresses.count == 1, let address = addresses.first else {
-            throw missing("\(addresses.count) strings read \"\(failureMessage)\", expected one")
-        }
-        return address
+        return addresses
     }
 
     /// File offsets of the ADRP in every `ADRP Rd, page` / `ADD Rd, Rd, #off`
@@ -259,6 +269,8 @@ extension CustomFirmwareJetsamPatcher {
         let bounds: Range<Int>
         /// Ascending by offset. Calls are not branches.
         private(set) var branches: [Branch] = []
+        /// Calls, with the file offset of a direct one's function. Ascending.
+        private(set) var calls: [(offset: Int, target: Int?)] = []
         /// Offsets after which control does not continue: returns, unconditional
         /// jumps and traps.
         private(set) var ends: Set<Int> = []
@@ -276,7 +288,9 @@ extension CustomFirmwareJetsamPatcher {
                     if let target = CustomFirmwareJetsamPatcher.branchTarget(insn) {
                         branches.append(Branch(offset: offset, target: target, isConditional: true))
                     }
-                } else if insn.isJump, !insn.isCall {
+                } else if insn.isCall {
+                    calls.append((offset, insn.mnemonic == "bl" ? CustomFirmwareJetsamPatcher.branchTarget(insn) : nil))
+                } else if insn.isJump {
                     ends.insert(offset)
                     if insn.mnemonic == "b", let target = CustomFirmwareJetsamPatcher.branchTarget(insn) {
                         branches.append(Branch(offset: offset, target: target, isConditional: false))
@@ -285,6 +299,11 @@ extension CustomFirmwareJetsamPatcher {
                     }
                 }
             }
+        }
+
+        /// True when a branch leads to `offset`, or control falls into it.
+        func isReached(_ offset: Int) -> Bool {
+            !endsFlow(at: offset - 4) || branches.contains { $0.target == offset }
         }
 
         func endsFlow(at offset: Int) -> Bool {
@@ -372,6 +391,107 @@ extension CustomFirmwareJetsamPatcher {
         return false
     }
 
+    // MARK: - The edit of earlier versions
+
+    /// The branch after the comparison of the entry's name with "Global", which
+    /// versions up to 3.4.5 made unconditional.
+    struct FormerEdit: Equatable {
+        let offset: Int
+        /// The branch as Apple compiled it.
+        let original: Data
+    }
+
+    /// The earlier edit, or nil when the function does not carry it.
+    ///
+    /// It drops every entry before the guard is reached, so a file that has it
+    /// must not pass for patched. The installer keeps the original launchd as a
+    /// backup and starts from it. The edit comes back where that backup was
+    /// itself made from an edited file: a machine whose launchd was edited in
+    /// the restore image, for one.
+    ///
+    /// The original condition is not in the file any more, but it follows from
+    /// the comparison ahead of the branch: `strcmp` returns 0 for equal names,
+    /// and launchd's own helper returns true for them. Anything else throws.
+    private static func formerEdit(
+        in flow: Flow,
+        returnBlock: Int,
+        before failure: Int,
+        image: Image,
+    ) throws -> FormerEdit? {
+        let names = addresses(ofString: "Global", in: image)
+            .flatMap { findADRPADDReferences(to: $0, in: image) }
+            .filter(flow.bounds.contains)
+        var edits: [FormerEdit] = []
+        for jump in flow.branches where !jump.isConditional && jump.target == returnBlock && jump.offset < failure {
+            let call = jump.offset - 4
+            guard let name = names.last(where: { $0 < call }), flow.calls.first(where: { $0.offset > name })?.offset == call
+            else {
+                // A compiler puts nothing after a jump that nothing leads to.
+                guard flow.hasComputedJump || flow.isReached(jump.offset + 4) else {
+                    throw missing(String(
+                        format: "an earlier edit at 0x%X passes over every entry, and it is not the known one; start from the original launchd",
+                        jump.offset,
+                    ))
+                }
+                continue
+            }
+            guard let callee = flow.calls.first(where: { $0.offset == call })?.target,
+                  let original = branchOnEqualNames(callee: callee, from: jump.offset, to: returnBlock, image: image)
+            else {
+                throw missing(String(
+                    format: "VPhone 3.4.5 or earlier changed the branch at 0x%X to pass over every entry, and its condition cannot be recovered; start from the original launchd",
+                    jump.offset,
+                ))
+            }
+            edits.append(FormerEdit(offset: jump.offset, original: original))
+        }
+        guard edits.count <= 1 else {
+            throw missing("\(edits.count) branches pass over every entry; start from the original launchd")
+        }
+        return edits.first
+    }
+
+    /// The branch to `target` that a call of `callee` with two equal names takes.
+    private static func branchOnEqualNames(callee: Int, from offset: Int, to target: Int, image: Image) -> Data? {
+        guard let symbols = MachOSymbolTargets(data: image.data) else { return nil }
+        func isStrcmp(_ offset: Int) -> Bool {
+            symbols.importName(atStub: image.virtualAddress(ofTextOffset: offset)) == "_strcmp"
+        }
+        if isStrcmp(callee) {
+            return ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: offset, to: target)
+        }
+        // launchd's helper: compares the pointers with nil, then returns
+        // `strcmp(a, b) == 0`. The last thing it computes is that result.
+        guard let bounds = image.function(containing: callee), bounds.lowerBound == callee else { return nil }
+        let flow = Flow(bounds: bounds, image: image)
+        guard flow.calls.count == 1, let call = flow.calls.first, let compared = call.target, isStrcmp(compared),
+              let test = disassembler.disassembleOne(in: image.data, at: call.offset + 4), test.mnemonic == "cmp",
+              let tested = test.detail?.operands, tested.count == 2, tested[0].reg == .w(0),
+              tested[1].type == .immediate, tested[1].imm == 0,
+              let set = disassembler.disassembleOne(in: image.data, at: call.offset + 8), set.mnemonic == "cset",
+              set.detail?.operands.first?.reg == .w(0), set.detail?.conditionCode == .eq,
+              onlyReturns(from: call.offset + 12, in: image)
+        else { return nil }
+        return ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 0, bit: 0, from: offset, to: target)
+    }
+
+    /// True when control goes from `offset` to a return without a branch, a call
+    /// or a write to the result.
+    private static func onlyReturns(from offset: Int, in image: Image) -> Bool {
+        for step in 0 ..< returnBlockProbeInstructions {
+            guard image.isInText(offset + step * 4),
+                  let insn = disassembler.disassembleOne(in: image.data, at: offset + step * 4)
+            else { return false }
+            if isReturn(insn) {
+                return true
+            }
+            guard !leavesBlock(insn), !conditionalBranchMnemonics.contains(insn.mnemonic),
+                  insn.detail?.operands.contains(where: { $0.reg == .w(0) || $0.reg == .x(0) }) != true
+            else { return false }
+        }
+        return false
+    }
+
     // MARK: - Replacement
 
     /// The same conditional branch with another destination, from the encoders,
@@ -400,13 +520,13 @@ extension CustomFirmwareJetsamPatcher {
                   let bit = UInt32(exactly: operands[1].imm)
             else { return nil }
             bytes = ARM64Encoder.encodeTestBitBranch(
-                nonzero: insn.mnemonic == "tbnz", register: register.number, bit: bit, from: offset, to: target
+                nonzero: insn.mnemonic == "tbnz", register: register.number, bit: bit, from: offset, to: target,
             )
         case "cbz", "cbnz":
             guard operands.count == 2, let register = register() else { return nil }
             bytes = ARM64Encoder.encodeCompareBranch(
                 nonzero: insn.mnemonic == "cbnz", register: register.number, from: offset, to: target,
-                width64: register.width64
+                width64: register.width64,
             )
         default:
             guard conditionalBranchMnemonics.contains(insn.mnemonic), let condition = detail.conditionCode
