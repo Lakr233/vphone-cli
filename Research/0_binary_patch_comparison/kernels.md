@@ -388,7 +388,7 @@ accepts from the kernelcache that guest boots, and compare them
 | --- | --- |
 | equal | not needed, with the size as the fact |
 | `0x830` and `0x6e0` | the structure is converted, if five setters use the offsets of the table above |
-| below `0x560` and `0x560` | `cfw install` raises the size, as for 26.0 and 18.6.2 before; the restore image only for `0x548` |
+| below `0x560` and `0x560` | `cfw install` raises the size, as for 26.0 and 18.6.2 before; in the restore image it is left out |
 | any other pair | left out: a MISSED line with both sizes, and the run goes on |
 | a size that cannot be read | an ordinary miss, which ends `fw patch` and `cfw install` |
 
@@ -410,19 +410,18 @@ Sizes that systems submit, read from each shared cache:
 | iOS 17.7, 18.1 | `0x508` |
 | iOS 18.2.1, 18.6.2, 18.7.2 | `0x514` |
 | iOS 26.0 | `0x548` |
-| iOS 26.1, 26.2 | `0x560` |
-| iOS 26.3.1, 26.4.2, 26.5.2, 26.6.2, watchOS 26.4 `23T240`, tvOS 26.6.1 `23L781` (Apple TV HD) | `0x588` |
-| iOS 27.0 `24A435`, 27.2 `24B119`, watchOS 27.2 `24S116`, visionOS 27.2.1 `24N124` | `0x6e0` |
-| iOS 27.3 `24C69`, 27.3.1 `24C101`, 27.4 beta `24D5036l`, watchOS 27.3.1 `24S320`, visionOS 27.3.1 `24N340`, tvOS and HomePod 27.3.1 `24K330`, HomeView 27.3 `24V669` and 27.3.1 `24V690` | `0x830` |
+| iOS 26.1, 26.2, 26.2.1, iPadOS 26.1 | `0x560` |
+| iOS 26.3.1, 26.4.2, 26.5.2, 26.6.2, iPadOS 26.6.2, HomePod 26.5, watchOS 26.4 `23T240`, tvOS 26.6.1 `23L781` (Apple TV HD) | `0x588` |
+| iOS 27.0 `24A435`, 27.0.1, 27.2 `24B119`, 27.2.1, iPadOS 27.0.1 and 27.2.1, HomePod 27.0, 27.2 and 27.2.1, watchOS 27.2 `24S116`, visionOS 27.2.1 `24N124` | `0x6e0` |
+| iOS 27.3 `24C69`, 27.3.1 `24C101`, 27.4 beta `24D5036l`, iPadOS 27.3.1, HomePod 27.3, watchOS 27.3.1 `24S320`, visionOS 27.3.1 `24N340`, tvOS and HomePod 27.3.1 `24K330`, HomeView 27.3 `24V669` and 27.3.1 `24V690` | `0x830` |
 
 An Apple TV HD has a plain `arm64` cache and no other; the reader opens it.
 
 **Every offered pairing.** All recommended ones resolve: iOS 18.1 to 18.7.2 on
 their own cloudOS, 26.1 to 26.6.2, watchOS 26.4 and the Apple TV HD are equal;
-18.6.2, 26.0 and 26.0.1 on cloudOS 26.1 are raised to `0x560`; 27.0 to 27.2.1 are
+18.6.2, 26.0 and 26.0.1 on cloudOS 26.1 are raised to `0x560` by `cfw install`; 27.0 to 27.2.1 are
 equal, on cloudOS 26.4 through the kernel patch; 27.3 and later are converted.
-In `minimal` the raise is new, because that preset never resized: see the next
-paragraph. @@ASSUMED@@
+`minimal` never raised a size and still does not: see the next paragraph.
 
 **What a raise submits.** The field offsets of all `_kern_Swap*` setters, from the
 disassembled framework of 18.6.2 `22G100`, 26.0 `23A341` and 26.1 `23B85`, relative
@@ -430,13 +429,13 @@ to the swap at `+0x18` of the connection:
 
 | Swap | Against the `0x560` one of 26.1 |
 | --- | --- |
-| `0x548` (26.0) | Every setter stores at the same offsets. 26.1 adds seven fields at `0x548`, which only `_kern_SwapSecureLayer` writes, and 26.0 has no such function. @@TAIL@@ |
+| `0x548` (26.0) | Every setter stores at the same offsets. 26.1 adds seven fields at `0x548`, which only `_kern_SwapSecureLayer` writes, and 26.0 has no such function. What a raised swap has there is the next field of the 26.0 connection, a pointer that `_kern_GetLayerDefaultSurface` stores at `+0x560`. QuartzCore calls that function (seen in 26.1; the 26.0 cache was not searched), so the kernel may read the pointer as the secure layer |
 | `0x514` (18.6.2) | Same up to `0x35c`. Brightness, its limits, the EDR values and the user adjustment sit one byte lower, ambient light and contrast two, the blit rectangle and the last two flags eighteen |
 
 So a raised 18.6.2 swap shows the right picture and gives the kernel misplaced
 brightness and blit values. `cfw install` has done that since 18.6.2 was
-supported, and it stays. The restore image never did, so there the pair is left
-out (`resizeSources`) and the guest is made as before.
+supported, and it stays. The restore image never did, so there both pairs are
+left out and the guest is made as before.
 
 A cloudOS chosen by hand can give a pair without a known change: 26.0, 26.1, 26.2 or
 18.6.2 on 26.3 and later (`0x588`), 26.3 and later on 26.1 or 26.2 (`0x560`), and any 26.x

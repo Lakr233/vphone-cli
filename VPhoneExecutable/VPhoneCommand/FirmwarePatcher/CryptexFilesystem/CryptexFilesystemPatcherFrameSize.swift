@@ -57,7 +57,7 @@ extension CryptexFilesystemPatcher {
                 let chunks = try DyldSharedCacheChunkSet(directory: cacheDirectory, architecture: architecture)
                 let patch = try DyldSharedCacheIOMFBSwapEndPatcher.patch(
                     chunks: chunks, resolver: DyldSharedCacheSymbolResolver(chunks: chunks),
-                    targetSize: accepted, matchingKernel: true, comparedLayoutsOnly: true, log: nil,
+                    targetSize: accepted, matchingKernel: true, resizing: false, log: nil,
                 )
                 results.append(FrameSizeResult(outcome: patch.outcome, record: try record(of: patch)))
             }

@@ -123,7 +123,8 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
     ///   - matchingKernel: `targetSize` was read from the guest's kernel, so
     ///     the two sizes decide: equal ones need nothing, and a pair without a
     ///     known conversion is left out.
-    ///   - comparedLayoutsOnly: resize only a swap in ``resizeSources``.
+    ///   - resizing: whether a swap may be sent as a longer one. The kernel then
+    ///     reads bytes that the guest never meant for it; see ``resizeTarget``.
     ///   - dryRun: report the site and the rewrite without touching the cache.
     ///   - log: where the per-site lines go. `nil` for silence.
     @discardableResult
@@ -170,7 +171,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
         resolver: DyldSharedCacheSymbolResolver,
         targetSize: UInt32 = defaultTargetSize,
         matchingKernel: Bool = false,
-        comparedLayoutsOnly: Bool = false,
+        resizing: Bool = true,
         dryRun: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheIOMFBSwapEndPatch {
@@ -203,7 +204,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
         let writes: [DyldSharedCacheIOMFBSwapEndConversion.Write]
         let outcome: FirmwareGuestPatchOutcome
         var change = change(sent: originalSize, accepted: targetSize, matchingKernel: matchingKernel)
-        if change == .resize, comparedLayoutsOnly, !resizeSources.contains(originalSize) { change = .unknown }
+        if change == .resize, !resizing { change = .unknown }
         switch change {
         case .nothing:
             try requireNoEarlierAlignment(in: instructions, site: site)
@@ -302,12 +303,6 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
     /// `system-systemhook-exp-ios16_framebuffer` translates it and takes it
     /// under either size.
     static let resizeTarget: UInt32 = 0x560
-
-    /// The swaps whose every field lies where the 0x560 one has it, compared
-    /// setter by setter: that of 26.0 lacks only the secure layer at the end. The
-    /// one of 18.6.2 is packed closer, and brightness and what follows it come
-    /// out one to eighteen bytes off, although the picture is right.
-    static let resizeSources: Set<UInt32> = [0x548]
 
     /// Any pair that is not listed here is unknown: a structure cut or padded to
     /// an unknown layout shows a wrong picture. A size somebody chose by hand

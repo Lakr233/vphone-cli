@@ -156,22 +156,18 @@ struct DyldSharedCacheFrameSizeTests {
     }
 
     /// `cfw install` raises both sizes, and has since those releases came out.
-    /// The restore image never did, so it takes only the one whose fields were
-    /// all compared.
-    @Test
-    func `A restore image is resized only where every field was compared`() throws {
-        try Self.cache(size: 0x548).withDirectory { directory in
-            let result = try CryptexFilesystemPatcher.matchFrameSize(cacheDirectory: directory, accepted: 0x560)
-            #expect(result.outcome == .applied && result.record != nil)
-        }
-        try Self.cache(size: 0x514).withDirectory { directory in
+    /// The restore image never did, and a raised swap has bytes in it that the
+    /// guest did not mean for the kernel.
+    @Test(arguments: [("0x514", 0x514), ("0x548", 0x548)] as [(String, UInt32)])
+    func `A restore image never sends a longer swap than its own`(name: String, size: UInt32) throws {
+        try Self.cache(size: size).withDirectory { directory in
             let before = try Self.contents(directory)
             let result = try CryptexFilesystemPatcher.matchFrameSize(cacheDirectory: directory, accepted: 0x560)
             guard case let .leftOut(leftOut) = result.outcome else {
                 Issue.record("\(result.outcome)")
                 return
             }
-            #expect(leftOut.reason.contains("0x514") && leftOut.reason.contains("0x560") && result.record == nil)
+            #expect(leftOut.reason.contains(name) && leftOut.reason.contains("0x560") && result.record == nil)
             #expect(try Self.contents(directory) == before)
             try #expect(Self.patch(directory, accepted: 0x560).outcome == .applied)
         }
