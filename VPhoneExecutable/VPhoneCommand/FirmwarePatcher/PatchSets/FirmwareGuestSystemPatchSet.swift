@@ -82,14 +82,7 @@ public enum FirmwareGuestSystemPatchSet {
     public static let arm64eX1FsckBootstrap = "system-fsck-boot-arm64e_x1_bootstrap"
     public static let arm64eX1MountBootstrap = "system-mount-boot-arm64e_x1_bootstrap"
     public static let arm64eX1CIBarcode = "system-cibarcode-cfw-arm64e_x1"
-    /// Standalone iOS 27.1 accessibility bundle, not covered by shared-cache lowering.
     public static let arm64eX1HomePopAccessibility = "system-homepopaccessibility-cfw-arm64e_x1"
-    public static let homePopAccessibilityBundlePath =
-        "System/Library/AccessibilityBundles/SpringBoardHomePopAccessibility.axbundle"
-    public static let homePopAccessibilityExecutablePath =
-        homePopAccessibilityBundlePath + "/SpringBoardHomePopAccessibility"
-    public static let ciBarcodeBundlePath = "System/Library/CoreImage/CIBarcode.cifilter"
-    public static let ciBarcodeExecutablePath = ciBarcodeBundlePath + "/CIBarcode"
 
     /// Standalone debugger libraries and their dependencies, outside the shared
     /// cache. Select by the installed binary's X1 instructions, not its OS label.
@@ -121,9 +114,19 @@ public enum FirmwareGuestSystemPatchSet {
         ),
     ]
 
-    /// In-process accessibility plug-ins with standalone X1 images in 27.1.
-    /// HomePop keeps its existing declaration above. A cache-only or ordinary
-    /// arm64e image needs no write; inspect the installed bytes as for debug libraries.
+    /// Core Image filters that apps load from outside the shared cache. An
+    /// application's inherited exception handler is no reliable translator.
+    public static let arm64eX1FilterImages: [(identifier: String, path: String, bundle: String?)] = [
+        (
+            arm64eX1CIBarcode,
+            "System/Library/CoreImage/CIBarcode.cifilter/CIBarcode",
+            "System/Library/CoreImage/CIBarcode.cifilter"
+        ),
+    ]
+
+    /// In-process accessibility plug-ins with standalone images. A cache-only or
+    /// ordinary arm64e image needs no write; inspect the installed bytes as for
+    /// debug libraries.
     public static let arm64eX1AccessibilityImages: [(identifier: String, path: String, bundle: String?)] = [
         ("system-accessibilitysettingspopaccessibility-cfw-arm64e_x1", "AccessibilitySettingsPopAccessibility"),
         ("system-accessibilityuiservicepopaccessibility-cfw-arm64e_x1", "AccessibilityUIServicePopAccessibility"),
@@ -156,6 +159,7 @@ public enum FirmwareGuestSystemPatchSet {
         ("system-swiftuipopaccessibility-cfw-arm64e_x1", "SwiftUIPopAccessibility"),
         ("system-systemstatusuipopaccessibility-cfw-arm64e_x1", "SystemStatusUIPopAccessibility"),
         ("system-uikitpopaccessibility-cfw-arm64e_x1", "UIKitPopAccessibility"),
+        (arm64eX1HomePopAccessibility, "SpringBoardHomePopAccessibility"),
         ("system-votaxuiservicepopaccessibility-cfw-arm64e_x1", "VOTAXUIServicePopAccessibility"),
         ("system-voiceovertouchpopaccessibility-cfw-arm64e_x1", "VoiceOverTouchPopAccessibility"),
         ("system-activity_widget-cfw-arm64e_x1", "activity-widget"),
@@ -176,7 +180,7 @@ public enum FirmwareGuestSystemPatchSet {
     /// Shared by installation and CLI lookup so declared optional images cannot
     /// accidentally keep using the non-strict bootstrap conversion path.
     public static let arm64eX1OptionalImages =
-        arm64eX1DebugImages + arm64eX1AccessibilityImages + arm64eX1ForkingPrograms
+        arm64eX1DebugImages + arm64eX1FilterImages + arm64eX1AccessibilityImages + arm64eX1ForkingPrograms
 
     /// Userspace ARM64E_X1 static lowering patches. On a host that executes
     /// FEAT_PAuth_LR and FEAT_CPA natively (matching `vp_probe_native_x1` in
@@ -190,8 +194,6 @@ public enum FirmwareGuestSystemPatchSet {
         arm64eX1LaunchdBootstrap,
         arm64eX1FsckBootstrap,
         arm64eX1MountBootstrap,
-        arm64eX1CIBarcode,
-        arm64eX1HomePopAccessibility,
     ] + arm64eX1OptionalImages.map(\.identifier))
 
     public static let paravirtGPUIndexOffset = "system-paravirt_gpu-cfw-heap_index_offset"
@@ -263,9 +265,6 @@ public enum FirmwareGuestSystemPatchSet {
     ]
 
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
-    private static let homeViewServices = VPhonePatchApplicability(
-        iOSBase: .oneOf([.release(major: 27, minor: 2), .release(major: 27, minor: 3)]),
-    )
     private static let visionOSDisplayServices = VPhonePatchApplicability(
         iOSBase: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
         cloudOS: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
@@ -372,9 +371,8 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: homeViewEnvironmentService,
                 title: "HomeView distance simulation service",
-                summary: "Enables BreadBoard's native environment simulation service on retail HomeView 27.2 by opening only its internal-install gate. Preserves the service's client entitlement check and global build identity. Experimental, off by default; native near/far runtime validation is pending.",
+                summary: "Enables BreadBoard's native environment simulation service on retail HomeView by opening only its internal-install gate. Preserves the service's client entitlement check and global build identity. Experimental, off by default; native near/far runtime validation is pending.",
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSMigrationProgress,
@@ -492,42 +490,36 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "HomeView guest profile keybag access",
                 summary: "Adds only the native Keybag/UserManager Mach service lookup to userprofilesd's temporary sandbox so its guest-profile request can reach the service on the older research kernel. Preserves authorization checks and original entitlements; reversible from backup.",
                 target: .guestExecutable(path: "/System/Library/PrivateFrameworks/UserProfilesDaemon.framework/Support/userprofilesd"),
-                applicability: homeViewServices,
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewDisplayLookups,
                 title: "HomeView shell display access",
-                summary: "Adds backboard/frontboard and Metal compiler lookups to BreadBoard, plus IconServices on 27.3. Preserves its existing entitlements and keeps an executable backup for deselection.",
+                summary: "Adds backboard/frontboard, Metal compiler and IconServices lookups to BreadBoard. Preserves its existing entitlements and keeps an executable backup for deselection.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: homeViewServices,
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewNetwork,
                 title: "HomeView wired connectivity",
                 summary: "Lets BreadBoard observe the VM's network path when there is no Wi-Fi radio. The indicator follows connection changes.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewWidgetFallback,
                 title: "HomeView widget fallback",
                 summary: "Uses the single-widget layout and a local Calendar Month tile on the guest app grid.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewHomeGesture,
                 title: "HomeView app dismissal",
                 summary: "Routes bottom-edge swipes to HomeView’s app dismissal gesture while an app is in the foreground.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewCampoDisplay,
                 title: "HomeView Siri display access",
-                summary: "Lets the Siri AI app initialize its display using Campo’s backboard and frontboard services on HomeView 27.3.",
+                summary: "Lets the Siri AI app initialize its display using Campo’s backboard and frontboard services on HomeView.",
                 target: .guestExecutable(path: "/Applications/Siri AI.app/Siri AI"),
-                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewSetupBypass,
@@ -581,30 +573,26 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: tvLegacySetup,
                 title: "Legacy TV setup (research)",
-                summary: "Research fallback: selects the legacy TVSetup app in tvOS 27.2 by disabling TVSetupV2 and TVSetupV2HW. Off in every preset; disabling restores the original flags and the new Setup flow.",
+                summary: "Research fallback: selects the legacy TVSetup app, where the userland still has it, by disabling TVSetupV2 and TVSetupV2HW. Off in every preset; disabling restores the original flags and the new Setup flow.",
                 target: .guestFile(path: "/" + CustomFirmwareTVSetup.relativePath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: tvLocalActivation,
                 title: "TV local activation",
-                summary: "Uses mobileactivationd’s existing local activation path for the tvOS 27.2 research guest, allowing the native Setup assistant to proceed without an Apple activation record.",
+                summary: "Uses mobileactivationd’s existing local activation path for the tvOS research guest, allowing the native Setup assistant to proceed without an Apple activation record.",
                 target: .guestExecutable(path: "/usr/libexec/mobileactivationd"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: tvSetupFocus,
                 title: "TV setup button focus",
-                summary: "Uses native TV button-focus policy in the new tvOS 27.2 Setup window, so Consumer Select works without indirect-touch activity, including after idle. Preserves explicit focus overrides, eligibility and all Setup readiness checks.",
+                summary: "Uses native TV button-focus policy in the new tvOS Setup window, so Consumer Select works without indirect-touch activity, including after idle. Preserves explicit focus overrides, eligibility and all Setup readiness checks.",
                 target: .guestExecutable(path: "/Applications/Setup.app/Setup"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: tvSetupDisplayLookup,
                 title: "TV setup display connection",
-                summary: "Lets tvOS 27.2 SetupBackground look up PineBoardServices on the cloudOS kernel. Without this one sandbox exception, its display-state request times out and setup stays black.",
+                summary: "Lets SetupBackground look up PineBoardServices on the cloudOS kernel. Without this one sandbox exception, its display-state request times out and setup stays black.",
                 target: .guestEntitlements(path: "/Applications/SetupBackground.app/SetupBackground"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
             ),
             VPhonePatchDeclaration(
                 identifier: tvOTAUserland,
@@ -793,17 +781,15 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: settingsRootRows,
                 title: "Hide selected Settings root rows",
-                summary: "Hides Apple Account, Game Center, iCloud and Wallet on reviewed 24A435 Preferences. Does not hide Indexing or Software Update. Other binary revisions are refused.",
+                summary: "Hides Apple Account, Game Center, iCloud and Wallet in Preferences. Does not hide Indexing or Software Update. A Preferences in which one of these rows is not found is left unchanged.",
                 target: .guestExecutable(path: "/Applications/Preferences.app/Preferences"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 0)),
             ),
 
             VPhonePatchDeclaration(
                 identifier: settingsSoftwareUpdate,
                 title: "Hide Software Update in Settings",
-                summary: "Hides the General Software Update row in reviewed 24A435 GeneralSettingsUI. Uses cache-page re-attestation and the normal undo log; other image UUIDs are refused.",
+                summary: "Hides the General Software Update row in GeneralSettingsUI. Uses cache-page re-attestation and the normal undo log.",
                 target: .dyldSharedCache,
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 0)),
             ),
 
             // MARK: System Daemons
@@ -854,27 +840,6 @@ public enum FirmwareGuestSystemPatchSet {
                 target: .guestExecutable(path: "/sbin/mount"),
                 applicability: ios27,
                 bootEssential: true,
-            ),
-            VPhonePatchDeclaration(
-                identifier: arm64eX1HomePopAccessibility,
-                title: "ARM64E_X1 HomePop accessibility",
-                summary: """
-                Lowers the standalone HomePop accessibility plug-in before UIKit loads it. \
-                Its X1 instructions are outside the shared cache and can fault in app processes.
-                """,
-                target: .guestExecutable(path: "/" + homePopAccessibilityExecutablePath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 1)),
-            ),
-            VPhonePatchDeclaration(
-                identifier: arm64eX1CIBarcode,
-                title: "ARM64E_X1 barcode filters",
-                summary: """
-                Lowers the standalone CIBarcode plug-in before apps load its barcode filters. \
-                This image is outside the shared cache, so whole-cache lowering cannot prevent \
-                its remaining X1 instruction faults.
-                """,
-                target: .guestExecutable(path: "/" + ciBarcodeExecutablePath),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 1)),
             ),
 
             VPhonePatchDeclaration(
@@ -1483,6 +1448,13 @@ public enum FirmwareGuestSystemPatchSet {
                 identifier: image.identifier,
                 title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
                 summary: "Lowers unsupported X1 instructions in this standalone debug library before a debugger can intercept their faults. Missing images and images needing no conversion keep their original bytes and signature.",
+                target: .guestFile(path: "/" + image.path),
+            )
+        } + arm64eX1FilterImages.map { image in
+            VPhonePatchDeclaration(
+                identifier: image.identifier,
+                title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
+                summary: "Lowers unsupported X1 instructions in this standalone Core Image plug-in before apps load its filters. Missing images and images needing no conversion keep their original bytes and signature.",
                 target: .guestFile(path: "/" + image.path),
             )
         } + arm64eX1AccessibilityImages.map { image in

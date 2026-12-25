@@ -11,7 +11,7 @@ import CryptoKit
 import Foundation
 
 struct SyntheticDyldCache {
-    struct Image {
+    struct Image: Sendable {
         var installName: String
         /// C strings, one after the other.
         var strings: [String] = []
@@ -20,6 +20,8 @@ struct SyntheticDyldCache {
         /// Declares a `__TEXT` segment whose `__text` starts at the first
         /// function, so the header is followed by padding, as in Apple's images.
         var hasTextSegment = false
+        /// The whole image, header included, for its address. Replaces the above.
+        var contents: (@Sendable (UInt64) throws -> Data)?
     }
 
     /// SHARED_REGION_BASE_ARM64, where the real cache also starts.
@@ -34,6 +36,8 @@ struct SyntheticDyldCache {
     var images: [Image]
     /// C strings of the first page, which belongs to no image.
     var strayStrings: [String] = []
+    /// The suffix of the chunk's name.
+    var architecture = "arm64e"
 
     /// Where the `index`th function of an image would start if every function
     /// took 0x100 bytes, which is also how they are laid out.
@@ -51,7 +55,7 @@ struct SyntheticDyldCache {
         return try body(directory)
     }
 
-    private func write(to directory: URL) throws {
+    func write(to directory: URL) throws {
         let size = Self.pageSize + images.count * Self.imageSize
         var bytes = Data(count: size)
         func put(_ data: Data, at offset: Int) {
@@ -91,6 +95,11 @@ struct SyntheticDyldCache {
             let path = Self.cStrings([image.installName])
             put(path, at: pathOffset)
             pathOffset += path.count
+            if let contents = image.contents {
+                try put(contents(Self.base + UInt64(offset)), at: offset)
+                entries += Self.little(UInt64(offset)) + Self.little(UInt32(symbols.count)) + Self.little(UInt32(0))
+                continue
+            }
 
             let nameSize = (path.count + 7) & ~7
             put(Self.little(UInt32(0xFEED_FACF)), at: offset)
@@ -120,9 +129,9 @@ struct SyntheticDyldCache {
 
         let signature = Self.signature(of: bytes)
         put64(UInt64(signature.count), at: 0x30) // codeSignatureSize
-        try (bytes + Self.signature(of: bytes)).write(to: directory.appendingPathComponent(Self.chunkName))
+        try (bytes + Self.signature(of: bytes)).write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture)"))
         try Self.symbolFile(symbols, entries: entries)
-            .write(to: directory.appendingPathComponent(Self.chunkName + ".symbols"))
+            .write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture).symbols"))
     }
 
     /// LC_SEGMENT_64 for `__TEXT` with the one section `__text`.

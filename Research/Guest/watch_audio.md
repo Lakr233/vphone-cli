@@ -265,9 +265,9 @@ Not established here:
   that budget failure; direct AVAudioPlayer ringtone playback does not exercise
   it, and the system sounds that do work (the charging chime and ringtones)
   take a path that needs no media budget. The payload now applies the budget
-  patch on watchOS 26.4 (`patchWatchAudioBudget`, which NOPs the
+  patch (`patchWatchAudioBudget`, which NOPs the
   `CMSMDeviceState_UpdateDeviceClass` token-mismatch branch so MediaExperience
-  takes its virtual-device budget exit) and skips it on every other version;
+  takes its virtual-device budget exit) on any release where it finds that branch;
   its runtime effect on Playback media is confirmed on a 26.4 restore (see the
   budget runtime check, audible to the owner).
 - Long-duration clock accuracy, every session category, watch microphone
@@ -290,7 +290,7 @@ on watchOS 26.4; this is not a claim about every model or release.
 | Device identity | `PuffinOutput`; input retains a virtual UID | Same, restricted to the supported watch model |
 | Processing mode | Driver implements the native `mode/glob/0` property required by B238 routing | No additional mode property; the watch route has not required it |
 | Physical rate | Output restricted to 48 kHz to avoid native DSP buffer overruns; 44.1 kHz sources are converted | Keeps the existing alternate-rate support; the observed watch speaker route is 44.1 kHz, mono |
-| Apple audio code | Native product route; iPhone VirtualAudio instruction/tuning fixes disabled | Native product route; generic DSP speaker chain, three VirtualAudio routing-gate bypasses, and the MediaExperience device-class budget patch on watchOS 26.4 |
+| Apple audio code | Native product route; iPhone VirtualAudio instruction/tuning fixes disabled | Native product route; generic DSP speaker chain, three VirtualAudio routing-gate bypasses, and the MediaExperience device-class budget patch |
 | Global identity | Original VM MobileGestalt token retained | Same; only VirtualAudio's product preference changes |
 | Playback evidence | Ordinary AVAudioPlayer playback of 48/44.1 kHz sources, repeated cold boots, nonzero host PCM and listening confirmation | Native-product initialization and audible system sounds/ringtones reported; local-speaker Playback sessions need the MediaExperience budget patch, which the payload now applies on watchOS 26.4, its runtime effect confirmed on a 26.4 restore (audible to the owner) |
 | Coverage limits | Microphone, Siri, AirPlay and long-duration timing not validated | Microphone and long-duration timing not validated; an earlier AirPlay output was observed, but lifetime is untested; a 2026-10-31 fresh restore of the shipped payload produced audible system sounds (charging, ringtone) |

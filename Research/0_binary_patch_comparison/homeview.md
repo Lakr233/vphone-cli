@@ -2,14 +2,24 @@
 
 # HomeView
 
+## HomeView patches look at the guest (2026-12-25)
+
+They named 27.2 and 27.3, most of them also cloudOS 26.4, so HomeView 27.4 or another
+cloudOS would have lost them. Now:
+
+| Patch | What decides |
+| --- | --- |
+| `system-breadboard-exp-mach_lookup`, `system-userprofilesd-exp-keybag_lookup`, `system-campo-exp-homeview_display` | The program's own entitlements. The lookups that are missing are added; a program that has them all is left alone and recorded as not applicable. There is one list for BreadBoard, with `com.apple.iconservices`, which 27.2 does not need but may have |
+| `system-campo-exp-homeview_display` | The app is found by its bundle identifier, `com.apple.campo`, not by the name "Siri AI". A guest without it has nothing to patch |
+| `system-breadboard-exp-wired_network`, `…-widget_fallback`, `…-home_gesture` | The class and selector names that each part of the library hooks, looked up in the shared cache. One part that does not fit is a miss and leaves the others alone |
+| `dyld-exp-homeview_environment_service` | The service, its client entitlement check and both of its rejection paths. A cache without BreadBoardServices' environment service needs nothing. Still off in every preset |
+
 ## HomeView 27.3 (24V669, 2026-12-14)
 
 The native J490/J491 IPSW
 supplies its own System volume. The recorded plan marks
 `system-tv-exp-ota_userland` inapplicable for that restore. HomeView
-27.2 still requires it over Apple TV HD. The existing BreadBoard and
-userprofilesd lookup declarations cover 27.2 and 27.3. Native setup stays
-on by default and distance simulation remains limited to 27.2.
+27.2 still requires it over Apple TV HD. Native setup stays on by default and distance simulation off.
 The HomeView preset pairs `dyld-exp-homeview_swapend` with
 `dyld-boot-iomfb_force_kern` on 27.3 / cloudOS 26.4. In the existing
 method-5 call, align the input to connection +0x58 and pass 0x6e0
@@ -17,6 +27,7 @@ bytes. A size-only change from 0x830 lost every swap with a zero ID.
 Both edits share one undo group. The kernel and other presets keep
 their previous display behavior. Since 2026-12-23 the whole structure is
 converted instead; see [iOS 27.3 swap layout](kernels.md#ios-273-swap-layout-2026-12-23).
+Since 2026-12-25 no release is named: the two sizes decide, also for 27.2.
 On 24V669 `system-breadboard-exp-mach_lookup` also admits the
 `com.apple.iconservices` endpoint. Without it the grid shows generic
 icons and BreadBoard reports Cocoa error 4099. The separate
@@ -36,7 +47,7 @@ See [HomeView firmware sources](../Firmware/homeview_bringup/results.md#firmware
 ## HomeView distance simulation (2026-10-30, runtime validation pending)
 
 `dyld-exp-homeview_environment_service` opens only BreadBoardServices'
-environment-service internal-install branch on the reviewed 27.2 userland.
+environment-service internal-install branch, reviewed on the 27.2 userland.
 The preceding client entitlement check remains intact; no global internal
 build identity is changed. The reveal follows the native Platform getter's
 call and validates the service's separate rejection paths with Capstone.
@@ -67,7 +78,7 @@ BreadBoard's relevant client entitlements reproduces it. Userprofilesd's
 donor sandbox lacks that lookup. New `system-userprofilesd-exp-keybag_lookup`
 adds exactly that one exception to userprofilesd, preserving the native
 profile/persona APIs and authorizations; it never fabricates a profile.
-Selected only in `homeview`, gated to 27.2, reversible from executable backup.
+Selected only in `homeview`, reversible from executable backup.
 Native setup bypass verification passed independently (`NeedsSetup=false`,
 `CompletedInitialRun=true`, with `SetupDone` untouched). Validated on the
 clean HomeView VM: native guest-profile retrieval succeeds, BreadBoard
@@ -84,7 +95,7 @@ assertion, before drawing its UI. Its donor entitlements use
 backboard HID/render lookups already repaired for Campo on the 26.4 kernel.
 New `system-breadboard-exp-mach_lookup` reuses that scoped exception merger,
 preserves the rest of BreadBoard's entitlements, and keeps an executable
-backup for deselection. On only in `homeview`, gated to 27.2; native setup
+backup for deselection. On only in `homeview`; native setup
 still stays on. Validated: the display-service assertion is gone. Native
 startup also needs the userprofilesd lookup repair above. No new kernel or
 instruction patch.

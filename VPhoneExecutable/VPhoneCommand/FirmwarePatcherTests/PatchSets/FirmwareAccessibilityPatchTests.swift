@@ -7,7 +7,7 @@ import VPhonePatchKit
 struct FirmwareAccessibilityPatchTests {
     @Test func `the in-process plug-in inventory covers UIKit and SwiftUI without duplicate targets`() throws {
         let images = FirmwareGuestSystemPatchSet.arm64eX1AccessibilityImages
-        #expect(images.count == 35)
+        #expect(images.count == 36)
         for name in ["UIKitPopAccessibility", "SwiftUIPopAccessibility", "AccessibilityUtilitiesPopAccessibility"] {
             let image = try #require(images.first { ($0.path as NSString).lastPathComponent == name })
             let bundle = "System/Library/AccessibilityBundles/\(name).axbundle"
@@ -15,13 +15,16 @@ struct FirmwareAccessibilityPatchTests {
             #expect(image.path == bundle + "/" + name)
             #expect(image.identifier == "system-\(name.lowercased())-cfw-arm64e_x1")
         }
+        // Its patch had this identifier before it joined the others.
+        let homePop = try #require(images.first { $0.identifier == FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility })
+        #expect(homePop.path.hasSuffix("/SpringBoardHomePopAccessibility"))
         let all = FirmwareGuestSystemPatchSet.arm64eX1OptionalImages
-        #expect(all.count == images.count + FirmwareGuestSystemPatchSet.arm64eX1DebugImages.count
+        #expect(all.count == images.count + FirmwareGuestSystemPatchSet.arm64eX1FilterImages.count
+            + FirmwareGuestSystemPatchSet.arm64eX1DebugImages.count
             + FirmwareGuestSystemPatchSet.arm64eX1ForkingPrograms.count)
         #expect(Set(all.map(\.identifier)).count == all.count)
         #expect(Set(all.map(\.path)).count == all.count)
         #expect(Set(all.map { ($0.path as NSString).lastPathComponent }).count == all.count)
-        #expect(!all.contains { $0.path == FirmwareGuestSystemPatchSet.homePopAccessibilityExecutablePath })
         #expect(Set(all.map(\.identifier)).isSubset(of: FirmwarePatchSetCatalog.tvOSBlockedPatches))
     }
 

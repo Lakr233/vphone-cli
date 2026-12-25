@@ -84,13 +84,15 @@ public extension FirmwareGuestPatchResolution {
     }
 
     /// The program each of these patches changes, by its path on the System
-    /// volume. Not every system that passes the version gate has it.
+    /// volume. Not every system has it.
     static let optionalPrograms: [String: String] = {
         let virtualAudio = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
         return [
             "system-campo-cfw-entitlements": "Applications/Campo.app/Campo",
             "system-debugserver-cfw-install": CustomFirmwareDebugserver.guestPath,
+            FirmwareGuestSystemPatchSet.settingsRootRows: "Applications/Preferences.app/Preferences",
             FirmwareGuestSystemPatchSet.tvSetupDisplayLookup: "Applications/SetupBackground.app/SetupBackground",
+            FirmwareGuestSystemPatchSet.tvSetupFocus: "Applications/Setup.app/Setup",
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerRouteThrows: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioMuteSetThrow: virtualAudio,
             FirmwareGuestSystemPatchSet.virtualAudioSpeakerProtectionGate: virtualAudio,
@@ -126,12 +128,18 @@ public extension FirmwareGuestPatchResolution {
     /// nor covered by a fact that says the guest does not need them.
     static func missedPatches(
         enabled: Set<String>, live: Set<String>, notApplicable: Set<String>, reasons: [String: String],
+        leftOut: [String: FirmwarePatchLeftOut] = [:],
     ) -> [FirmwarePatchMiss] {
         FirmwarePatchSetCatalog.allDeclarations
             .filter {
                 !$0.target.isBootChain && enabled.contains($0.identifier)
                     && !live.contains($0.identifier) && !notApplicable.contains($0.identifier)
             }
-            .map { FirmwarePatchMiss($0, reason: reasons[$0.identifier] ?? "no step of this install applied it") }
+            .map { declaration in
+                // A step that failed is a fault, whatever an earlier one read.
+                if let reason = reasons[declaration.identifier] { return FirmwarePatchMiss(declaration, reason: reason) }
+                if let leftOut = leftOut[declaration.identifier] { return FirmwarePatchMiss(declaration, leftOut: leftOut) }
+                return FirmwarePatchMiss(declaration, reason: "no step of this install applied it")
+            }
     }
 }
