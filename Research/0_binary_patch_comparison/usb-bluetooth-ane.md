@@ -173,6 +173,14 @@ choices named above and two `hardwareAcceleration` arguments of the pixel
 buffer code. CoreRecognition, VisionKitCore and InputToolKit ask
 `deviceHasAppleNeuralEngine` alone.
 
+**Not repaired by this patch.** `VNClassifyImageRequest` and
+`VNGenerateImageFeaturePrintRequest` failed in a 27.3.1 guest before this change,
+with "Loading espresso Network [espresso error: -2]", an input/output error, and
+nothing here changes what they load. The likely cause is of the same kind: Vision
+and VisionCore ship networks such as `SCL_v0.3.1_…` and `MRC5heads_…` with an
+`H17.espresso.hwx` for the Neural Engine and no `.espresso.weights`. Which file
+the request fails to open was not traced.
+
 **Existing guests.** The undo log of an earlier version holds a record of the
 `tbz`. Such a record marks the earlier implementation as outdated, so an
 environment update reverts it and applies this one.
