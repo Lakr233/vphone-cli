@@ -463,7 +463,7 @@ answer of a call into a register, then `tbz` on bit 0 of that register over a
 `mov w<n>, #-12783`, where the called function returns whether something it
 counted is not zero. The branch becomes an unconditional one to the same target.
 Exactly one site may fit; none or several leave CMCapture as it is, and
-`vphone-vcam.log` says `clock check: MISSING` with the reason. On success it has
+`vcamcaptured.log` says `clock check: MISSING` with the reason. On success it has
 the unslid addresses of the branch and of the method.
 
 | CMCapture of | Branch | Before | After | `requiresMasterClock`, by the cache's symbols |
@@ -499,6 +499,19 @@ returned an `int` and now return `nil`. The device also overrides
 `getPropertyIfSupported:error:`, which it had not. `make test-vcam-overrides`
 covers each case.
 
-Offline runs show the sites only. Preview, still, video and a front/back switch
-have to be checked in a running guest, since other functions of CMCapture get
-their errors back.
+### In a running guest
+
+iPhone17,3 with iOS 27.3.1 on cloudOS 27.2, the host streaming a test pattern to
+both sides:
+
+- `vcamcaptured.log`: `clock check: branch 0x1b0dcbee8 after requiresMasterClock
+  0x1b134fc00: always taken`;
+- Camera.app: preview, a photo with each side, the switch between the sides, and
+  a movie of 8.29 s (H.264, 30 fps) with 8.25 s of sound;
+- an app with `AVCaptureVideoDataOutput`: back, front and back again for 6 s
+  each, 180 or 181 frames at 30.0 fps, timestamps only increasing;
+- `cameracaptured` kept its process and left no crash report.
+
+These sessions never made the synthetic device or stream, so the overrides above
+are covered by their test alone. Not run in a guest: 26.6.2 and 27.2.
+
