@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/owngoal-dev/icli.git",
       "state" : {
-        "revision" : "e467ad665fa7724b50ba2cd792657ca230495c92",
+        "revision" : "72f842d26860d82f76290103ccd11ef7c48aa057",
         "version" : "1.2.0"
       }
     },
