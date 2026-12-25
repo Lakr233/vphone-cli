@@ -1,6 +1,5 @@
-import AppKit
+import Foundation
 import Observation
-import VPhoneCoreKit
 
 /// Looks for a newer Launchpad on GitHub when the user asks for it, and only
 /// then, and replaces this copy with it when the user agrees.
@@ -131,11 +130,7 @@ final class VPhoneLaunchpadUpdater {
             installation.error = VPhoneLaunchpadError(actionFailure: error)
             return
         }
-        // Quitting may wait for work on the main queue, which stands still
-        // for as long as this task is on it.
-        RunLoop.main.perform(inModes: [.common]) {
-            MainActor.assumeIsolated { NSApp.terminate(nil) }
-        }
+        VPhoneLaunchpadRelaunch.quit()
     }
 
     private static var busy: VPhoneLaunchpadError {
@@ -151,22 +146,11 @@ final class VPhoneLaunchpadUpdater {
         installer.clearLeftovers()
     }
 
-    /// Called as Launchpad quits. A process of its own waits for that and
-    /// opens the new copy: two at once would share the machines.
+    /// Called as Launchpad quits.
     func openNewCopy() {
-        guard isReplaced else {
-            return
+        if isReplaced {
+            VPhoneLaunchpadRelaunch.open(installer.app)
         }
-        let script = """
-        while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done
-        for delay in 0.3 1 1; do /bin/sleep $delay; /usr/bin/open "$2" && exit; done
-        """
-        _ = try? VPhoneDetachedProcess.spawn(
-            executable: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", script, "sh", "\(getpid())", installer.app.path],
-            logFile: URL(fileURLWithPath: "/dev/null"),
-            disclaim: true,
-        )
     }
 
     // MARK: - Preview
