@@ -320,7 +320,7 @@ enum CoreMethod: String, GuestMethod {
                                           .optional("key", .string),
                                           .optional("type", .string),
                                           .required("user", .string),
-                                          .optional("value", .any).open(),
+                                          .optional("value", .any).open().nullable(),
                                           .optional("values", .object).open()])
         case .settingsSet:
             MethodSpec(.required("domain", .string, "Preferences domain, for example com.apple.springboard"),
@@ -335,7 +335,7 @@ enum CoreMethod: String, GuestMethod {
                            .optional("notified", .string),
                            .optional("type", .string),
                            .required("user", .string),
-                           .optional("value", .any).open(),
+                           .optional("value", .any).open().nullable(),
                            .optional("values", .object).open()])
         case .settingsDelete: MethodSpec(.required("domain", .string, "Preferences domain"),
                                          .required("key", .string, "Preference key to delete"),

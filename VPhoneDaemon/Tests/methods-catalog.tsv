@@ -145,8 +145,8 @@ motion.magnetometer.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	en
 network.capture	never	seconds:number,interface:string,filter:string	-	bytes:integer?,error:string~,file_bytes:integer,filter:string?,interface:string?,link_type:string?,packets:integer?,path:string?,seconds:number,summary:array?	excluded:captures for a time window
 network.hostname.get	never	-	-	local_host_name:string:null,managed:boolean	read
 network.hostname.set	never	local_host_name:string	-	changed:boolean,local_host_name:string:null,managed:boolean	mutating
-network.ipv4.get	never	interface:string	-	address:any?,dns:array,interface:string,managed:boolean,method:string,router:string?,service:string,subnet_mask:any?	read
-network.ipv4.set	never	interface:string,method:string!,address:string,subnet_mask:string,router:string,dns:array	-	address:any?,changed:boolean,dns:array,interface:string,managed:boolean,method:string,router:string?,service:string,subnet_mask:any?	mutating
+network.ipv4.get	never	interface:string	-	address:string?,dns:array,interface:string,managed:boolean,method:string,router:string?,service:string,subnet_mask:string?	read
+network.ipv4.set	never	interface:string,method:string!,address:string,subnet_mask:string,router:string,dns:array	-	address:string?,changed:boolean,dns:array,interface:string,managed:boolean,method:string,router:string?,service:string,subnet_mask:string?	mutating
 network.resolve	never	host:string!,port:integer,family:string,first_only:boolean,timeout_ms:number	-	addresses:array?,elapsed_ms:integer,error:string?,host:string,message:string?,status:string?	excluded:needs params
 network.static_names.get	never	-	-	entries:array	read
 network.static_names.set	never	entries:array	-	changed:boolean,entries:array	mutating
@@ -192,8 +192,8 @@ services.status	never	label:string!	-	domains:array,enabled:boolean,label:string
 services.stop	always	label:string!	stop `<label>`	accepted:boolean,action:string,domain:string?,label:string,launchd_status:integer,message:string,pid:integer?,unchanged:boolean	mutating
 services.unload	always	paths:array!,override:boolean	unload services	errors:object*,loaded:boolean,patched:array?,paths:array,services:array,unchanged:boolean?,verified:boolean	mutating
 settings.delete	never	domain:string!,key:string!	-	domain:string,exists:boolean,key:string,notified:string?,removed:boolean,user:string	mutating
-settings.get	never	domain:string!,key:string	-	count:integer?,domain:string,exists:boolean?,key:string?,type:string?,user:string,value:any?*,values:object?*	excluded:needs params
-settings.set	never	domain:string!,key:string!,value:any!,type:string	-	count:integer?,domain:string,exists:boolean?,key:string?,notified:string?,type:string?,user:string,value:any?*,values:object?*	mutating
+settings.get	never	domain:string!,key:string	-	count:integer?,domain:string,exists:boolean?,key:string?,type:string?,user:string,value:any:null?*,values:object?*	excluded:needs params
+settings.set	never	domain:string!,key:string!,value:any!,type:string	-	count:integer?,domain:string,exists:boolean?,key:string?,notified:string?,type:string?,user:string,value:any:null?*,values:object?*	mutating
 setup.settle	never	timeout_ms:number,poll_ms:number,stable_polls:number	-	elapsed_ms:number,elapsed_s:number,poll_ms:number,poll_s:number,polls:integer,reasons:array,settled:boolean,signals:object,stable_polls:integer,timeout_ms:number,timeout_s:number	excluded:waits for Setup Assistant to settle
 setup.skip	always	-	skip Setup Assistant	current_version:integer:null,data_migration_done:boolean:null,pending:boolean,pid:integer,respring:object,running:boolean,setup_done:boolean,setup_version:integer:null	mutating
 setup.status	never	-	-	current_version:integer:null,data_migration_done:boolean:null,pending:boolean,pid:integer,running:boolean,setup_done:boolean,setup_version:integer:null	read
@@ -207,7 +207,7 @@ time.timezone	never	identifier:string,automatic:boolean	-	automatic:boolean:null
 udid.clear	never	-	-	path:string:null,restarted_pids:array,udid:null,usb_reenumerated:boolean,usb_serial:string	mutating
 udid.get	never	-	-	path:string:null,udid:string:null	read
 udid.set	never	udid:string!	-	path:string:null,restarted_pids:array,udid:string:null,usb_reenumerated:boolean,usb_serial:string	mutating
-ui.describe	never	-	-	context_changed:boolean,elements:object?,frontmost:object,ocr:object?,screen:object,screenshot:object	read
+ui.describe	never	-	-	context_changed:boolean,elements:object,frontmost:object,ocr:object,screen:object,screenshot:object	read
 ui.element.activate	never	text:string,identifier:string,role:string,match:string,index:integer,path:array,action:string	-	action:string,activated:boolean,label:string,pid:integer,role:string	mutating
 ui.element.attributes	never	text:string,identifier:string,role:string,match:string,index:integer,path:array	-	enabled:boolean,focused:boolean,frame:object,identifier:string,label:string,path:array,pid:integer,role:string,value:string	read
 ui.element.focus	never	text:string,identifier:string,role:string,match:string,index:integer,path:array	-	focused:boolean,label:string,pid:integer,role:string	mutating

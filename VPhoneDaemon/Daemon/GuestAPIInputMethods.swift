@@ -143,9 +143,9 @@ enum InterfaceMethod: String, GuestMethod {
                                       .optional("min_confidence", .number, "Minimum confidence of a text block to include", default: 0.3, min: 0, max: 1),
                                       summary: "Read the text on screen with OCR and return text blocks with positions.", result: [.required("blocks", .array), .required("count", .integer), .required("engine", .string)])
         case .uiDescribe: MethodSpec(summary: "Capture a screenshot with the on-screen elements and OCR text to describe the current screen.", result: [.required("context_changed", .boolean),
-                                              .optional("elements", .object),
+                                              .required("elements", .object),
                                               .required("frontmost", .object),
-                                              .optional("ocr", .object),
+                                              .required("ocr", .object),
                                               .required("screen", .object),
                                               .required("screenshot", .object)])
         case .uiElementActivate:
