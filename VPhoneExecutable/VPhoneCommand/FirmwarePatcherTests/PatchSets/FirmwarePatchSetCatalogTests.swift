@@ -18,28 +18,49 @@ import VPhonePatchKit
 
 @Suite("Bundled patch set catalogue")
 struct FirmwarePatchSetCatalogTests {
-    @Test func `iOS 27 point 3 converts its swap on every cloudOS and patches WirelessPerception only on cloudOS 26`() throws {
-        let cases: [(ios: String, cloudOS: String, swapEnd: Bool, wirelessPerception: Bool)] = [
-            ("27.3", "26.4", true, true),
-            ("27.3", "27.2", true, false),
-            ("27.3.1", "27.2", true, false),
-            ("27.4", "27.2", true, false),
-            ("27.2", "27.2", false, false),
-            ("27.2", "26.4", false, false),
-            ("27.0.1", "26.4", false, false),
-            ("26.5", "26.4", false, false),
-            ("26.0", "26.1", true, false),
-            ("18.6", "18.6", false, false),
+    /// The two swap sizes decide, not a release: every guest that `cfw install`
+    /// writes looks at them, and every restore image does.
+    @Test func `The swap size is looked at on every guest and release`() throws {
+        let swapEnd = FirmwareGuestDisplayPatchSet.swapEnd
+        let homeView = FirmwareGuestDisplayPatchSet.homeViewSwapEnd
+        let frameSize = FirmwareRestoreImagePatchSet.frameSize
+        let expected: [(preset: VPhonePatchPreset, enabled: String)] = [
+            (FirmwarePatchSetCatalog.standardPreset, swapEnd), (FirmwarePatchSetCatalog.experimentalPreset, swapEnd),
+            (FirmwarePatchSetCatalog.tvOSPreset, swapEnd), (FirmwarePatchSetCatalog.tvOS4KPreset, swapEnd),
+            (FirmwarePatchSetCatalog.homePodMiniPreset, swapEnd), (FirmwarePatchSetCatalog.visionOSPreset, swapEnd),
+            (FirmwarePatchSetCatalog.homeViewPreset, homeView),
+            (FirmwarePatchSetCatalog.minimalPreset, frameSize), (FirmwarePatchSetCatalog.watchOSPreset, frameSize),
+        ]
+        #expect(Set(expected.map(\.preset.identifier)) == Set(FirmwarePatchSetCatalog.builtInPresets.map(\.identifier)))
+        for (preset, enabled) in expected {
+            for (ios, cloudOS) in [("18.1", "18.1"), ("26.0", "26.1"), ("26.6.2", "26.4"), ("27.2", "27.2"), ("27.3.1", "26.4"), ("27.3.1", "27.2"), ("28.0", "28.0")] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(ios), cloudOS: VPhoneVersion(cloudOS),
+                )
+                #expect(plan.enabled.intersection([swapEnd, homeView, frameSize]) == [enabled], "\(preset.identifier) \(ios) on \(cloudOS)")
+            }
+        }
+    }
+
+    @Test func `iOS 27 point 3 patches WirelessPerception only on cloudOS 26`() throws {
+        let cases: [(ios: String, cloudOS: String, wirelessPerception: Bool)] = [
+            ("27.3", "26.4", true),
+            ("27.3", "27.2", false),
+            ("27.3.1", "27.2", false),
+            ("27.4", "27.2", false),
+            ("27.2", "27.2", false),
+            ("27.2", "26.4", false),
+            ("27.0.1", "26.4", false),
+            ("26.5", "26.4", false),
+            ("26.0", "26.1", false),
+            ("18.6", "18.6", false),
         ]
         for c in cases {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(c.ios), cloudOS: VPhoneVersion(c.cloudOS),
-            )
-            #expect(
-                plan.isEnabled(FirmwareGuestDisplayPatchSet.swapEnd) == c.swapEnd,
-                "swapend for iOS \(c.ios) on cloudOS \(c.cloudOS)",
             )
             #expect(
                 plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception) == c.wirelessPerception,
@@ -322,7 +343,12 @@ struct FirmwarePatchSetCatalogTests {
                         [FirmwareBootChainPatchSet.manifest, FirmwareKernelBasePatchSet.manifest, FirmwareKernelCustomFirmwarePatchSet.manifest]
                             .flatMap { $0.patches.map(\.identifier) },
                     )
-                    let expected = if tvPresets.contains(preset.identifier) {
+                    let expected = if preset.identifier == VPhonePatchPreset.homeViewIdentifier {
+                        // HomeView converts its swap under an identifier of its own.
+                        plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd)
+                            && Set(plan.droppedBootEssentials).isSubset(of:
+                                FirmwarePatchSetCatalog.tvOSBlockedPatches.union([FirmwareGuestDisplayPatchSet.swapEnd]))
+                    } else if tvPresets.contains(preset.identifier) {
                         Set(plan.droppedBootEssentials).isSubset(of: FirmwarePatchSetCatalog.tvOSBlockedPatches)
                     } else if restoreImagePresets.contains(preset.identifier) {
                         Set(plan.droppedBootEssentials).isSubset(of: droppable)

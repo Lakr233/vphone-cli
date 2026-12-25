@@ -9,13 +9,18 @@ extension CustomFirmwareJetsamPatcher {
 
     // MARK: - Image
 
-    /// The parts of the Mach-O this patch reads: `__TEXT,__text`, and every
-    /// file-backed section, so a string hit can be turned into a VA.
+    /// The parts of the Mach-O this patch reads: `__TEXT,__text`, the function
+    /// boundaries, and every file-backed section, so a string hit can be turned
+    /// into a VA.
     struct Image {
         let data: Data
         let textOffset: Int
         let textSize: Int
         let textVMA: UInt64
+        /// File offsets of the functions in `__text`, ascending, from
+        /// `LC_FUNCTION_STARTS`. A prologue is no substitute: arm64 has no
+        /// `pacibsp` to look for, and arm64e.x1 signs with another instruction.
+        let functionStarts: [Int]
         /// File-backed sections, in file order. Zero-fill sections (`__bss`,
         /// `__common`) are dropped: their `fileOffset` is 0, so leaving them in
         /// lets one claim the range `[0, size)` and mislocate a hit in the
@@ -32,13 +37,21 @@ extension CustomFirmwareJetsamPatcher {
             guard let text = parsed["__TEXT,__text"] else {
                 throw PatcherError.invalidFormat("launchd jetsam: __TEXT,__text not found")
             }
-            guard Int(text.fileOffset) + Int(text.size) <= data.count else {
+            guard text.size <= UInt64(data.count),
+                  Int(text.fileOffset) + Int(text.size) <= data.count
+            else {
                 throw PatcherError.invalidFormat("launchd jetsam: __TEXT,__text runs past the file")
             }
+            let textOffset = Int(text.fileOffset)
+            let textSize = Int(text.size)
             self.data = data
-            textOffset = Int(text.fileOffset)
-            textSize = Int(text.size)
+            self.textOffset = textOffset
+            self.textSize = textSize
             textVMA = text.address
+            functionStarts = MachOParser.functionStarts(from: data).compactMap { address in
+                guard address >= text.address, address - text.address < text.size, address & 3 == 0 else { return nil }
+                return textOffset + Int(address - text.address)
+            }
             sections = parsed.values
                 .filter { $0.fileOffset != 0 && $0.size != 0 }
                 .sorted { $0.fileOffset < $1.fileOffset }
@@ -52,84 +65,135 @@ extension CustomFirmwareJetsamPatcher {
             offset >= textOffset && offset < textEnd
         }
 
-        /// VA of a `__TEXT,__text` file offset. `__text` is one contiguous
-        /// mapping, so the two differ by a constant.
+        /// VA of a `__TEXT` file offset. `__TEXT` is one contiguous mapping, so
+        /// the two differ by a constant. A stub can lie ahead of `__text`.
         func virtualAddress(ofTextOffset offset: Int) -> UInt64 {
-            textVMA &+ UInt64(offset - textOffset)
+            textVMA &+ UInt64(bitPattern: Int64(offset - textOffset))
         }
 
         /// The file-backed section containing `offset`, if any.
         func section(containing offset: Int) -> MachOSectionInfo? {
             sections.first {
-                offset >= Int($0.fileOffset) && offset < Int($0.fileOffset) + Int($0.size)
+                offset >= Int($0.fileOffset) && offset - Int($0.fileOffset) < Int(clamping: $0.size)
             }
+        }
+
+        /// The function containing `offset`, from its first instruction to the
+        /// next function's.
+        func function(containing offset: Int) -> Range<Int>? {
+            guard isInText(offset), let start = functionStarts.last(where: { $0 <= offset }) else { return nil }
+            return start ..< (functionStarts.first { $0 > offset } ?? textEnd)
         }
     }
 
     // MARK: - Reveal
 
-    /// Everything step 4 needs, plus what the log prints about how it got there.
-    struct Site {
-        let anchor: String
+    /// The guard, and what the log prints about how it was found.
+    struct Site: Equatable {
         let stringVMA: UInt64
         let xrefOffset: Int
         let functionOffset: Int
+        /// First instruction of the block that reports the category and ends
+        /// launchd.
+        let failureOffset: Int
+        /// The conditional branch into that block or, once patched, the same
+        /// branch into the return block.
         let gateOffset: Int
         let returnBlockOffset: Int
-        /// True when `gateOffset` already holds the unconditional branch.
+        /// True when nothing in the function reaches the failure block any more.
         let isAlreadyPatched: Bool
+        /// What an earlier version changed in this function, to be put back.
+        let formerEdit: FormerEdit?
     }
 
-    /// Walk the anchors in order, taking the first that resolves all the way to
-    /// a gate. An anchor that resolves partway — present but with no xref, or
-    /// an xref with no qualifying branch — is abandoned for the next one, which
-    /// is what the reference does.
-    static func locate(in image: Image, log: ((String) -> Void)? = nil) throws -> Site? {
-        for anchor in panicStringAnchors {
-            guard let hit = image.data.range(of: Data(anchor.utf8))?.lowerBound else { continue }
-            guard let section = image.section(containing: hit) else { continue }
+    /// Find the one branch that leads to the failure message, and the block the
+    /// same function returns through for an entry it passes over.
+    ///
+    /// Every step has one answer or throws; none falls back to a looser one.
+    static func locate(in image: Image) throws -> Site {
+        let stringVMA = try failureMessageAddress(in: image)
 
-            let stringOffset = cStringStart(in: image.data, containing: hit, sectionStart: Int(section.fileOffset))
-            let stringVMA = section.address &+ UInt64(stringOffset - Int(section.fileOffset))
+        let references = findADRPADDReferences(to: stringVMA, in: image)
+        guard references.count == 1, let xref = references.first else {
+            throw missing("\(references.count) references to \"\(failureMessage)\" in __text, expected one")
+        }
+        guard let bounds = image.function(containing: xref) else {
+            throw missing(String(format: "LC_FUNCTION_STARTS names no function around 0x%X", xref))
+        }
+        let flow = Flow(bounds: bounds, image: image)
 
-            guard let xrefOffset = findADRPADDReference(to: stringVMA, in: image) else {
-                log?("  [.] anchor '\(anchor)' has no ADRP+ADD xref in __TEXT,__text")
-                continue
+        // The basic block that loads the message starts at the last place before
+        // it that something branches to, or that follows the end of a block.
+        guard let failure = flow.blockStart(containing: xref), failure > bounds.lowerBound,
+              flow.endsFlow(at: failure - 4)
+        else {
+            throw missing(String(format: "the block reporting the category at 0x%X can be entered without a branch", xref))
+        }
+
+        let passes = flow.branches.filter {
+            $0.isConditional && $0.offset < failure && isTrueReturnBlock($0.target, in: image)
+        }
+        let returns = Set(passes.map(\.target))
+        guard returns.count == 1, let returnBlock = returns.first else {
+            throw missing("\(returns.count) blocks return true ahead of the category check, expected one")
+        }
+
+        let entries = flow.branches.filter { $0.target == failure }
+        if entries.isEmpty {
+            // A compiler leaves no block without a way in; a retargeted guard
+            // does. A computed jump could be another way in, so it proves nothing.
+            guard !flow.hasComputedJump, let gate = passes.last else {
+                throw missing(String(format: "no branch reaches the block reporting the category at 0x%X", xref))
             }
-
-            let functionOffset = functionStart(before: xrefOffset, in: image)
-            guard let gate = findReturnGate(from: functionOffset, to: xrefOffset, in: image) else {
-                log?(String(format: "  [.] anchor '%@' has no return-block gate in [0x%X, 0x%X)",
-                            anchor, functionOffset, xrefOffset))
-                continue
-            }
-
-            return Site(
-                anchor: anchor,
-                stringVMA: stringVMA,
-                xrefOffset: xrefOffset,
-                functionOffset: functionOffset,
-                gateOffset: gate.offset,
-                returnBlockOffset: gate.target,
-                isAlreadyPatched: gate.isUnconditional,
+            return try Site(
+                stringVMA: stringVMA, xrefOffset: xref, functionOffset: bounds.lowerBound, failureOffset: failure,
+                gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: true,
+                formerEdit: formerEdit(in: flow, returnBlock: returnBlock, before: failure, image: image),
             )
         }
-        return nil
-    }
-
-    /// Start of the NUL-terminated C string containing `offset`.
-    ///
-    /// Code references a string's first byte, so a substring anchor has to be
-    /// widened to the whole string before its address means anything.
-    static func cStringStart(in data: Data, containing offset: Int, sectionStart: Int) -> Int {
-        var position = offset - 1
-        while position >= sectionStart, data[position] != 0 {
-            position -= 1
+        guard entries.count == 1, let gate = entries.first, gate.isConditional else {
+            throw missing(String(
+                format: "expected one conditional branch into the block reporting the category at 0x%X, found %@",
+                xref, entries.count == 1 ? "an unconditional one" : "\(entries.count) branches",
+            ))
         }
-        return position + 1
+        return try Site(
+            stringVMA: stringVMA, xrefOffset: xref, functionOffset: bounds.lowerBound, failureOffset: failure,
+            gateOffset: gate.offset, returnBlockOffset: returnBlock, isAlreadyPatched: false,
+            formerEdit: formerEdit(in: flow, returnBlock: returnBlock, before: failure, image: image),
+        )
     }
 
-    /// File offset of the ADRP in the first `ADRP Rd, page` / `ADD Rd, Rd, #off`
+    private static func missing(_ reason: String) -> PatcherError {
+        .patchSiteNotFound("launchd jetsam: \(reason)")
+    }
+
+    /// Address of the failure message, which has to be a whole C string and the
+    /// only one of its kind.
+    static func failureMessageAddress(in image: Image) throws -> UInt64 {
+        let addresses = addresses(ofString: failureMessage, in: image)
+        guard addresses.count == 1, let address = addresses.first else {
+            throw missing("\(addresses.count) strings read \"\(failureMessage)\", expected one")
+        }
+        return address
+    }
+
+    /// Addresses at which a whole C string reads `text`.
+    static func addresses(ofString text: String, in image: Image) -> [UInt64] {
+        let message = Data(text.utf8) + [0]
+        var addresses: [UInt64] = []
+        var from = image.data.startIndex
+        while let hit = image.data.range(of: message, in: from ..< image.data.endIndex) {
+            from = hit.lowerBound + 1
+            guard let section = image.section(containing: hit.lowerBound) else { continue }
+            let start = Int(section.fileOffset)
+            guard hit.lowerBound == start || image.data[hit.lowerBound - 1] == 0 else { continue }
+            addresses.append(section.address &+ UInt64(hit.lowerBound - start))
+        }
+        return addresses
+    }
+
+    /// File offsets of the ADRP in every `ADRP Rd, page` / `ADD Rd, Rd, #off`
     /// pair in `__TEXT,__text` that computes `targetVMA`.
     ///
     /// The pair need not be adjacent — the compiler interleaves other setup
@@ -142,12 +206,13 @@ extension CustomFirmwareJetsamPatcher {
     /// same split — raw predicates for the hot loops, Capstone once a specific
     /// instruction is in hand, which is what every semantic test in this file
     /// uses.
-    static func findADRPADDReference(to targetVMA: UInt64, in image: Image) -> Int? {
+    static func findADRPADDReferences(to targetVMA: UInt64, in image: Image) -> [Int] {
         let targetPage = targetVMA & ~0xFFF
         let targetPageOffset = UInt32(targetVMA & 0xFFF)
 
         // Rd -> (instruction index, page the ADRP produced)
         var pending: [UInt32: (index: Int, page: UInt64)] = [:]
+        var references: [Int] = []
 
         var offset = image.textOffset
         var index = 0
@@ -163,14 +228,14 @@ extension CustomFirmwareJetsamPatcher {
                    ARM64Inst.addSubImm12(word) == targetPageOffset,
                    index - adrp.index <= 8
                 {
-                    return image.textOffset + (adrp.index * 4)
+                    references.append(image.textOffset + (adrp.index * 4))
                 }
             }
 
             offset += 4
             index += 1
         }
-        return nil
+        return references
     }
 
     /// Page address an ADRP at `pc` produces.
@@ -191,89 +256,66 @@ extension CustomFirmwareJetsamPatcher {
         (word & 0xFFC0_0000) == 0x9100_0000
     }
 
-    /// First instruction of the function containing `offset`.
-    ///
-    /// `PACIBSP` is the prologue of every non-leaf arm64e function, and it is
-    /// the only instruction that can only appear at a function's entry, which
-    /// makes it the one reliable boundary here. A `ret` is not: this function's
-    /// own success epilogue returns *before* the failure path the xref sits in,
-    /// so a backward scan for `ret` stops inside the function it is trying to
-    /// delimit.
-    ///
-    /// With no prologue in range this falls back to the reference's blind
-    /// window, so a function that does not sign its link register still gets
-    /// the reference's behaviour rather than none.
-    static func functionStart(before offset: Int, in image: Image) -> Int {
-        let floor = max(image.textOffset, offset - maxFunctionPrologueScan)
-        var scan = offset - 4
-        while scan >= floor {
-            if image.data.loadLE(UInt32.self, at: scan) == ARM64.pacibspU32 {
-                return scan
-            }
-            scan -= 4
+    // MARK: - Control flow
+
+    /// The direct branches of one function, and where its blocks begin and end.
+    struct Flow {
+        struct Branch: Equatable {
+            let offset: Int
+            let target: Int
+            let isConditional: Bool
         }
-        return max(image.textOffset, offset - fallbackScanWindow)
-    }
 
-    /// The gate: the earliest branch in `[start, end)` whose target is a return
-    /// block of the same function.
-    ///
-    /// Unconditional `b`s are collected alongside the conditional ones so that
-    /// the shape this patch *writes* is recognised on a second run. An
-    /// unconditional one earlier than every conditional candidate is a previous
-    /// run's work — there is nothing left to do, and rewriting the next
-    /// conditional branch instead (which is what the reference does) would put
-    /// a second, unasked-for patch into pid 1.
-    ///
-    /// The limit of that signal, stated so nobody has to rediscover it: a
-    /// compiler-emitted `b` to the epilogue, earlier in this window than any
-    /// conditional gate, would read as already-patched on a *pristine* image and
-    /// the patch would never be applied. There is none on iOS 27.0 / 24A435 —
-    /// `gateIsTheEarliestQualifyingBranch` walks the window and proves it — and
-    /// `revealStepsAreSelfConsistent` asserts `!isAlreadyPatched` on the pristine
-    /// binary, so a firmware that grows one fails the suite rather than quietly
-    /// shipping an unpatched pid 1.
-    static func findReturnGate(
-        from start: Int,
-        to end: Int,
-        in image: Image,
-    ) -> (offset: Int, target: Int, isUnconditional: Bool)? {
-        var liveGate: (offset: Int, target: Int)?
-        var patchedGate: (offset: Int, target: Int)?
+        let bounds: Range<Int>
+        /// Ascending by offset. Calls are not branches.
+        private(set) var branches: [Branch] = []
+        /// Calls, with the file offset of a direct one's function. Ascending.
+        private(set) var calls: [(offset: Int, target: Int?)] = []
+        /// Offsets after which control does not continue: returns, unconditional
+        /// jumps and traps.
+        private(set) var ends: Set<Int> = []
+        /// A jump through a register, whose destinations are not known here.
+        private(set) var hasComputedJump = false
 
-        var offset = start
-        while offset + 4 <= end {
-            defer { offset += 4 }
-            guard let insn = disassembler.disassembleOne(in: image.data, at: offset) else { continue }
-
-            let unconditional = insn.mnemonic == "b"
-            guard unconditional || conditionalBranchMnemonics.contains(insn.mnemonic) else { continue }
-            guard let target = branchTarget(insn), image.isInText(target) else { continue }
-            guard isReturnBlock(target, in: image) else { continue }
-
-            if unconditional {
-                if patchedGate == nil {
-                    patchedGate = (offset, target)
+        init(bounds: Range<Int>, image: Image) {
+            self.bounds = bounds
+            for offset in stride(from: bounds.lowerBound, to: bounds.upperBound - 3, by: 4) {
+                guard let insn = CustomFirmwareJetsamPatcher.disassembler.disassembleOne(in: image.data, at: offset)
+                else { continue }
+                if CustomFirmwareJetsamPatcher.isReturn(insn) || insn.mnemonic == "brk" {
+                    ends.insert(offset)
+                } else if CustomFirmwareJetsamPatcher.conditionalBranchMnemonics.contains(insn.mnemonic) {
+                    if let target = CustomFirmwareJetsamPatcher.branchTarget(insn) {
+                        branches.append(Branch(offset: offset, target: target, isConditional: true))
+                    }
+                } else if insn.isCall {
+                    calls.append((offset, insn.mnemonic == "bl" ? CustomFirmwareJetsamPatcher.branchTarget(insn) : nil))
+                } else if insn.isJump {
+                    ends.insert(offset)
+                    if insn.mnemonic == "b", let target = CustomFirmwareJetsamPatcher.branchTarget(insn) {
+                        branches.append(Branch(offset: offset, target: target, isConditional: false))
+                    } else {
+                        hasComputedJump = true
+                    }
                 }
-            } else if liveGate == nil {
-                liveGate = (offset, target)
-            }
-            if liveGate != nil, patchedGate != nil {
-                break
             }
         }
 
-        switch (liveGate, patchedGate) {
-        case let (live?, patched?):
-            return patched.offset < live.offset
-                ? (patched.offset, patched.target, true)
-                : (live.offset, live.target, false)
-        case let (live?, nil):
-            return (live.offset, live.target, false)
-        case let (nil, patched?):
-            return (patched.offset, patched.target, true)
-        case (nil, nil):
-            return nil
+        /// True when a branch leads to `offset`, or control falls into it.
+        func isReached(_ offset: Int) -> Bool {
+            !endsFlow(at: offset - 4) || branches.contains { $0.target == offset }
+        }
+
+        func endsFlow(at offset: Int) -> Bool {
+            ends.contains(offset)
+        }
+
+        /// First instruction of the basic block containing `offset`.
+        func blockStart(containing offset: Int) -> Int? {
+            guard bounds.contains(offset) else { return nil }
+            let targets = branches.lazy.map(\.target).filter { bounds.contains($0) && $0 <= offset }.max()
+            let afterEnds = ends.lazy.map { $0 + 4 }.filter { $0 <= offset }.max()
+            return max(bounds.lowerBound, targets ?? bounds.lowerBound, afterEnds ?? bounds.lowerBound)
         }
     }
 
@@ -294,11 +336,8 @@ extension CustomFirmwareJetsamPatcher {
     }
 
     /// True when the instruction returns from the function — `ret`, `retaa`,
-    /// `retab`, by the decoder's own classification rather than a mnemonic prefix.
-    ///
-    /// The prefix test this replaces (`hasPrefix("ret")`) is close enough on
-    /// this image and wrong in principle; the classification is what the
-    /// disassembler decoded the instruction to mean.
+    /// `retab`, `retabsppc`, by the decoder's own classification rather than a
+    /// mnemonic prefix.
     static func isReturn(_ insn: ARM64Instruction) -> Bool {
         insn.isReturn
     }
@@ -322,24 +361,188 @@ extension CustomFirmwareJetsamPatcher {
             && !conditionalBranchMnemonics.contains(insn.mnemonic)
     }
 
-    /// True when the block at `offset` returns from the function.
+    /// True when the block at `offset` does nothing but return true.
     ///
-    /// Decodes forward until the block returns, until control leaves it some
-    /// other way (so it is not a return block), or until the end of `__text` or
-    /// the probe limit.
-    static func isReturnBlock(_ offset: Int, in image: Image) -> Bool {
+    /// The function is a dictionary applier: true asks for the next entry. The
+    /// first instruction to write the result has to set it to 1, and control
+    /// must reach the return without leaving the block first.
+    static func isTrueReturnBlock(_ offset: Int, in image: Image) -> Bool {
+        guard image.isInText(offset) else { return false }
+        var returnsTrue = false
         for step in 0 ..< returnBlockProbeInstructions {
             let probe = offset + step * 4
-            guard probe + 4 <= image.textEnd else { return false }
-            guard let insn = disassembler.disassembleOne(in: image.data, at: probe) else { continue }
+            guard probe + 4 <= image.textEnd,
+                  let insn = disassembler.disassembleOne(in: image.data, at: probe)
+            else { return false }
+            if isReturn(insn) {
+                return returnsTrue
+            }
+            if leavesBlock(insn) || conditionalBranchMnemonics.contains(insn.mnemonic) {
+                return false
+            }
+            guard let operands = insn.detail?.operands, let first = operands.first,
+                  first.type == .register, first.reg == .w(0) || first.reg == .x(0)
+            else { continue }
+            guard insn.mnemonic == "mov", operands.count == 2,
+                  operands[1].type == .immediate, operands[1].imm == 1
+            else { return false }
+            returnsTrue = true
+        }
+        return false
+    }
+
+    // MARK: - The edit of earlier versions
+
+    /// The branch after the comparison of the entry's name with "Global", which
+    /// versions up to 3.4.5 made unconditional.
+    struct FormerEdit: Equatable {
+        let offset: Int
+        /// The branch as Apple compiled it.
+        let original: Data
+    }
+
+    /// The earlier edit, or nil when the function does not carry it.
+    ///
+    /// It drops every entry before the guard is reached, so a file that has it
+    /// must not pass for patched. The installer keeps the original launchd as a
+    /// backup and starts from it. The edit comes back where that backup was
+    /// itself made from an edited file: a machine whose launchd was edited in
+    /// the restore image, for one.
+    ///
+    /// The original condition is not in the file any more, but it follows from
+    /// the comparison ahead of the branch: `strcmp` returns 0 for equal names,
+    /// and launchd's own helper returns true for them. Anything else throws.
+    private static func formerEdit(
+        in flow: Flow,
+        returnBlock: Int,
+        before failure: Int,
+        image: Image,
+    ) throws -> FormerEdit? {
+        let names = addresses(ofString: "Global", in: image)
+            .flatMap { findADRPADDReferences(to: $0, in: image) }
+            .filter(flow.bounds.contains)
+        var edits: [FormerEdit] = []
+        for jump in flow.branches where !jump.isConditional && jump.target == returnBlock && jump.offset < failure {
+            let call = jump.offset - 4
+            guard let name = names.last(where: { $0 < call }), flow.calls.first(where: { $0.offset > name })?.offset == call
+            else {
+                // A compiler puts nothing after a jump that nothing leads to.
+                guard flow.hasComputedJump || flow.isReached(jump.offset + 4) else {
+                    throw missing(String(
+                        format: "an earlier edit at 0x%X passes over every entry, and it is not the known one; start from the original launchd",
+                        jump.offset,
+                    ))
+                }
+                continue
+            }
+            guard let callee = flow.calls.first(where: { $0.offset == call })?.target,
+                  let original = branchOnEqualNames(callee: callee, from: jump.offset, to: returnBlock, image: image)
+            else {
+                throw missing(String(
+                    format: "VPhone 3.4.5 or earlier changed the branch at 0x%X to pass over every entry, and its condition cannot be recovered; start from the original launchd",
+                    jump.offset,
+                ))
+            }
+            edits.append(FormerEdit(offset: jump.offset, original: original))
+        }
+        guard edits.count <= 1 else {
+            throw missing("\(edits.count) branches pass over every entry; start from the original launchd")
+        }
+        return edits.first
+    }
+
+    /// The branch to `target` that a call of `callee` with two equal names takes.
+    private static func branchOnEqualNames(callee: Int, from offset: Int, to target: Int, image: Image) -> Data? {
+        guard let symbols = MachOSymbolTargets(data: image.data) else { return nil }
+        func isStrcmp(_ offset: Int) -> Bool {
+            symbols.importName(atStub: image.virtualAddress(ofTextOffset: offset)) == "_strcmp"
+        }
+        if isStrcmp(callee) {
+            return ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: offset, to: target)
+        }
+        // launchd's helper: compares the pointers with nil, then returns
+        // `strcmp(a, b) == 0`. The last thing it computes is that result.
+        guard let bounds = image.function(containing: callee), bounds.lowerBound == callee else { return nil }
+        let flow = Flow(bounds: bounds, image: image)
+        guard flow.calls.count == 1, let call = flow.calls.first, let compared = call.target, isStrcmp(compared),
+              let test = disassembler.disassembleOne(in: image.data, at: call.offset + 4), test.mnemonic == "cmp",
+              let tested = test.detail?.operands, tested.count == 2, tested[0].reg == .w(0),
+              tested[1].type == .immediate, tested[1].imm == 0,
+              let set = disassembler.disassembleOne(in: image.data, at: call.offset + 8), set.mnemonic == "cset",
+              set.detail?.operands.first?.reg == .w(0), set.detail?.conditionCode == .eq,
+              onlyReturns(from: call.offset + 12, in: image)
+        else { return nil }
+        return ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 0, bit: 0, from: offset, to: target)
+    }
+
+    /// True when control goes from `offset` to a return without a branch, a call
+    /// or a write to the result.
+    private static func onlyReturns(from offset: Int, in image: Image) -> Bool {
+        for step in 0 ..< returnBlockProbeInstructions {
+            guard image.isInText(offset + step * 4),
+                  let insn = disassembler.disassembleOne(in: image.data, at: offset + step * 4)
+            else { return false }
             if isReturn(insn) {
                 return true
             }
-            if leavesBlock(insn) {
-                return false
-            }
+            guard !leavesBlock(insn), !conditionalBranchMnemonics.contains(insn.mnemonic),
+                  insn.detail?.operands.contains(where: { $0.reg == .w(0) || $0.reg == .x(0) }) != true
+            else { return false }
         }
         return false
+    }
+
+    // MARK: - Replacement
+
+    /// The same conditional branch with another destination, from the encoders,
+    /// and read back to prove only the destination differs.
+    static func retarget(_ data: Data, at offset: Int, to target: Int) -> Data? {
+        guard let insn = disassembler.disassembleOne(in: data, at: offset), let detail = insn.detail else { return nil }
+        let operands = detail.operands
+        // The operand's register number, and whether it is the 64-bit name.
+        func register() -> (number: UInt32, width64: Bool)? {
+            guard let reg = operands.first, reg.type == .register else { return nil }
+            for number in 0 ..< 31 {
+                if reg.reg == .w(number) {
+                    return (UInt32(number), false)
+                }
+                if reg.reg == .x(number) {
+                    return (UInt32(number), true)
+                }
+            }
+            return nil
+        }
+
+        let bytes: Data?
+        switch insn.mnemonic {
+        case "tbz", "tbnz":
+            guard operands.count == 3, operands[1].type == .immediate, let register = register(),
+                  let bit = UInt32(exactly: operands[1].imm)
+            else { return nil }
+            bytes = ARM64Encoder.encodeTestBitBranch(
+                nonzero: insn.mnemonic == "tbnz", register: register.number, bit: bit, from: offset, to: target,
+            )
+        case "cbz", "cbnz":
+            guard operands.count == 2, let register = register() else { return nil }
+            bytes = ARM64Encoder.encodeCompareBranch(
+                nonzero: insn.mnemonic == "cbnz", register: register.number, from: offset, to: target,
+                width64: register.width64,
+            )
+        default:
+            guard conditionalBranchMnemonics.contains(insn.mnemonic), let condition = detail.conditionCode
+            else { return nil }
+            bytes = ARM64Encoder.encodeBCond(from: offset, to: target, condition: condition)
+        }
+
+        guard let bytes, let written = disassembler.disassembleOne(bytes, at: UInt64(offset)),
+              written.mnemonic == insn.mnemonic, branchTarget(written) == target,
+              let writtenOperands = written.detail?.operands, writtenOperands.count == operands.count,
+              written.detail?.conditionCode == detail.conditionCode,
+              zip(writtenOperands, operands).dropLast().allSatisfy({
+                  $0.type == $1.type && $0.reg == $1.reg && $0.imm == $1.imm
+              })
+        else { return nil }
+        return bytes
     }
 
     // MARK: - Logging

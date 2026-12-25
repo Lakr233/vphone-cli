@@ -178,7 +178,7 @@ exit=0
 ### 3.5 Practical Full-SIP Recommendation for `vphone-hv`
 
 - **Direct `0x1a02106b` (`AvpAppleNeuralEngine`) passthrough is not viable under Full SIP** without Apple's private ANE entitlements (`com.apple.ane.iokit-user-access`, `com.apple.private.ane.privileged-vm-client`, `com.apple.aned.private.*`).
-- Guest iOS/iPadOS on `vphone-hv` should keep `ane-disabled=1` (as `OpenAVB.bin` already sets) alongside `VPhoneExecutable/VPhoneCommand/FirmwarePatcher/DyldSharedCache/Patchers/DyldSharedCacheTextRecognitionANEPatcher.swift`, letting Vision/CoreML run cleanly on CPU + `PGDevice` Metal GPU.
+- Guest iOS/iPadOS on `vphone-hv` should keep `ane-disabled=1` (as `OpenAVB.bin` already sets) alongside `VPhoneExecutable/VPhoneCommand/FirmwarePatcher/DyldSharedCache/Patchers/DyldSharedCacheTextRecognitionANEPatcher.swift`, letting Vision/CoreML run cleanly on CPU + `PGDevice` Metal GPU. That patch makes TextRecognition compile its E5 models for the CPU; see [Accurate text recognition](../0_binary_patch_comparison/usb-bluetooth-ane.md#accurate-text-recognition-without-a-neural-engine).
 - If macOS-style AI acceleration is needed later under Full SIP, the clean unentitled architecture is either CoreML host-side execution (`MLModel` over VSOCK) or evaluating `PVAIHostDevice` / `PVAITask.xpc` if Apple ships an iOS `PVAIDevice` guest kext.
 
 ---

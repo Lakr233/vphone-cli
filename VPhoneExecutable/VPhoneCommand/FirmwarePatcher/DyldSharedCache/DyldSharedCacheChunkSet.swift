@@ -178,15 +178,18 @@ public final class DyldSharedCacheChunkSet {
         directory.appendingPathComponent("dyld_shared_cache_\(architecture).symbols")
     }
 
-    /// Prefers arm64e when both cache variants exist.
+    /// Prefers arm64e when several cache variants exist. An Apple TV HD has the
+    /// plain arm64 one alone.
     public static func mainCacheURL(in directory: URL, architecture: String? = nil) -> URL {
-        if let architecture {
-            return directory.appendingPathComponent("dyld_shared_cache_\(architecture)")
+        let architecture = architecture ?? architectures(in: directory).first ?? "arm64e"
+        return directory.appendingPathComponent("dyld_shared_cache_\(architecture)")
+    }
+
+    /// The 64-bit caches under `directory`, in the order they are preferred.
+    public static func architectures(in directory: URL) -> [String] {
+        ["arm64e", "arm64e_x1", "arm64"].filter {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("dyld_shared_cache_\($0)").path)
         }
-        let standard = directory.appendingPathComponent("dyld_shared_cache_arm64e")
-        let x1 = directory.appendingPathComponent("dyld_shared_cache_arm64e_x1")
-        return !FileManager.default.fileExists(atPath: standard.path)
-            && FileManager.default.fileExists(atPath: x1.path) ? x1 : standard
     }
 
     /// Lowest and highest address the cache covers.

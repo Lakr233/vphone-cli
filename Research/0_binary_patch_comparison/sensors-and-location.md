@@ -66,6 +66,33 @@ and the `_accelerometer` ivar are resolved at runtime (present on iOS 18.6.2,
 26.6.2 and 27.0.1); the factor's float or double encoding is read from the
 method. Still no system executable, kernel or DSC byte change.
 
+**Orientation kept across a SpringBoard restart (2026-12-25):** iOS 27.3.1
+moved the accelerometer out of `SBTraitsEmbeddedDisplayPipelineManager` into
+`SBFDevicePoseProvider`. Neither fault the two SpringBoard hooks cure is left
+there, so on that generation the library installs none of them. What failed in a
+27.3.1 guest was a SpringBoard restart with the device held sideways, and the
+cause is in backboardd: when SpringBoard asks for orientation events,
+`-[BKOrientationManager setOrientationEventsEnabled:]` posts the sample of a
+CoreMotion that finds no accelerometer, Unknown (0), over the held direction.
+backboardd's half of the library now delivers the held direction again after
+that method and after `refreshEffectiveDeviceOrientation`, which takes the same
+sample.
+
+| Process | Release has | Hooks |
+| --- | --- | --- |
+| backboardd | `BKOrientationManager` with `updateDeviceOrientation:changeSource:` | `setOrientationEventsEnabled:` (`B`) and `refreshEffectiveDeviceOrientation`, each if it is there |
+| SpringBoard | `_backlightIsOn` (`B`) and `_accelerometer` in the manager | setup and backlight callback, as before |
+| SpringBoard | `_devicePoseProvider`, declared with a class that has `_accelerometer` and `accelerometer:didChangeDeviceOrientation:` | none needed |
+| SpringBoard | neither | none |
+
+Each case writes one line to the log. Every method is checked for its number
+and kinds of arguments before it is replaced or called. The library's
+constructor installs a second time after five seconds; without a guard that
+stored each hook as its own original, and the next setup never returned. A hook
+is now installed once. Restart, screen off and on, and a turn with the screen
+off pass in an iPhone17,3 guest with 27.3.1.
+`make -C VPhoneGuestComponents test-orientation-sink test-springboard-orientation`.
+
 ## Device attitude (2026-10-08; guest acceptance pending)
 
 `system-apps-cfw-memory_warning` installs `libvphonememorywarning.dylib` on

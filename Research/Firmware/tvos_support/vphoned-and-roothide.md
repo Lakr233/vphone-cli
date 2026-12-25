@@ -110,7 +110,8 @@ system-launchd-boot-jetsam_panic_guard_bypass`, then `cfw update-environment`.
 
 Offline, on a copy of `tv4k`'s `/sbin/launchd` (586496 bytes): the jetsam
 patcher found `jetsam property category`, function at `0xDA34`, and rewrote
-`tbnz w0, #0, 0xdac4` at `0xDA68` to `b 0xdac4`; `inject-dylib` added
+`tbnz w0, #0, 0xdac4` at `0xDA68` to `b 0xdac4` (a wrong site,
+[replaced since](../../0_binary_patch_comparison/launchd-and-trust.md)); `inject-dylib` added
 `LC_LOAD_WEAK_DYLIB /vh`.
 
 Live, the same day on `tv4k`, with the RootHide bootstrap above installed:

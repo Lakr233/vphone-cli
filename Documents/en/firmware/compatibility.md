@@ -91,6 +91,8 @@ iOS 27.3 hands each frame to the display driver in a larger structure, which the
 
 iOS 27.3.1 and the 27.4 beta use the same structure and should work, but have not been run.
 
+watchOS, tvOS, visionOS, HomePod Software and HomeView 27.3.1 use it as well. `VPhone.bundle` 3.4.6 and newer convert their frames, and those of the `minimal` preset. An Apple Watch machine, or one with `minimal`, gets this only when you create it again: an update of the guest environment does not change its system files.
+
 ### iPhone19 models on cloudOS 27.2
 
 An iPhone19 model on cloudOS 27.2 stays at the Apple logo, with calaccessd and other system services crashing again and again, when its guest environment is from `VPhone.bundle` 3.3.2 or earlier. Update the guest environment with 3.3.3 or newer; the machine keeps its data. The recommended cloudOS 26.4 beta does not have the problem.

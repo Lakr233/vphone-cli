@@ -381,6 +381,73 @@ rotation sampled every 0.1 s through `display.geometry`) stayed still for
 refused turns, turned once when the guest turned for an accepted one, and
 turned by itself on wake and on switching to Safari.
 
+## iOS 27.3.1: the pose provider (2026-12-25)
+
+SpringBoard was rebuilt around `SBFDevicePoseProvider`
+(SpringBoardFoundation), which owns the `BKSAccelerometer`. From the shared
+caches of iPhone17,3 and iPad16,1 27.3.1:
+
+- `-[SBFDevicePoseProvider initWithInstrumentationEmitter:]` calls
+  `setOrientationEventsEnabled:YES`. The only other caller in SpringBoard,
+  SpringBoardFoundation and BackBoardServices besides the accelerometer's own
+  `dealloc` is the provider's `invalidate`. Orientation keeps arriving with the
+  screen off. On a foldable with CoreMotion's angle and pose managers, events
+  stay off and the orientation comes from those.
+- `SBTraitsEmbeddedDisplayPipelineManager` has no `_backlightIsOn`:
+  `_isBacklightOn` asks the backlight controller each time, so there is no seed
+  that can be stale. When the deferral `Backlight off` ends, the manager reads
+  the provider's current pose.
+- The provider starts with orientation 0 and never asks its accelerometer for
+  the current value. It learns the orientation from the first delivery.
+
+So neither hook in SpringBoard has anything to cure here, and the library puts
+none on it.
+
+### What still failed: the first delivery
+
+Measured on an iPhone17,3 guest with 27.3.1, pose 90 held, SpringBoard ended
+with SIGTERM: the interface came back at 0 and stayed there. backboardd logs
+why:
+
+1. SpringBoard's end takes away the last client: `Turning off orientation
+   events`, and the raw orientation becomes 0.
+2. The new SpringBoard asks for events: `Turning on orientation events`.
+   `-[BKOrientationManager setOrientationEventsEnabled:]` then takes
+   `deviceOrientationBlocking` from a `CMDeviceOrientationManager`. CoreMotion
+   logs `No accelerometer; not detecting orientation!` and, a second later,
+   `Orientation blocking: timeout exceeded!`.
+3. `Updating device orientation from CoreMotion to: unknown (0)`. The notify
+   state `com.apple.backboardd.rawOrientation`, which `currentDeviceOrientation`
+   reads, is 0 from there on, for SpringBoard's accelerometer and for a new one.
+
+A seed taken from backboardd inside SpringBoard therefore cannot work: there is
+nothing to read. The cure is in backboardd's half of the library. It holds the
+direction, and it delivers it again after `setOrientationEventsEnabled:YES` and
+after `refreshEffectiveDeviceOrientation`, which takes the same sample when a
+shell checks in (`-[BKSystemShellSentinel _lock_completeCheckInForShell:]`, its
+only caller). Both methods queue their work on the manager's queue, and the
+delivery goes through the same queue, so it comes after the sample.
+
+### Guest results
+
+One iPhone17,3 guest with 27.3.1, one boot, the same script with each library.
+The numbers are the interface's degrees read back from Safari.
+
+| Case | Before | With the repair |
+| --- | --- | --- |
+| backboardd restarted, 270 held | 0 | 270 |
+| SpringBoard restarted, 90 held | 0 | 90 |
+| SpringBoard restarted, 270 and 0 held | not run | 270, 0 |
+| screen off and on at 90 | 90 | 90 |
+| 90, screen off, turned to 0, screen on | 0 | 0 |
+| 0, screen off, turned to 90, screen on | 90 | 90 |
+| 90, screen off, turned to 270, screen on | 270 | 270 |
+
+The screen-off cases never failed on 27.3.1, as the reading above says.
+
+Not run yet: a language change, the rotation lock, iPad, both displays of an
+iPhone Duo, and the restart on 26.6.2 and 27.0.1.
+
 ## Residual unknowns
 
 - `BKSAccelerometer` internals (`setOrientationEventsEnabled:`,
