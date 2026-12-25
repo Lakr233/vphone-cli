@@ -1083,6 +1083,138 @@ static void test_pci_net_set_fd_runtime_swap(void) {
     printf("[PASS] test_pci_net_set_fd_runtime_swap\n");
 }
 
+struct ram_cb_test_ctx {
+    int calls;
+    const void *seen_ptr;
+    uint64_t seen_size;
+    int ret_val;
+    bool pci_was_quiesced;
+    vphone_pci_bus_t *bus;
+};
+
+static int test_ram_cb_fn(const void *ram_ptr, uint64_t ram_size, const char *staging_dir, void *ctx) {
+    struct ram_cb_test_ctx *t = ctx;
+    t->calls++;
+    t->seen_ptr = ram_ptr;
+    t->seen_size = ram_size;
+    assert(staging_dir && staging_dir[0]);
+    if (t->bus) t->pci_was_quiesced = atomic_load(&t->bus->quiesce_req);
+    if (t->ret_val == 0) {
+        char diffp[512];
+        snprintf(diffp, sizeof(diffp), "%s/ram.diff", staging_dir);
+        int fd = open(diffp, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (fd < 0) return -1;
+        char marker[16];
+        int n = snprintf(marker, sizeof(marker), "gen-%d", t->calls);
+        if (write(fd, marker, (size_t)n) != n) { close(fd); return -1; }
+        close(fd);
+    }
+    return t->ret_val;
+}
+
+static void test_snapshot_quiesced_ram_cb(void) {
+    char parent[] = "/tmp/vphone-snap-ramcb-XXXXXX";
+    assert(mkdtemp(parent) != NULL);
+    char target[256];
+    snprintf(target, sizeof(target), "%s/snap1", parent);
+
+    uint8_t *prev_ram = vphone_hv_g_ram;
+    uint64_t prev_sz = vphone_hv_g_dram_size;
+    const char *prev_disk = vphone_hv_g_disk_path;
+    const char *prev_nvram = vphone_hv_g_nvram_path;
+    vphone_pci_bus_t *prev_pci = vphone_hv_g_pci;
+    int prev_sep = atomic_load(&vphone_hv_g_use_sep);
+
+    char tmp_disk[256];
+    snprintf(tmp_disk, sizeof(tmp_disk), "%s/disk.img", parent);
+    int dfd = open(tmp_disk, O_CREAT | O_RDWR, 0600);
+    assert(dfd >= 0 && ftruncate(dfd, 4096) == 0);
+    close(dfd);
+
+    uint8_t *fake_ram = calloc(1, 65536);
+    assert(fake_ram != NULL);
+    vphone_pci_bus_t *bus = vphone_pci_create(fake_ram, 0x800000000ULL, 65536ULL, NULL, NULL);
+    assert(bus != NULL);
+    assert(vphone_pci_attach_blk(bus, tmp_disk, false) == 0);
+
+    vphone_hv_g_ram = fake_ram;
+    vphone_hv_g_dram_size = 65536ULL;
+    vphone_hv_g_disk_path = NULL;
+    vphone_hv_g_nvram_path = NULL;
+    vphone_hv_g_pci = bus;
+    atomic_store(&vphone_hv_g_use_sep, 0);
+
+    /* Callback returning non-zero runs while real PCI VirtIO-blk worker is quiesced, aborts snapshot cleanly, and resumes PCI. */
+    struct ram_cb_test_ctx ctx = { .ret_val = -1, .bus = bus };
+    char err[256] = {0};
+    int rc = vphone_hv_snapshot_save_impl_with_ram_cb(target, false, false, true, test_ram_cb_fn, &ctx, err, sizeof(err));
+    assert(rc != 0);
+    assert(ctx.calls == 1);
+    assert(ctx.seen_ptr == fake_ram);
+    assert(ctx.seen_size == 65536ULL);
+    assert(ctx.pci_was_quiesced);
+    assert(!atomic_load(&bus->quiesce_req));
+    assert(strstr(err, "callback") != NULL);
+    assert(access(target, F_OK) != 0);
+
+    /* Create a minimal HV VM + GIC (snapshot_tests is signed with com.apple.security.hypervisor)
+     * so Step 5 GIC state capture & atomic publish succeed end-to-end. */
+    bool created_vm = false;
+    if (hv_vm_create(NULL) == HV_SUCCESS) {
+        created_vm = true;
+        hv_gic_config_t gcfg = hv_gic_config_create();
+        hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE);
+        hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
+        hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE);
+        hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
+        assert(hv_gic_create(gcfg) == HV_SUCCESS);
+        os_release(gcfg);
+    }
+
+    /* Success path (ret_val = 0): stages ram.diff, publishes atomically with EXTERNAL_RAM flag and no ram.base. */
+    ctx.ret_val = 0;
+    ctx.pci_was_quiesced = false;
+    err[0] = '\0';
+    rc = vphone_hv_snapshot_save_impl_with_ram_cb(target, false, false, true, test_ram_cb_fn, &ctx, err, sizeof(err));
+    assert(rc == 0);
+    assert(ctx.calls == 2);
+    assert(ctx.pci_was_quiesced);
+    assert(!atomic_load(&bus->quiesce_req));
+    assert(vphone_hv_snapshot_has_external_ram_flag(target));
+    char checkp[512];
+    snprintf(checkp, sizeof(checkp), "%s/ram.base", target);
+    assert(access(checkp, F_OK) != 0);
+    snprintf(checkp, sizeof(checkp), "%s/ram.diff", target);
+    assert(access(checkp, R_OK) == 0);
+
+    /* Second save to same directory with overwrite = true succeeds despite custom ram.diff artifact. */
+    ctx.pci_was_quiesced = false;
+    err[0] = '\0';
+    rc = vphone_hv_snapshot_save_impl_with_ram_cb(target, true, false, true, test_ram_cb_fn, &ctx, err, sizeof(err));
+    assert(rc == 0);
+    assert(ctx.calls == 3);
+    assert(ctx.pci_was_quiesced);
+    assert(!atomic_load(&bus->quiesce_req));
+    int rfd = open(checkp, O_RDONLY);
+    assert(rfd >= 0);
+    char buf[16] = {0};
+    assert(read(rfd, buf, sizeof(buf) - 1) > 0);
+    close(rfd);
+    assert(strcmp(buf, "gen-3") == 0);
+    if (created_vm) hv_vm_destroy();
+
+    vphone_hv_g_ram = prev_ram;
+    vphone_hv_g_dram_size = prev_sz;
+    vphone_hv_g_disk_path = prev_disk;
+    vphone_hv_g_nvram_path = prev_nvram;
+    vphone_hv_g_pci = prev_pci;
+    atomic_store(&vphone_hv_g_use_sep, prev_sep);
+    vphone_pci_destroy(bus);
+    free(fake_ram);
+    assert(vphone_snap_remove_tree(parent) == 0);
+    printf("[PASS] test_snapshot_quiesced_ram_cb\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -1102,6 +1234,7 @@ int main(void) {
     test_sptm_msr_elide_and_kc_cave_fallback();
     test_afsr1_aspsr_and_sctlr_leaf_caves();
     test_external_disk_snapshot_opt_in_and_blkio_flush();
+    test_snapshot_quiesced_ram_cb();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }
