@@ -162,7 +162,7 @@ struct VPhoneVirtualMachinePatchPlanTests {
             try Plan(plan: VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: base, cloudOS: cloud,
-            ), iOSBase: base, cloudOS: cloud)
+            ), iOSBase: base, cloudOS: cloud, guestKernel: .iOS27)
         }
         var selected = try plan()
         #expect(!selected.isEnabled(patch) && selected.otherReleasePatches.contains(patch))

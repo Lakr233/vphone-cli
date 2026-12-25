@@ -673,7 +673,14 @@ public final class FirmwarePipeline {
             // repackages into its container.
             var replacementRecord: PatchRecord?
             if let replacement = component.replacement {
-                let (container, record) = try replacement()
+                let (container, record): (Data, PatchRecord)
+                do {
+                    (container, record) = try replacement()
+                } catch {
+                    // Nothing is written yet. An original aside says the file is patched.
+                    if stashedNow { discardStash(for: fileURL) }
+                    throw error
+                }
                 try container.write(to: fileURL)
                 rawData = try loader.load(from: fileURL)
                 replacementRecord = record
