@@ -89,7 +89,7 @@ struct DyldSharedCacheNotFoundTests {
     @Test(arguments: [DyldSharedCacheXPCLWCRPatcher.symbol, "__xpc_token_matches_lwcr"])
     func `An asserting libxpc without the known matcher is a miss`(symbol: String) throws {
         try Self.libxpc(symbol: symbol, asserts: true).withDirectory { directory in
-            #expect { try DyldSharedCacheXPCLWCRPatcher.apply(chunksDirectory: directory, log: nil) }
+            #expect { try DyldSharedCacheXPCLWCRPatcher.apply(directory: directory, log: nil) }
                 throws: { Self.isMiss($0) }
         }
     }
@@ -97,7 +97,7 @@ struct DyldSharedCacheNotFoundTests {
     @Test(arguments: [DyldSharedCacheXPCLWCRPatcher.symbol, "__xpc_token_matches_lwcr"])
     func `A libxpc that does not assert needs no patch`(symbol: String) throws {
         try Self.libxpc(symbol: symbol, asserts: false).withDirectory { directory in
-            let outcome = try DyldSharedCacheXPCLWCRPatcher.apply(chunksDirectory: directory, log: nil)
+            let outcome = try DyldSharedCacheXPCLWCRPatcher.apply(directory: directory, log: nil)
             #expect(Self.fact(outcome.guestOutcome)?.contains("does not assert") == true)
             #expect(outcome.records.isEmpty)
         }

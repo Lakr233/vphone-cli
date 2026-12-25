@@ -70,6 +70,8 @@ struct SyntheticDyldCache {
         put64(UInt64(size), at: 0xE8) // sharedRegionSize
         put32(imagesOffset, at: 0x1C0)
         put32(images.count, at: 0x1C4)
+        put32(0x0100_000C, at: 0x228) // cputype, CPU_TYPE_ARM64
+        put32(2, at: 0x22C) // cpusubtype, CPU_SUBTYPE_ARM64E
         put64(Self.base, at: mappingOffset)
         put64(UInt64(size), at: mappingOffset + 8)
         put32(5, at: mappingOffset + 24) // maxProt
