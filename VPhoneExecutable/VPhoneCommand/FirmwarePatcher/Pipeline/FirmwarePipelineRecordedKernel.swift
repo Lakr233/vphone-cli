@@ -11,9 +11,15 @@ import VPhonePatchKit
 /// What a kernelcache patched for a recorded plan says about the kernel patches that
 /// plan does not know and this release selects.
 public struct RecordedKernelcacheReview: Sendable {
-    public var inPlace: Set<String> = []
-    public var notNeeded: Set<String> = []
-    public var misses: [FirmwarePatchMiss] = []
+    public var inPlace: Set<String>
+    public var notNeeded: Set<String>
+    public var misses: [FirmwarePatchMiss]
+
+    public init(inPlace: Set<String> = [], notNeeded: Set<String> = [], misses: [FirmwarePatchMiss] = []) {
+        self.inPlace = inPlace
+        self.notNeeded = notNeeded
+        self.misses = misses
+    }
 }
 
 public extension FirmwarePipeline {
