@@ -712,6 +712,10 @@ public final class FirmwarePipeline {
             log("  [+] \(count) \(componentName) patches applied")
 
             componentRecords.append(contentsOf: records)
+            if let reporting = patcher as? any PatchOutcomeReporting {
+                componentRecords.append(contentsOf: reporting.recordsFromApply)
+                try outcomes.addAfterApply(reporting, records: componentRecords)
+            }
             currentData = extractPatchedData(from: patcher, fallback: currentData, records: records)
         }
 
@@ -783,6 +787,8 @@ public final class FirmwarePipeline {
                 if identifier != FirmwareKernelCustomFirmwarePatchSet.sharedRegionSize {
                     notApplicablePatches.insert(identifier)
                 }
+            } else if let leftOut = outcomes.leftOut[identifier] {
+                misses.append(FirmwarePatchMiss(declaration, leftOut: leftOut))
             } else {
                 misses.append(FirmwarePatchMiss(declaration))
             }

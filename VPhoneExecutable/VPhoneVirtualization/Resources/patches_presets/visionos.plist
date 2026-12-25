@@ -106,7 +106,6 @@
 			<string>devicetree-exp-target_sub_type</string>
 			<string>dyld-boot-arm64e_x1_bootstrap</string>
 			<string>dyld-boot-iomfb_force_kern</string>
-			<string>dyld-boot-iomfb_swapend</string>
 			<string>dyld-boot-lockdown_mode</string>
 			<string>dyld-boot-lsd_embedded_reg</string>
 			<string>dyld-boot-maxslide</string>

@@ -126,12 +126,18 @@ public extension FirmwareGuestPatchResolution {
     /// nor covered by a fact that says the guest does not need them.
     static func missedPatches(
         enabled: Set<String>, live: Set<String>, notApplicable: Set<String>, reasons: [String: String],
+        leftOut: [String: FirmwarePatchLeftOut] = [:],
     ) -> [FirmwarePatchMiss] {
         FirmwarePatchSetCatalog.allDeclarations
             .filter {
                 !$0.target.isBootChain && enabled.contains($0.identifier)
                     && !live.contains($0.identifier) && !notApplicable.contains($0.identifier)
             }
-            .map { FirmwarePatchMiss($0, reason: reasons[$0.identifier] ?? "no step of this install applied it") }
+            .map { declaration in
+                // A step that failed is a fault, whatever an earlier one read.
+                if let reason = reasons[declaration.identifier] { return FirmwarePatchMiss(declaration, reason: reason) }
+                if let leftOut = leftOut[declaration.identifier] { return FirmwarePatchMiss(declaration, leftOut: leftOut) }
+                return FirmwarePatchMiss(declaration, reason: "no step of this install applied it")
+            }
     }
 }

@@ -11,7 +11,7 @@ import Testing
 import VPhonePatchKit
 
 /// `_kern_SwapEnd` of iOS 27.3, without the body of its telemetry report.
-private enum SwapEndFunction {
+enum SwapEndFunction {
     static let base: UInt64 = 0x2_2FEB_7334
     static let callee: UInt64 = 0x2_3018_6B00
     static let counter: UInt32 = 0xC48
@@ -275,15 +275,22 @@ struct DyldSharedCacheIOMFBSwapEndConversionTests {
         }
     }
 
-    @Test func `Only equal sizes and the known pair are accepted for a kernel`() throws {
-        try DyldSharedCacheIOMFBSwapEndPatcher.requireKnownPair(sent: 0x830, accepted: 0x6E0)
-        try DyldSharedCacheIOMFBSwapEndPatcher.requireKnownPair(sent: 0x830, accepted: 0x830)
-        try DyldSharedCacheIOMFBSwapEndPatcher.requireKnownPair(sent: 0x6E0, accepted: 0x6E0)
-        for (sent, accepted) in [(0x830, 0x588), (0x900, 0x6E0), (0x6E0, 0x830), (0x588, 0x6E0)] as [(UInt32, UInt32)] {
-            #expect(throws: PatcherError.self) {
-                try DyldSharedCacheIOMFBSwapEndPatcher.requireKnownPair(sent: sent, accepted: accepted)
-            }
+    @Test func `The two sizes decide, and a pair nobody has a change for stays unknown`() {
+        let cases: [(sent: UInt32, accepted: UInt32, change: DyldSharedCacheIOMFBSwapEndPatcher.Change)] = [
+            (0x830, 0x6E0, .convert), (0x830, 0x830, .nothing), (0x6E0, 0x6E0, .nothing), (0x514, 0x514, .nothing),
+            (0x46C, 0x560, .resize), (0x508, 0x560, .resize), (0x514, 0x560, .resize), (0x548, 0x560, .resize),
+            (0x830, 0x588, .unknown), (0x830, 0x560, .unknown), (0x900, 0x6E0, .unknown), (0x6E0, 0x830, .unknown),
+            (0x588, 0x6E0, .unknown), (0x560, 0x588, .unknown), (0x588, 0x560, .unknown), (0x548, 0x588, .unknown),
+        ]
+        for c in cases {
+            #expect(
+                DyldSharedCacheIOMFBSwapEndPatcher.change(sent: c.sent, accepted: c.accepted) == c.change,
+                "0x\(String(c.sent, radix: 16)) to 0x\(String(c.accepted, radix: 16))",
+            )
         }
+        // A size chosen by hand is written, except over the layout whose fields moved.
+        #expect(DyldSharedCacheIOMFBSwapEndPatcher.change(sent: 0x6E0, accepted: 0x588, matchingKernel: false) == .resize)
+        #expect(DyldSharedCacheIOMFBSwapEndPatcher.change(sent: 0x830, accepted: 0x588, matchingKernel: false) == .unknown)
     }
 
     @Test func `A landmark is a store, a load or an address at its offset`() throws {

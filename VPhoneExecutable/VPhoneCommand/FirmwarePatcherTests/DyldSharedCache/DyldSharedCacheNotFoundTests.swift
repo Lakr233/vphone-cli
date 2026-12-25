@@ -204,12 +204,12 @@ struct DyldSharedCacheNotFoundTests {
     @Test
     func `The install reads the fact from the output of the verb`() {
         let outcome = FirmwareGuestPatchOutcome.notNeeded("libexample\nis not in this shared cache")
-        let line = outcome.notNeededLine
+        let line = outcome.line
         #expect(line?.contains("\n") == false)
         let output = "  [.] 77 chunk(s)\n\(line ?? "")\n"
         #expect(FirmwareGuestPatchOutcome.notNeededFact(inOutput: output) == "libexample is not in this shared cache")
-        #expect(FirmwareGuestPatchOutcome.applied.notNeededLine == nil)
-        #expect(FirmwareGuestPatchOutcome.alreadyInPlace.notNeededLine == nil)
+        #expect(FirmwareGuestPatchOutcome.applied.line == nil)
+        #expect(FirmwareGuestPatchOutcome.alreadyInPlace.line == nil)
         #expect(FirmwareGuestPatchOutcome.notNeededFact(inOutput: "      [=] already patched; not needed: x\n") == nil)
     }
 }

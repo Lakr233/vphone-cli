@@ -287,7 +287,6 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestSystemPatchSet.arm64eX1CIBarcode,
         FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility,
         "dyld-boot-iomfb_force_kern",
-        "dyld-boot-iomfb_swapend",
         "dyld-boot-lockdown_mode",
         "dyld-boot-lsd_embedded_reg",
         "dyld-boot-maxslide",
@@ -395,7 +394,8 @@ public enum FirmwarePatchSetCatalog {
     )
 
     /// Only HomeView's HD-based restores need the tvOS OTA replacement.
-    /// Apple TV remote/focus/activation adapters are deliberately left off.
+    /// Apple TV remote/focus/activation adapters are deliberately left off, and
+    /// the swap is converted under HomeView's own identifier.
     public static let homeViewPreset = VPhonePatchPreset(
         identifier: VPhonePatchPreset.homeViewIdentifier,
         title: "HomeView",
@@ -404,7 +404,8 @@ public enum FirmwarePatchSetCatalog {
         selection: .block(
             manualOnlyPatches
                 .subtracting([FirmwareGuestSystemPatchSet.tvOTAUserland, FirmwareGuestSystemPatchSet.homeViewDisplayLookups, FirmwareGuestDisplayPatchSet.homeViewSwapEnd, FirmwareGuestSystemPatchSet.homeViewCampoDisplay, FirmwareGuestSystemPatchSet.homeViewNetwork, FirmwareGuestSystemPatchSet.homeViewWidgetFallback, FirmwareGuestSystemPatchSet.homeViewHomeGesture, FirmwareGuestSystemPatchSet.homeViewProfileLookup])
-                .union(tvOSBlockedPatches.subtracting(["system-extensions-boot-gpu_bundle"]).subtracting(tvOS27UserlandPatches)),
+                .union(tvOSBlockedPatches.subtracting(["system-extensions-boot-gpu_bundle"]).subtracting(tvOS27UserlandPatches))
+                .union([FirmwareGuestDisplayPatchSet.swapEnd]),
         ),
     )
 
@@ -566,7 +567,7 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSUXMIPC,
         FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPC, FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPC,
         FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC, FirmwareGuestSystemPatchSet.visionOSMigrationProgress,
-        FirmwareGuestSystemPatchSet.visionOSSkipBuddy,
+        FirmwareGuestSystemPatchSet.visionOSSkipBuddy, FirmwareGuestDisplayPatchSet.swapEnd,
     ]
 
     public static let visionOSDeviceTreePatches: Set<String> = [

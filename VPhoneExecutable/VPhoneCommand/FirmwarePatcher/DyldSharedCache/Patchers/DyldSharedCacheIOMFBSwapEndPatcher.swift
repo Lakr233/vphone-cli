@@ -20,7 +20,9 @@
 //     displays correctly on this stack.
 //
 // Sizes userlands are known to send: 18.6.2 → 0x514, 26.0/26.0.1 → 0x548,
-// 26.5 → 0x588 (the native match on a 26.4 base), 27.0 (24A5380h) → 0x6e0.
+// 26.5 → 0x588 (the native match on a 26.4 base), 27.0 (24A5380h) → 0x6e0. The
+// table of both sizes is in Research/0_binary_patch_comparison/kernels.md. No
+// release is compared here: the two sizes alone say what a guest needs.
 //
 // `_kern_SwapEnd` sets up an external-method-5 call:
 //
@@ -66,6 +68,8 @@ public struct DyldSharedCacheIOMFBSwapEndPatch: Sendable {
     public let targetSize: UInt32
     /// True when the userland already sent `targetSize`, so nothing was written.
     public let wasAlreadyCorrect: Bool
+    /// What the two sizes meant for this guest.
+    public let outcome: FirmwareGuestPatchOutcome
     /// Runs of instructions rewritten.
     public let sitesWritten: Int
     /// Re-attestation of the pages the write dirtied; `nil` on a dry run.
@@ -116,8 +120,9 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
     /// - Parameters:
     ///   - chunksDirectory: the directory of `dyld_shared_cache_arm64e*` chunks.
     ///   - targetSize: the size the base kernel's userclient accepts.
-    ///   - matchingKernel: `targetSize` was read from the guest's kernel, so a
-    ///     pair of sizes without a known conversion is refused.
+    ///   - matchingKernel: `targetSize` was read from the guest's kernel, so
+    ///     the two sizes decide: equal ones need nothing, and a pair without a
+    ///     known conversion is left out.
     ///   - dryRun: report the site and the rewrite without touching the cache.
     ///   - log: where the per-site lines go. `nil` for silence.
     @discardableResult
@@ -192,25 +197,35 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
 
         let siteVMA = site.instruction.address
         let originalSize = UInt32(truncatingIfNeeded: current.immediate)
-        if matchingKernel {
-            try requireKnownPair(sent: originalSize, accepted: targetSize)
-        }
         let wasAlreadyCorrect = originalSize == targetSize
         let writes: [DyldSharedCacheIOMFBSwapEndConversion.Write]
-        if wasAlreadyCorrect {
+        let outcome: FirmwareGuestPatchOutcome
+        switch change(sent: originalSize, accepted: targetSize, matchingKernel: matchingKernel) {
+        case .nothing:
             try requireNoEarlierAlignment(in: instructions, site: site)
             writes = []
-        } else if originalSize == DyldSharedCacheIOMFBSwapEndConversion.sourceSize {
+            outcome = !matchingKernel || isConverted(instructions, site: site) ? .alreadyInPlace
+                : .notNeeded("this system submits the 0x\(hex(originalSize))-byte swap the guest's kernel accepts")
+        case .convert:
             // The 27.3 layout: a different size alone would submit misplaced fields.
-            guard targetSize == DyldSharedCacheIOMFBSwapEndConversion.targetSize else {
-                throw unknownPair(originalSize, targetSize)
-            }
             try DyldSharedCacheIOMFBSwapEndConversion.requireKnownLayout(
                 chunks: chunks, resolver: resolver, disassembler: disassembler,
             )
             writes = try DyldSharedCacheIOMFBSwapEndConversion.writes(in: instructions, site: site)
-        } else {
+            outcome = .applied
+        case .resize:
             writes = [.init(address: siteVMA, bytes: replacement)]
+            outcome = .applied
+        case .unknown:
+            let leftOut = FirmwarePatchLeftOut(
+                facts: "this system submits a 0x\(hex(originalSize))-byte swap and the guest's kernel accepts only 0x\(hex(targetSize))",
+                consequence: "no conversion between the two is known, so nothing was changed and the VM window stays black",
+            )
+            guard matchingKernel else { throw PatcherError.invalidFormat(leftOut.reason) }
+            return DyldSharedCacheIOMFBSwapEndPatch(
+                functionVMA: functionVMA, siteVMA: siteVMA, originalSize: originalSize, targetSize: targetSize,
+                wasAlreadyCorrect: false, outcome: .leftOut(leftOut), sitesWritten: 0, reattestation: nil,
+            )
         }
 
         if wasAlreadyCorrect {
@@ -258,6 +273,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             originalSize: originalSize,
             targetSize: targetSize,
             wasAlreadyCorrect: wasAlreadyCorrect,
+            outcome: outcome,
             sitesWritten: dryRun ? 0 : writes.count,
             reattestation: reattestation,
         )
@@ -265,21 +281,45 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
 
     // MARK: - Matching the guest's kernel
 
-    /// `accepted` is the size read from the guest's kernel. Equal sizes need
-    /// nothing, and one pair has a conversion. Any other pair is refused: a
-    /// structure cut or padded to an unknown layout shows a wrong picture.
-    static func requireKnownPair(sent: UInt32, accepted: UInt32) throws {
-        let conversion = DyldSharedCacheIOMFBSwapEndConversion.self
-        guard sent == accepted || (sent == conversion.sourceSize && accepted == conversion.targetSize) else {
-            throw unknownPair(sent, accepted)
-        }
+    /// What the size a userland submits needs to become the one its kernel accepts.
+    enum Change {
+        case nothing
+        /// Only the size: the kernel's structure is the submitted one with more
+        /// fields at its end, and the connection object has room for them.
+        case resize
+        /// The fields moved: `DyldSharedCacheIOMFBSwapEndConversion`.
+        case convert
+        case unknown
     }
 
-    private static func unknownPair(_ sent: UInt32, _ accepted: UInt32) -> PatcherError {
-        .invalidFormat(
-            "this iOS submits a 0x\(hex(sent))-byte swap and the guest's kernel accepts 0x\(hex(accepted)). "
-                + "No conversion between the two is known, so nothing was changed and the VM window stays black",
-        )
+    /// The structure a resize leads to. The smaller ones of iOS 17.7 (0x508),
+    /// 18.6.2 (0x514) and 26.0 (0x548) present on a kernel that accepts this
+    /// size. The one of iOS 16 (0x46c) has its fields elsewhere: the adapter
+    /// `system-systemhook-exp-ios16_framebuffer` translates it and takes it
+    /// under either size.
+    static let resizeTarget: UInt32 = 0x560
+
+    /// Any pair that is not listed here is unknown: a structure cut or padded to
+    /// an unknown layout shows a wrong picture. A size somebody chose by hand
+    /// (`matchingKernel` false) is written as it is, except over the layout
+    /// whose fields moved.
+    static func change(sent: UInt32, accepted: UInt32, matchingKernel: Bool = true) -> Change {
+        let conversion = DyldSharedCacheIOMFBSwapEndConversion.self
+        if sent == accepted { return .nothing }
+        if sent == conversion.sourceSize { return accepted == conversion.targetSize ? .convert : .unknown }
+        return !matchingKernel || (accepted == resizeTarget && sent < accepted) ? .resize : .unknown
+    }
+
+    /// Whether the size at `site` is the one our own conversion submits: the
+    /// input pointer gave way to a branch to the code that builds the structure
+    /// on the stack.
+    static func isConverted(_ instructions: [ARM64Instruction], site: SizeSite) -> Bool {
+        guard site.index >= 2, case let enter = instructions[site.index - 2], enter.mnemonic == "b",
+              let target = enter.detail?.operands.last, target.type == .immediate,
+              let first = instructions.first(where: { $0.address == UInt64(bitPattern: target.imm) }),
+              first.mnemonic == "sub", let stack = first.detail?.operands.first
+        else { return false }
+        return stack.type == .register && stack.reg == .sp
     }
 
     /// The offset `add x2, x19, #offset` hands to the call, or nil when

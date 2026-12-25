@@ -11,33 +11,51 @@ import VPhoneCoreKit
 import VPhonePatchKit
 
 /// Writes one record for each of `written`, and says what it knows of others.
+/// `late` is what it learns only while it applies them.
 private final class RecordingPatcher: Patcher, PatchOutcomeReporting {
+    struct Late {
+        var written: Set<String> = []
+        var outcomes = PatchOutcomes()
+    }
+
     let component: String
     let verbose = false
     private let written: Set<String>
-    let patchesInPlace: Set<String>
-    let patchesNotNeeded: [String: String]
-    let patchesUntriedByVersion: Set<String>
+    private var outcomes: PatchOutcomes
+    private let late: Late
+    private(set) var recordsFromApply: [PatchRecord] = []
 
-    init(component: String, written: Set<String>, outcomes: PatchOutcomes = PatchOutcomes()) {
+    var patchesInPlace: Set<String> { outcomes.inPlace }
+    var patchesNotNeeded: [String: String] { outcomes.notNeeded }
+    var patchesUntriedByVersion: Set<String> { outcomes.untriedByVersion }
+    var patchesLeftOut: [String: FirmwarePatchLeftOut] { outcomes.leftOut }
+
+    init(component: String, written: Set<String>, outcomes: PatchOutcomes = PatchOutcomes(), late: Late = Late()) {
         self.component = component
         self.written = written
-        patchesInPlace = outcomes.inPlace
-        patchesNotNeeded = outcomes.notNeeded
-        patchesUntriedByVersion = outcomes.untriedByVersion
+        self.outcomes = outcomes
+        self.late = late
     }
 
     func findAll() throws -> [PatchRecord] {
-        written.sorted().map {
+        records(written)
+    }
+
+    func apply() throws -> Int {
+        recordsFromApply = records(late.written)
+        outcomes.inPlace.formUnion(late.outcomes.inPlace)
+        outcomes.notNeeded.merge(late.outcomes.notNeeded) { first, _ in first }
+        outcomes.leftOut.merge(late.outcomes.leftOut) { first, _ in first }
+        return written.count
+    }
+
+    private func records(_ identifiers: Set<String>) -> [PatchRecord] {
+        identifiers.sorted().map {
             PatchRecord(
                 patchID: $0, component: component, fileOffset: 0,
                 originalBytes: Data([0]), patchedBytes: Data([1]), description: "",
             )
         }
-    }
-
-    func apply() throws -> Int {
-        written.count
     }
 }
 
@@ -64,6 +82,7 @@ struct FirmwarePatchMissTests {
         written: Set<String>,
         writtenLater: Set<String> = [],
         outcomes: PatchOutcomes = PatchOutcomes(),
+        late: RecordingPatcher.Late = .init(),
     ) throws -> (pipeline: FirmwarePipeline, result: Result<[PatchRecord], any Error>) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -86,7 +105,7 @@ struct FirmwarePatchMissTests {
             return FirmwarePipeline.ComponentDescriptor(
                 name: name, inRestoreDir: true, searchPatterns: [name],
                 patcherFactories: [{ _, _ in
-                    RecordingPatcher(component: name, written: index == 0 ? written : writtenLater, outcomes: outcomes)
+                    RecordingPatcher(component: name, written: index == 0 ? written : writtenLater, outcomes: outcomes, late: late)
                 }],
             )
         }
@@ -168,6 +187,118 @@ struct FirmwarePatchMissTests {
         for part in [Self.bootArgs, "iBEC", "iOS 27.3 on cloudOS 26.4", "the finder did not match", "boot-essential"] {
             #expect(line.contains(part))
         }
+    }
+
+    // MARK: - Facts learned while applying
+
+    private static let leftOut = FirmwarePatchLeftOut(
+        facts: "the system submits 0x560 bytes and the kernel accepts only 0x588", consequence: "no change between the two is known",
+    )
+
+    /// The finder matched and read everything, and no known change fits. That is
+    /// a miss with its own reason, and the guest starts without the patch.
+    @Test(arguments: [true, false])
+    func `a patch left out by facts is a miss that does not end the run`(whileApplying: Bool) throws {
+        let facts = PatchOutcomes(leftOut: [Self.bootArgs: Self.leftOut])
+        let (pipeline, result) = try patch(
+            selected: [Self.serialLabel, Self.bootArgs], written: [Self.serialLabel],
+            outcomes: whileApplying ? PatchOutcomes() : facts, late: .init(outcomes: whileApplying ? facts : PatchOutcomes()),
+        )
+        #expect(try result.get().map(\.patchID) == [Self.serialLabel])
+        // The plan and the receipt take their `Missed` from here.
+        #expect(pipeline.unplacedPatches == [Self.bootArgs])
+        #expect(pipeline.notApplicablePatches.isEmpty)
+        let miss = try #require(pipeline.misses.first)
+        let line = miss.line(firmware: FirmwarePatchMiss.firmware(iOS: "26.1", cloudOS: "26.4"))
+        for part in ["[!] MISSED \(Self.bootArgs)", "iOS 26.1 on cloudOS 26.4", "0x560", "0x588"] {
+            #expect(line.contains(part))
+        }
+        #expect(!line.contains(FirmwarePatchMiss.finderDidNotMatch))
+        let summary = try #require(FirmwarePatchMiss.summary(pipeline.misses))
+        #expect(summary.hasPrefix("[!] 1 selected patch(es) MISSED: \(Self.bootArgs)"))
+        #expect(!summary.contains("finder needs a repair"))
+    }
+
+    /// The way around "a miss is an error" is for a finder that matched. One
+    /// that did not throws, or says nothing, and both still end the run.
+    @Test func `a finder that did not match is never left out`() throws {
+        let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == Self.bootArgs })
+        #expect(declaration.bootEssential)
+        let unmatched = [FirmwarePatchMiss(declaration), FirmwarePatchMiss(declaration, reason: FirmwarePatchMiss.reason(for: PatcherError.patchSiteNotFound("x")))]
+        for miss in unmatched {
+            #expect(!miss.isLeftOut)
+            #expect(throws: PatcherError.self) { try FirmwarePatchMiss.requireBootEssentials([miss], firmware: "") }
+            // Also beside one that was left out.
+            #expect(throws: PatcherError.self) {
+                try FirmwarePatchMiss.requireBootEssentials([FirmwarePatchMiss(declaration, leftOut: Self.leftOut), miss], firmware: "")
+            }
+            #expect(FirmwarePatchMiss.summary([miss])?.contains("finder needs a repair") == true)
+        }
+        #expect(throws: Never.self) {
+            try FirmwarePatchMiss.requireBootEssentials([FirmwarePatchMiss(declaration, leftOut: Self.leftOut)], firmware: "")
+        }
+    }
+
+    @Test func `a record and a fact from applying settle their patches`() throws {
+        let (applied, records) = try patch(
+            selected: [Self.serialLabel, Self.bootArgs], written: [Self.serialLabel], late: .init(written: [Self.bootArgs]),
+        )
+        #expect(try records.get().map(\.patchID) == [Self.serialLabel, Self.bootArgs])
+        #expect(applied.misses.isEmpty && applied.notApplicablePatches.isEmpty)
+
+        let (native, result) = try patch(
+            selected: [Self.serialLabel, Self.bootArgs], written: [Self.serialLabel],
+            late: .init(outcomes: PatchOutcomes(notNeeded: [Self.bootArgs: "a fact"])),
+        )
+        #expect(try result.get().map(\.patchID) == [Self.serialLabel])
+        #expect(native.misses.isEmpty)
+        #expect(native.notApplicablePatches == [Self.bootArgs])
+    }
+
+    /// What was written stays on record: a patcher that then calls the patch not
+    /// applied contradicts itself, and the run ends with the patch's name.
+    @Test func `a written patch cannot be reported as not applied afterwards`() throws {
+        for outcomes in [PatchOutcomes(notNeeded: [Self.bootArgs: "a fact"]), PatchOutcomes(leftOut: [Self.bootArgs: Self.leftOut])] {
+            for late in [RecordingPatcher.Late(outcomes: outcomes), .init(written: [Self.bootArgs], outcomes: outcomes)] {
+                let (_, result) = try patch(
+                    selected: [Self.serialLabel, Self.bootArgs],
+                    written: late.written.isEmpty ? [Self.serialLabel, Self.bootArgs] : [Self.serialLabel], late: late,
+                )
+                let error = #expect(throws: PatcherError.self) { try result.get() }
+                #expect(error?.description.contains(Self.bootArgs) == true)
+            }
+        }
+    }
+
+    /// The patchers that were there before this step learn nothing in `apply()`:
+    /// asking them again changes no outcome and adds no record.
+    @Test func `the other patchers keep their outcomes`() throws {
+        let sptm = SPTMSecondaryCPUPatcher(
+            data: SPTMSecondaryCPUTests.image(code: SPTMSecondaryCPUTests.code(SPTMSecondaryCPUTests.resetPath)), verbose: false,
+        )
+        let trees = DeviceTreeGuestDeviceTests.Guest.allCases.map { guest in
+            DeviceTreePatcher(
+                data: DeviceTreeGuestDeviceTests.tree.serialized(), verbose: false, device: guest.device, role: guest.role,
+                sourceTree: (guest.device.family == .appleTV ? DeviceTreeGuestDeviceTests.tvBoard() : DeviceTreeGuestDeviceTests.board()).serialized(),
+            )
+        }
+        let patchers: [any Patcher & PatchOutcomeReporting] = [sptm] + trees
+        for patcher in patchers {
+            let records = try patcher.findAll()
+            var before = PatchOutcomes()
+            before.add(patcher)
+            _ = try patcher.apply()
+            var after = before
+            try after.addAfterApply(patcher, records: records)
+            #expect(after == before, "\(patcher.component)")
+            #expect(patcher.recordsFromApply.isEmpty && patcher.patchesLeftOut.isEmpty)
+        }
+        // A fact that was known before the write never made a record void.
+        let (pipeline, result) = try patch(
+            selected: [Self.bootArgs], written: [Self.bootArgs], outcomes: PatchOutcomes(notNeeded: [Self.bootArgs: "a fact"]),
+        )
+        #expect(try result.get().map(\.patchID) == [Self.bootArgs])
+        #expect(pipeline.misses.isEmpty && pipeline.notApplicablePatches.isEmpty)
     }
 
     @Test func `nothing is missed when every selected patch has a record`() throws {
