@@ -80,15 +80,22 @@ the params and results. An `action` name the guest does not know is an
 
 At the Home Screen the foreground is SpringBoard, not an app, and IcliKit's own
 element helper needs a verified frontmost app. The flat `ui.*` reads and
-`ui.element_at` therefore take a daemon-side path: `readSemanticElements` has a
-SpringBoard branch that calls `vp_icli_ax_elements` and `vp_icli_ax_element_at`
-in `Native/vphoned_icli_ax.m`, thin wrappers over the `icli_ax_elements_json`
-and `icli_ax_element_at_json` symbols that IcliKit already links, against
-SpringBoard's pid. Observed on a live iOS 27.0.1 guest at the Home Screen
+`ui.element_at` therefore take a daemon-side path: `vp_icli_ax_elements` and
+`vp_icli_ax_element_at` in `Native/vphoned_icli_ax.m`, thin wrappers over the
+`icli_ax_elements_json` and `icli_ax_element_at_json` symbols that IcliKit
+already links, ask the foreground process by its pid. Observed on a live iOS 27.0.1 guest at the Home Screen
 (after a hardware `home` key): `apps.foreground` reports
 `com.apple.springboard` with `verified: false`, and the flat `ui.tree` and
 `ui.element_at` answer from the Home Screen where they used to fail with
 `unavailable`.
+
+Since icli 1.1 the frontmost lookup verifies SpringBoard as well, so on iOS
+`apps.foreground` reports it with `verified: true` and source `runningboard`.
+
+Since icli 1.2 IcliKit's helper also lists what SpringBoard draws over an app,
+such as an alert or the paste question, marked `system: true`. The `ui.*`
+methods ask the foreground process alone, and `ui.describe` drops those
+elements, so their answers are what they were.
 
 ### AX attribute and action ids
 

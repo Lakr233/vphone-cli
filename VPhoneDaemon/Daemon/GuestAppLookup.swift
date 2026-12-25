@@ -49,7 +49,11 @@ enum GuestAppLookup {
         guard let bundle = vp_app_record(bundleID)?["bundle_path"],
               let executable = Bundle(path: bundle)?.executablePath,
               let pids = pids(of: bundleID, executable: executable)
-        else { return try killApp(bundleID, force: true) }
+        else {
+            var result = try killApp(bundleID, force: true)
+            result["sigkill"] = nil // icli's addition
+            return result
+        }
         for pid in pids where kill(pid_t(pid), SIGTERM) != 0 && errno != ESRCH {
             throw IcliError.failed("could not stop app: \(String(cString: strerror(errno)))")
         }

@@ -292,16 +292,18 @@ those changes (`VPhoneHostAudioLatencySync`). See
 
 `network.ipv4.get` and `network.ipv4.set` read and write the IPv4 settings of
 one interface (default `en0`) in configd's network preferences,
-`/var/preferences/SystemConfiguration/preferences.plist`, through SCPreferences
-resolved with `dlsym` (`VPhoneDaemon/Native/vphoned_network.m`). Both return
+`/var/preferences/SystemConfiguration/preferences.plist`, through IcliKit
+(`VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift`). Both return
 `{interface, service, method, managed, address?, subnet_mask?, router?, dns}`;
 `set` adds `changed`. `set` with `method: "manual"` needs `address`,
 `subnet_mask` and `router`, and takes `dns` as an array; it commits and applies
 the preferences, so the address changes at once and survives a reboot. A
 manual configuration vphoned writes is marked `VPhoneManaged` in the service's
-`IPv4` and `DNS` dictionaries. `method: "dhcp"` undoes only a marked one; an
-address the user set in the guest's own Settings is left alone and reported
-with `changed: false`. `vphone-vm` calls `set` after every connect with the
+`IPv4` and `DNS` dictionaries, and keeps the DNS settings it replaced
+(`VPhoneOriginalDNS`). `method: "dhcp"` undoes only a marked one, and brings
+those DNS settings back; an address the user set in the guest's own Settings is
+left alone and reported with `changed: false`. Without `dns`, `manual` leaves
+the DNS settings as they are. `vphone-vm` calls `set` after every connect with the
 setting its network plan derived from the VM's `config.plist`
 (`VPhoneNetworking.plan`), so the guest is held to that address.
 
@@ -309,8 +311,8 @@ setting its network plan derived from the VM's `config.plist`
 mDNS name, `System/Network/HostNames/LocalHostName` in the same preferences;
 both return `{local_host_name, managed}`, and `set` adds `changed`. `set` with a
 `local_host_name` (one DNS label) replaces the name and records the one it
-replaced; `set` with none or null puts that one back. A name vphoned did not set
-is never changed by a null. `vphone-vm` calls `set` after every connect with the
+replaced; `set` with none or null puts that one back. A name vphoned did not set,
+or one chosen in the guest since, is never changed by a null. `vphone-vm` calls `set` after every connect with the
 VM's `localHostName`, or null when it has none.
 
 `device.name.get` and `device.name.set` read and write the device name the
@@ -426,7 +428,8 @@ vphoned registers each name as a LocalOnly, known-unique A record with the
 guest's own mDNSResponder (`VPhoneDaemon/Daemon/GuestStaticNames.swift`), the
 kind of record an `/etc/hosts` line becomes: an IPv4 lookup of the name returns
 that address alone, at once, without a query on the wire or cached answers. It
-saves them and registers them again when it starts; `get` lists them.
+saves them and registers them again when it starts and when mDNSResponder has
+restarted; `get` lists the ones in place.
 `vphone-vm` sets this Mac's `<LocalHostName>.local` after every connect.
 
 `network.resolve` runs `getaddrinfo` in the guest (`family` `ipv4`, `ipv6` or

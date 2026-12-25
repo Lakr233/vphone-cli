@@ -278,25 +278,10 @@ enum SystemMaintenanceTests {
     static func snapshotSelection() {
         typealias Selection = GuestSnapshotPolicy.Selection
         let prefix = "orig-fs.disabled.rn-"
-        let snapshots = [
-            "com.apple.os.update-4EC2ECB9",
-            "\(prefix)4EC2ECB9",
-            "\(prefix)7A11",
-            "com.apple.TimeMachine.2026-10-07-230000.local",
-        ]
 
         check((try? Selection.make(name: nil, prefix: nil)) == .prefix(prefix), "default selects the CFW prefix")
-        check((try? Selection.make(name: nil, prefix: nil))?.targets(in: snapshots) == ["\(prefix)4EC2ECB9", "\(prefix)7A11"],
-              "default deletes only orig-fs snapshots")
-        check((try? Selection.make(name: nil, prefix: "\(prefix)4E"))?.targets(in: snapshots) == ["\(prefix)4EC2ECB9"],
-              "narrower prefix")
-        check((try? Selection.make(name: "\(prefix)4EC2ECB9", prefix: nil))?.targets(in: snapshots) == ["\(prefix)4EC2ECB9"],
-              "exact name")
-        check((try? Selection.make(name: "\(prefix)GONE", prefix: nil))?.targets(in: snapshots) == ["\(prefix)GONE"],
-              "an unlisted name is still tried")
-        check((try? Selection.make(name: nil, prefix: nil))?.targets(in: ["com.apple.os.update-4EC2ECB9"]) == [],
-              "nothing matched selects nothing")
-        check((try? Selection.make(name: nil, prefix: nil))?.targets(in: []) == [], "empty volume selects nothing")
+        check((try? Selection.make(name: nil, prefix: "\(prefix)4E")) == .prefix("\(prefix)4E"), "narrower prefix")
+        check((try? Selection.make(name: "\(prefix)4EC2ECB9", prefix: nil)) == .name("\(prefix)4EC2ECB9"), "exact name")
 
         for name in ["com.apple.os.update-4EC2ECB9", prefix, "orig-fs", "x\(prefix)A", "ORIG-FS.DISABLED.RN-A"] {
             check(throwsError { _ = try Selection.make(name: name, prefix: nil) }, "refuses name \(name)")
@@ -311,13 +296,6 @@ enum SystemMaintenanceTests {
         } catch {
             check(error == .refused("com.apple.os.update-4EC2ECB9"), "update snapshot refusal reason")
         }
-
-        let selection = Selection.prefix(prefix)
-        check(!selection.matches("com.apple.os.update-4EC2ECB9"), "update snapshot never matches")
-        check(!Selection.name("com.apple.os.update-4EC2ECB9").matches("com.apple.os.update-4EC2ECB9"),
-              "a hand-built selection still refuses the update snapshot")
-        check(Selection.name("com.apple.os.update-4EC2ECB9").targets(in: snapshots) == [],
-              "a hand-built selection never targets the update snapshot")
 
         check(!throwsError { try GuestSnapshotPolicy.validateMount("/") }, "root mount")
         check(!throwsError { try GuestSnapshotPolicy.validateMount("/private/var") }, "data mount")

@@ -31,9 +31,9 @@ extension GuestAPI {
         case .deviceNetwork:
             return networkInfo()
         case .networkIpv4Get:
-            return try networkIPv4(interface: optionalString(params, "interface") ?? "en0", set: nil)
+            return try networkIPv4(interface: optionalString(params, "interface") ?? "en0")
         case .networkIpv4Set:
-            let updated = try networkIPv4(interface: optionalString(params, "interface") ?? "en0", set: params)
+            let updated = try setNetworkIPv4(interface: optionalString(params, "interface") ?? "en0", params)
             invalidateNetworkAddressCache()
             return updated
         case .networkResolve:
@@ -49,14 +49,14 @@ extension GuestAPI {
                 timeout: number(params, "timeout_ms", default: 5000) / 1000,
             )
         case .networkStaticNamesGet:
-            return GuestStaticNames.shared.describe()
+            return GuestStaticNames.describe()
         case .networkStaticNamesSet:
-            return try GuestStaticNames.shared.set(params["entries"] as? [[String: Any]] ?? [])
+            return try GuestStaticNames.set(params["entries"] as? [[String: Any]] ?? [])
         case .networkHostnameGet:
-            return try networkHostName(set: nil)
+            return try networkHostName()
         case .networkHostnameSet:
             // An absent or null name puts back the one vphoned replaced.
-            return try networkHostName(set: .some(params["local_host_name"] as? String))
+            return try setNetworkHostName(params["local_host_name"] as? String)
         case .deviceNameGet:
             return deviceNameState()
         case .deviceNameSet:
