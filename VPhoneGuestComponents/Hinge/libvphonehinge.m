@@ -546,9 +546,7 @@ __attribute__((constructor)) static void VPhoneHingeStart(void) {
     if (!foldable)
         return;
     if (strcmp(getprogname(), "locationd") == 0) {
-        BOOL installed = VPhoneHingeInstallRelayResend(NSClassFromString(@"CMDeviceStateRelayManager"),
-                                                       NSClassFromString(@"CMAngleInterpolator"));
-        NSLog(@"[vphone-hinge] relay resends an unchanged angle: %@", installed ? @"yes" : @"no, not 27.2's relay");
+        NSLog(@"[vphone-hinge] resend of an unchanged angle: %@", VPhoneHingeFindAndInstallRelayResend());
         return;
     }
     // Only backboardd creates the HID service. Starting asynchronously avoids

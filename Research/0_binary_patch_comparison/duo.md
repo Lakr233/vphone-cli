@@ -192,6 +192,27 @@ off, apply again. See `Research/Guest/iphone_duo_bringup.md`, "a hinge
 client started later", and
 `Research/Guest/virtualaudio_speaker_route_throws.md`.
 
+## The resend finds the relay by its methods (2026-12-25)
+
+On 27.3.1 (iPhone19,4) locationd has no `CMDeviceStateRelayManager`, so
+`system-backboardd-cfw-hinge`'s resend above was not installed, and a client
+started while the hinge rests got no angle again. The relay is now
+`CMMagicPoseRelayManager`. Its `_feedAngleUpdate:` has the same comparison
+(`isEqual:` with `effectiveAngle`, then "Already at angle; skipping
+interpolation"), and `CMAngleInterpolator` still answers
+`interpolateToAngle:duration:` with a float and a double.
+
+`libvphonehinge.dylib` therefore looks in locationd for the one class named a
+relay that itself implements `_feedAngleUpdate:`, `effectiveAngle` and
+`interpolator` with those types. The interpolator is the class that the relay's
+`interpolator` property declares, not a name the hook knows. No such relay, two
+of them, or an interpolator with another interface leaves locationd as it is and
+logs `[vphone-hinge] resend of an unchanged angle: MISSING, …`. Only when the
+one relay there takes angles and has no `effectiveAngle` (27.1) does the log say
+the resend is not needed, and it names that class. A second call never takes the
+hook for the original. `make test-hinge` covers each case. The angle a new
+client reads is to be measured in a running 27.3.1 guest.
+
 ## SpringBoard fold-guard (2026-10-25)
 
 `system-springboard-cfw-fold_guard`

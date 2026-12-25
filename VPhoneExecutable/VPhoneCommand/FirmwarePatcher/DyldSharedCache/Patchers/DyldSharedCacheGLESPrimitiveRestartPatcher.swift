@@ -39,6 +39,11 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
     struct Site {
         let address: UInt64
         let existingCave: UInt64?
+        /// The entry signs LR with its own address too (arm64e.x1), and the
+        /// function's returns authenticate against that address. The trampoline
+        /// signs elsewhere, so it fits only after `dyld-cfw-arm64e_x1_cache`
+        /// has made these `pacibsp` and `retab`.
+        var signsWithAddress = false
     }
 
     struct Plan {
@@ -52,6 +57,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
     public static func patch(
         chunksDirectory: URL,
         dryRun: Bool = false,
+        lowersFirst: Bool = false,
         captureUndo: Bool = false,
         onUndo: ((DyldSharedCacheUndoLog) -> Void)? = nil,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
@@ -59,7 +65,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         let chunks = try DyldSharedCacheChunkSet(directory: chunksDirectory, captureUndo: captureUndo)
         do {
             let resolver = try DyldSharedCacheSymbolResolver(chunks: chunks)
-            let result = try patch(chunks: chunks, resolver: resolver, dryRun: dryRun, log: log)
+            let result = try patch(chunks: chunks, resolver: resolver, dryRun: dryRun, lowersFirst: lowersFirst, log: log)
             if captureUndo, let undo = chunks.takeUndoLog() { onUndo?(undo) }
             return result
         } catch {
@@ -75,6 +81,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         chunks: DyldSharedCacheChunkSet,
         resolver: DyldSharedCacheSymbolResolver,
         dryRun: Bool = false,
+        lowersFirst: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
         let function = try resolver.address(of: symbolName, inImage: imagePath)
@@ -98,6 +105,7 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
         }) else { throw PatcherError.invalidFormat("\(label) header padding is not executable") }
         let plan = try plan(site: site, fields: state, padding: padding) { try chunks.bytesAtVMA($0, length: $1) }
         log?("  [.] \(label) callback @ 0x\(String(function, radix: 16)); trampoline @ 0x\(String(plan.cave, radix: 16))")
+        try requireMovableEntry(site, lowersFirst: dryRun && lowersFirst)
         log?("  [\(plan.alreadyPatched ? "=" : dryRun ? "~" : "+")] disabled indexed strips use GLEngine primitive buffers\(plan.alreadyPatched ? " (already patched)" : "")")
         var reattestation: DyldSharedCacheReattestation?
         if !dryRun, !plan.alreadyPatched {
@@ -125,9 +133,12 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
 
     // MARK: - Source-derived ABI and state fields
 
+    /// Mnemonics that sign LR with SP and the instruction's own address.
+    static let addressSigning: Set<String> = ["pacibsppc", "pacnbibsppc"]
+
     static func findEntry(in code: [ARM64Instruction]) throws -> Site {
         guard code.count >= 24, let first = code.first,
-              first.mnemonic == "pacibsp" || target(first) != nil,
+              first.mnemonic == "pacibsp" || addressSigning.contains(first.mnemonic) || target(first) != nil,
               code[1].mnemonic == "sub", let stack = code[1].detail?.operands,
               stack.count == 3, stack[0].reg == .sp, stack[1].reg == .sp,
               stack[2].type == .immediate, stack[2].imm > 0,
@@ -136,7 +147,22 @@ public enum DyldSharedCacheGLESPrimitiveRestartPatcher {
               code[12 ..< 24].contains(where: { move($0, source: .x(5)) }),
               code[12 ..< 24].contains(where: { move($0, source: .x(7)) })
         else { throw PatcherError.patchSiteNotFound("\(label) fast-draw entry has an unfamiliar ABI/prologue") }
-        return Site(address: first.address, existingCave: target(first))
+        return Site(
+            address: first.address, existingCave: target(first),
+            signsWithAddress: addressSigning.contains(first.mnemonic),
+        )
+    }
+
+    /// The trampoline runs the instruction it displaces, and a signature made
+    /// with the address of another place does not match on return. Such an entry
+    /// is refused, on a dry run as well, unless the cache's arm64e.x1
+    /// instructions are lowered between the dry run and the write.
+    static func requireMovableEntry(_ site: Site, lowersFirst: Bool) throws {
+        guard lowersFirst || !site.signsWithAddress else {
+            throw PatcherError.patchSiteNotFound(
+                "\(label) entry signs with its own address (arm64e.x1), so it cannot run from a trampoline",
+            )
+        }
     }
 
     static func move(_ instruction: ARM64Instruction, source: ARM64Register) -> Bool {

@@ -3127,7 +3127,8 @@ struct VPhoneCustomFirmwareInstaller {
         if on(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
                 _ = try DyldSharedCacheGLESPrimitiveRestartPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true,
+                    lowersFirst: on(FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining), log: nil)
             }
         }
         if on(FirmwareGuestSystemPatchSet.glesPointDraw) {
