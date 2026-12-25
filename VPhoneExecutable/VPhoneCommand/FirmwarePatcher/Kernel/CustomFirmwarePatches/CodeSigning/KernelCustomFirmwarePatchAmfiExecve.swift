@@ -1,4 +1,4 @@
-// KernelCustomFirmwarePatchAmfiExecve.swift — CFW kernel patch: AMFI execve kill path bypass (disabled)
+// KernelCustomFirmwarePatchAmfiExecve.swift — CFW kernel patch: AMFI execve kill path bypass
 //
 // Historical note: derived from the legacy Python firmware patcher during the Swift migration.
 //
@@ -7,24 +7,21 @@
 // instruction to `MOV W0, #0` (allow) converts every kill path to a success
 // return without touching the rest of the function.
 //
-// NOTE: This patch is disabled in the Python reference (not called from the
-// main dispatcher). It is implemented here for completeness but is NOT called
-// from patchAmfiExecveKillPath() in the orchestrator.
+// The credential label patch (KernelCustomFirmwarePatchCredLabel.swift)
+// redirects the same return. This one runs only where that one did not, as when
+// a VM blocks it; otherwise it counts as in place.
 
 import Foundation
 import VPhonePatchKit
 
 extension KernelCustomFirmwarePatcher {
-    // MARK: - AMFI execve kill-path bypass (disabled)
+    // MARK: - AMFI execve kill-path bypass
 
     /// Bypass AMFI execve kill by patching the shared MOV W0,#1 → MOV W0,#0.
     ///
     /// All kill paths in the AMFI execve hook function converge on a shared
     /// epilogue: `MOV W0, #1; LDP X29, X30, [SP, #imm]; ...`. Patching the
     /// single MOV converts all kill paths to allow-returns.
-    ///
-    /// This function is implemented but intentionally NOT called from the
-    /// main Group C dispatcher (matches Python behaviour where it is disabled).
     @discardableResult
     func patchAmfiExecveKillPath() -> Bool {
         log("\n[CFW]AMFI execve kill path: shared MOV W0,#1 → MOV W0,#0")

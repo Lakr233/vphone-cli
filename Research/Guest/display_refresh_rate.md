@@ -374,8 +374,8 @@ without the patch it lists 0, 60 and 120. Count frames while something moves.
 **A miss is now recorded.** Up to 3.3.2 the receipt listed the patch as applied and
 only the detailed log had the line above. `fw patch`, `vm create` and
 `cfw update-kernel` now name the selected kernel patches that are not in the
-kernelcache, the receipt lists them as not applicable instead of applied, and
-`fw patches` shows them as not used on this kernelcache and not pending. See
+kernelcache, the receipt lists them as missed instead of applied, and
+`fw patches` shows them as MISSED and not pending. See
 `Research/Firmware/post_creation_patch_changes.md`.
 
 ## The host's mode sets the rate (2026-12-24)

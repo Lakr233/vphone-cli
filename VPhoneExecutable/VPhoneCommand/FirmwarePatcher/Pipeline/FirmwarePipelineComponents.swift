@@ -176,6 +176,10 @@ extension FirmwarePipeline {
                     return []
                 }(),
             ))
+        } else {
+            for patch in plan?.declarations ?? [] where patch.target == .firmware(.avpBooter) {
+                outcomes.notNeeded[patch.identifier] = "OpenAVB checks no image digest"
+            }
         }
 
         // 2. iBSS — JB and EXP variants run the base iBSS patcher, then the nonce-skip extension.
@@ -507,6 +511,11 @@ extension FirmwarePipeline {
         let includeRestoreImage = includesSet(FirmwareRestoreImagePatchSet.identifier)
         let applyCryptexMerge = includeRestoreImage
             && isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge, fallback: false)
+        if !applyCryptexMerge {
+            for step in CryptexFilesystemPatcher.steps {
+                outcomes.notNeeded[step.identifier] = "the selection restores the system image as shipped"
+            }
+        }
         components.append(ComponentDescriptor(
             name: "Filesystem",
             inRestoreDir: true,

@@ -109,7 +109,8 @@ Its narrow native `AccessorySettingProvider.mediaUI` getter selects value 1;
 Apple's artwork service, color extractor and CAPAnimationEffect.media remain
 responsible for rendering. Opt-out restores the original app and removes the
 policy. Both declarations are HomePod-only, require 27.2 or later, and are
-selected by default only by `homepod-mini`. Original product identity and
+selected by default only by `homepod-mini`. A native HomePod IPSW, whose
+restore tree records no OTA, leaves the replacement out. Original product identity and
 existing audio/Siri behavior are retained. Local validation and native
 evidence are recorded in [Sound Glow](../Firmware/homepod_sound_glow.md).
 Live 27.2 boot and clear Music/AirPlay audio are verified. Initial playback

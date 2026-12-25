@@ -73,6 +73,13 @@ extension DeviceTreePatcher {
     static let hapticsPatch = "devicetree-cfw-product_haptics_node"
     static let microphoneArrayPatch = "devicetree-cfw-product_audio_microphone_array"
 
+    /// The patches `applyGuestEdits(root:)` writes, from the guest's own board.
+    static let boardPatches = [
+        iPadArtworkPatch, iPadProductPatch, iPadButtonsPatch, iPadIdentityPatch, iPadAudioPatch,
+        tvAppArchitecturePatch, homeViewTouchPatch, homePodProductPatch,
+        watchPresentationPatch, watchDriverKitPatch,
+    ]
+
     // MARK: - What Is Copied
 
     /// `/product` properties taken from the board's tree, by patch.
@@ -797,6 +804,16 @@ extension DeviceTreePatcher {
             )
         }
         let source = try parsePayload(sourceTree)
+        let edits = try Self.guestEdits(from: source)
+        // A board has edits only for its own kind of device, and an edit that
+        // changes nothing found the tree as the board's.
+        for identifier in Self.boardPatches {
+            if identifier == Self.iPadAudioPatch || edits.contains(where: { $0.patchID == identifier }) {
+                patchesInPlace.insert(identifier)
+            } else {
+                patchesNotNeeded[identifier] = "\(device.productType)'s board has nothing for it"
+            }
+        }
         if gateAllows(Self.iPadAudioPatch), let change = Self.presentBoardAudio(in: root, from: source) {
             patches.append(PatchRecord(
                 patchID: Self.iPadAudioPatch,
@@ -811,7 +828,7 @@ extension DeviceTreePatcher {
                 print("  =node  : /product/audio as on \(device.productType) (\(change.after.count)B)  [\(Self.iPadAudioPatch)]")
             }
         }
-        for edit in try Self.guestEdits(from: source) {
+        for edit in edits {
             guard gateAllows(edit.patchID) else { continue }
             let node = try resolveNode(root, path: edit.nodePath)
             let index = node.properties.firstIndex { $0.name == edit.property }
@@ -858,7 +875,11 @@ extension DeviceTreePatcher {
     /// Applies `removeHaptics(from:)` to the parsed tree, whichever guest and
     /// role it is for, and records the removal.
     func applyHapticsRemoval(root: DTNode) {
-        guard gateAllows(Self.hapticsPatch), let removed = Self.removeHaptics(from: root) else { return }
+        guard gateAllows(Self.hapticsPatch) else { return }
+        guard let removed = Self.removeHaptics(from: root) else {
+            patchesInPlace.insert(Self.hapticsPatch)
+            return
+        }
         patches.append(PatchRecord(
             patchID: Self.hapticsPatch,
             component: component,
@@ -882,9 +903,12 @@ extension DeviceTreePatcher {
     /// under the patch that otherwise sets it.
     func removeIslandNotchLocation(root: DTNode) throws {
         guard gateAllows(Self.islandNotchLocationPatch),
-              let product = Self.optionalChild(of: root, named: "product"),
-              let index = product.properties.firstIndex(where: { $0.name == "island-notch-location" })
+              let product = Self.optionalChild(of: root, named: "product")
         else { return }
+        guard let index = product.properties.firstIndex(where: { $0.name == "island-notch-location" }) else {
+            patchesInPlace.insert(Self.islandNotchLocationPatch)
+            return
+        }
         let removed = product.properties.remove(at: index)
         patches.append(PatchRecord(
             patchID: Self.islandNotchLocationPatch,
@@ -926,9 +950,16 @@ extension DeviceTreePatcher {
 
     /// Applies `presentWatchCompanion(in:)` to an iPhone guest's tree.
     func applyWatchCompanion(root: DTNode) {
-        guard device.family == .iPhone, gateAllows(Self.watchCompanionPatch),
-              let change = Self.presentWatchCompanion(in: root)
-        else { return }
+        guard gateAllows(Self.watchCompanionPatch) else { return }
+        guard device.family == .iPhone else {
+            patchesNotNeeded[Self.watchCompanionPatch] = "the guest is not an iPhone"
+            return
+        }
+        guard Self.optionalChild(of: root, named: "product") != nil else { return }
+        guard let change = Self.presentWatchCompanion(in: root) else {
+            patchesInPlace.insert(Self.watchCompanionPatch)
+            return
+        }
         patches.append(PatchRecord(
             patchID: Self.watchCompanionPatch,
             component: component,
@@ -998,9 +1029,19 @@ extension DeviceTreePatcher {
     /// tree, which `fw prepare` splits off for the XS Max only when this patch
     /// is selected (`FirmwareManifest.generate(boardTargetType:)`).
     func applyBoardTargetType(root: DTNode) throws {
-        guard role == .installed, gateAllows(Self.boardTargetTypePatch) else { return }
+        guard gateAllows(Self.boardTargetTypePatch) else { return }
+        guard device.family == .iPhone, !device.presentsBoard else {
+            patchesNotNeeded[Self.boardTargetTypePatch] = "only an iPhone that does not present its board needs it"
+            return
+        }
+        guard role == .installed else { return }
         let board = try sourceTree.map { try parsePayload($0) }
-        guard let change = Self.presentBoardTargetType(in: root, board: board, device: device) else { return }
+        guard let change = Self.presentBoardTargetType(in: root, board: board, device: device) else {
+            if root.properties.contains(where: { $0.name == "target-type" && $0.flags & Self.placeholderFlag == 0 }) {
+                patchesInPlace.insert(Self.boardTargetTypePatch)
+            }
+            return
+        }
         let source = board == nil ? "the board name \(device.deviceClass)" : "\(device.productType)'s device tree"
         patches.append(PatchRecord(
             patchID: Self.boardTargetTypePatch,
@@ -1145,7 +1186,12 @@ extension DeviceTreePatcher {
     /// A restore tree is left alone; the restore OS mounts no Developer disk
     /// image, and restore checks its identity against the manifest.
     func applySyscfgPlaceholderValues(root: DTNode) throws {
-        guard role != .restore, gateAllows(Self.syscfgPlaceholdersPatch) else { return }
+        guard gateAllows(Self.syscfgPlaceholdersPatch) else { return }
+        guard device.family == .iPhone || device.family == .iPad else {
+            patchesNotNeeded[Self.syscfgPlaceholdersPatch] = "the guest is neither an iPhone nor an iPad"
+            return
+        }
+        guard role != .restore else { return }
         let board = try sourceTree.map { try parsePayload($0) }
         for change in Self.resolveSyscfgPlaceholders(in: root, board: board, device: device) {
             patches.append(PatchRecord(
@@ -1167,7 +1213,11 @@ extension DeviceTreePatcher {
     /// whichever guest and role it is for, and records each removal.
     func applyMicrophoneArrayRemoval(root: DTNode) {
         guard gateAllows(Self.microphoneArrayPatch) else { return }
-        for (name, value) in Self.removeMicrophoneArrayClaims(from: root) {
+        let removed = Self.removeMicrophoneArrayClaims(from: root)
+        if removed.isEmpty {
+            patchesInPlace.insert(Self.microphoneArrayPatch)
+        }
+        for (name, value) in removed {
             patches.append(PatchRecord(
                 patchID: Self.microphoneArrayPatch,
                 component: component,
