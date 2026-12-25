@@ -24,20 +24,22 @@ enum GuestStaticNames {
         savePath: "/var/root/Library/Preferences/com.vphone.vphoned.static-names.plist",
     )
 
+    /// The list alone. IcliKit's `registered` is false only until its own
+    /// retry has brought the names back after mDNSResponder went away.
     static func describe() -> [String: Any] {
-        names.describe()
+        ["entries": entries()]
     }
 
     /// Replace every record with `list` (`[{address, names}]`, IPv4 only).
     /// An empty list withdraws them all.
     static func set(_ list: [[String: Any]]) throws -> [String: Any] {
-        let before = registered()
+        let before = entries() as NSArray
         do {
             return try names.set(list)
         } catch let IcliError.failed(message) {
             // The list is not valid, or it is in place and could not be saved.
             // The latter is no failure: the host sends it again when it connects.
-            guard registered().isEqual(to: list) else { throw GuestAPIError.invalidRequest(message) }
+            guard (entries() as NSArray).isEqual(to: list) else { throw GuestAPIError.invalidRequest(message) }
             NSLog("vphoned: static names: %@", message)
             return ["entries": list, "changed": !before.isEqual(to: list)]
         } catch let error as IcliError {
@@ -52,7 +54,7 @@ enum GuestStaticNames {
         DispatchQueue.global(qos: .userInitiated).async { names.restore() }
     }
 
-    private static func registered() -> NSArray {
-        names.describe()["entries"] as? NSArray ?? []
+    private static func entries() -> [[String: Any]] {
+        names.describe()["entries"] as? [[String: Any]] ?? []
     }
 }

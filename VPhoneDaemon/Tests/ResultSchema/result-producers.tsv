@@ -148,7 +148,7 @@ network.hostname.set	VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift#setNetwork
 network.ipv4.get	VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift#networkIPv4
 network.ipv4.set	VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift#setNetworkIPv4
 network.resolve	VPhoneDaemon/Daemon/GuestAPI+NetworkConfig.swift#resolveHost
-network.static_names.get	icli:IcliKit/Device/StaticHostNames.swift#describe
+network.static_names.get	VPhoneDaemon/Daemon/GuestStaticNames.swift#describe
 network.static_names.set	icli:IcliKit/Device/StaticHostNames.swift#set
 notify.post	icli:IcliKit/Notifications.swift#postDarwinNotification
 notify.state	icli:IcliKit/Notifications.swift#darwinNotificationState
