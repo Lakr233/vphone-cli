@@ -22,8 +22,8 @@
 - (BOOL)dispatchEvent:(id)event { return YES; }
 @end
 
-// Runtime-shaped native peers, to check queue confinement and the actual
-// setup ordering bug without loading or modifying any host system UI.
+// A runtime-shaped native peer, to check queue confinement without loading or
+// modifying any host system UI.
 @interface BKOrientationManager : NSObject
 @property (nonatomic, strong) dispatch_queue_t queue;
 @property (nonatomic) NSInteger orientation;
@@ -39,39 +39,6 @@
     self.orientation = orientation;
     self.deliveries++;
 }
-@end
-
-@interface SBBacklightController : NSObject
-@property (nonatomic) BOOL screenIsOn;
-+ (instancetype)sharedInstanceIfExists;
-@end
-@implementation SBBacklightController
-+ (instancetype)sharedInstanceIfExists {
-    static SBBacklightController *controller;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ controller = [SBBacklightController new]; });
-    return controller;
-}
-@end
-
-@interface SBTraitsEmbeddedDisplayPipelineManager : NSObject
-@property (nonatomic) BOOL backlightIsOn;
-@property (nonatomic) BOOL eventsEnabled;
-@property (nonatomic) BOOL deferring;
-@property (nonatomic) NSUInteger setups;
-- (void)setupDefaultPipelineForArbiter:(id)arbiter;
-- (void)_updateOrientationEventsEnabledState;
-- (void)_updateOrientationInputsDeferralAnimated:(BOOL)animated;
-@end
-@implementation SBTraitsEmbeddedDisplayPipelineManager
-- (void)setupDefaultPipelineForArbiter:(id)arbiter {
-    self.setups++;
-    self.backlightIsOn = NO;
-    [self _updateOrientationEventsEnabledState];
-    self.backlightIsOn = [SBBacklightController sharedInstanceIfExists].screenIsOn;
-}
-- (void)_updateOrientationEventsEnabledState { self.eventsEnabled = self.backlightIsOn; }
-- (void)_updateOrientationInputsDeferralAnimated:(BOOL)animated { self.deferring = !self.backlightIsOn; }
 @end
 
 int main(void) {
@@ -151,18 +118,7 @@ int main(void) {
         assert([VPhoneOrientationSinkStatus()[@"ready"] boolValue]);
         assert([VPhoneOrientationSinkStatus()[@"device_orientation"] integerValue] == 3);
 
-        SBBacklightController *backlight = [SBBacklightController sharedInstanceIfExists];
-        backlight.screenIsOn = YES;
-        SBTraitsEmbeddedDisplayPipelineManager *pipeline = [SBTraitsEmbeddedDisplayPipelineManager new];
-        [pipeline setupDefaultPipelineForArbiter:nil];
-        assert(!pipeline.eventsEnabled); // Native ordering reproduces the bug.
-        VPhoneOrientationGateInstall();
-        [pipeline setupDefaultPipelineForArbiter:nil];
-        assert(pipeline.eventsEnabled && !pipeline.deferring && pipeline.setups == 2);
-        backlight.screenIsOn = NO;
-        [pipeline setupDefaultPipelineForArbiter:nil];
-        assert(!pipeline.eventsEnabled && pipeline.deferring && pipeline.setups == 3);
-        puts("Device orientation sink queue, deduplication and backlight seed regression tests passed");
+        puts("Device orientation sink queue and deduplication tests passed");
     }
     return 0;
 }

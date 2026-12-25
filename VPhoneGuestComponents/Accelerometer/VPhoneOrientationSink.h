@@ -8,4 +8,10 @@ void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t
 void VPhoneOrientationSinkRetry(void);
 void VPhoneOrientationSinkPublish(id<VPhoneAccelerometerHIDEvent> event);
 NSDictionary *VPhoneOrientationSinkStatus(void);
-void VPhoneOrientationGateInstall(void);
+
+// SpringBoard's half: it takes up the orientation backboardd holds although a
+// virtual device sends no next sample. Returns NO while a part of it is not
+// installed; calling it again adds only what is missing.
+BOOL VPhoneSpringBoardOrientationInstall(void);
+// Logs what this SpringBoard lacks, when anything is missing.
+void VPhoneSpringBoardOrientationReport(void);
