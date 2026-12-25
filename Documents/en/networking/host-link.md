@@ -6,19 +6,22 @@
 
 ## Turn it on
 
-You need the USB/IP client from [Xcode and Finder](../machines/xcode-and-finder.md), usbip-macos 0.1.0.
-
 ```sh
 vphone-cli vm config <name> --host-link 3241
 vphone-cli vm launch <name>
-/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
-Leave the client running. macOS adds a network interface and gets `192.168.127.2` on it:
+`vphone-hv` starts the USB/IP client itself: usbip-macos 0.1.0, the client [Xcode and Finder](../machines/xcode-and-finder.md) uses. It looks for the copy Launchpad installs, then for `usbip.app` in `/Applications` and `~/Applications`, and runs it only if it passes the signature checks Launchpad makes. macOS adds a network interface and gets `192.168.127.2` on it:
 
 ```sh
 ping 192.168.127.3
 ssh root@192.168.127.3
+```
+
+Without a client that passes, the VM's log says so and gives the command that plugs the adapter in by hand:
+
+```sh
+/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
 The setting applies from the next start. `--host-link off` removes it. `vm info` shows it as `host-link 127.0.0.1:<port>`.
@@ -35,9 +38,9 @@ The subnet needs room for three addresses, so its prefix length must be 29 or le
 
 Every VM starts on `192.168.127.0/24`. To use the host link on two VMs at once, give each its own subnet, for example `--ip 192.168.128.3` for the second. Two adapters on one subnet would leave macOS to choose one of them for the whole subnet.
 
-## How it behaves
+## Behaviour
 
-- The adapter stays plugged in while `vphone-hv` runs, also when the guest restarts. When the VM stops, macOS removes the interface and the client exits; attach again after the next start.
+- The adapter stays plugged in while `vphone-hv` runs, also when the guest restarts. A client that exits is started again a few seconds later. When the VM stops, the client exits and macOS removes the interface.
 - The DHCP answer names no router and no DNS server, so the Mac keeps its default route and resolvers on its own network.
 - Only the Mac and the guest talk on the link. The Mac's traffic never reaches the gateway, so the gateway address does not answer the Mac there.
 - The guest reaches the Mac at the Mac's address on the link, as well as through the gateway.

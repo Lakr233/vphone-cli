@@ -6,19 +6,22 @@
 
 ## 켜기
 
-[Xcode와 Finder](../machines/xcode-and-finder.md)에서 사용하는 USB/IP 클라이언트 usbip-macos 0.1.0이 필요합니다.
-
 ```sh
 vphone-cli vm config <name> --host-link 3241
 vphone-cli vm launch <name>
-/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
-클라이언트는 계속 실행해 둡니다. macOS에 네트워크 인터페이스가 추가되고 그 인터페이스에서 `192.168.127.2`를 받습니다.
+`vphone-hv`는 USB/IP 클라이언트, 즉 [Xcode와 Finder](../machines/xcode-and-finder.md)에서 사용하는 usbip-macos 0.1.0을 직접 실행합니다. Launchpad가 설치한 사본을 먼저 찾고, 그다음 `/Applications`와 `~/Applications`의 `usbip.app`을 찾으며, Launchpad와 같은 서명 검사를 통과한 경우에만 실행합니다. macOS에 네트워크 인터페이스가 추가되고 그 인터페이스에서 `192.168.127.2`를 받습니다.
 
 ```sh
 ping 192.168.127.3
 ssh root@192.168.127.3
+```
+
+검사를 통과한 클라이언트가 없으면 VM 로그에 그 사실과 어댑터를 직접 연결하는 명령이 남습니다.
+
+```sh
+/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
 설정은 다음 시작부터 적용됩니다. `--host-link off`로 제거합니다. `vm info`에는 `host-link 127.0.0.1:<port>`로 표시됩니다.
@@ -37,7 +40,7 @@ ssh root@192.168.127.3
 
 ## 동작
 
-- `vphone-hv`가 실행 중인 동안 어댑터는 연결된 상태로 유지되며, 게스트가 재시작해도 마찬가지입니다. VM이 멈추면 macOS는 인터페이스를 제거하고 클라이언트도 종료됩니다. 다음 시작 후 다시 연결하세요.
+- `vphone-hv`가 실행 중인 동안 어댑터는 연결된 상태로 유지되며, 게스트가 재시작해도 마찬가지입니다. 클라이언트가 종료되면 몇 초 뒤 다시 실행됩니다. VM이 멈추면 클라이언트가 종료되고 macOS는 인터페이스를 제거합니다.
 - DHCP 응답에는 라우터와 DNS 서버가 없으므로 Mac의 기본 경로와 리졸버는 Mac 자신의 네트워크에 그대로 남습니다.
 - 링크에서는 Mac과 게스트만 통신합니다. Mac의 트래픽은 게이트웨이에 도달하지 않으므로 이 링크에서 게이트웨이 주소는 Mac에 응답하지 않습니다.
 - 게스트는 게이트웨이를 통해서뿐 아니라 링크 위의 Mac 주소로도 Mac에 접근할 수 있습니다.

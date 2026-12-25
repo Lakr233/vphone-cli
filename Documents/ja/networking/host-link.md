@@ -6,19 +6,22 @@
 
 ## 有効にする
 
-[Xcode と Finder](../machines/xcode-and-finder.md) で使う USB/IP クライアント usbip-macos 0.1.0 が必要です。
-
 ```sh
 vphone-cli vm config <name> --host-link 3241
 vphone-cli vm launch <name>
-/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
-クライアントは実行したままにします。macOS にネットワークインターフェイスが追加され、そこで `192.168.127.2` を取得します。
+`vphone-hv` は USB/IP クライアント、つまり [Xcode と Finder](../machines/xcode-and-finder.md) で使う usbip-macos 0.1.0 を自分で起動します。Launchpad がインストールしたコピーを探し、次に `/Applications` と `~/Applications` の `usbip.app` を探して、Launchpad と同じ署名の確認に通ったものだけを実行します。macOS にネットワークインターフェイスが追加され、そこで `192.168.127.2` を取得します。
 
 ```sh
 ping 192.168.127.3
 ssh root@192.168.127.3
+```
+
+確認に通るクライアントがない場合は、VM のログにそのことと、アダプタを手動で接続するコマンドが記録されます。
+
+```sh
+/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
 設定は次回の起動から有効になります。`--host-link off` で削除します。`vm info` には `host-link 127.0.0.1:<port>` と表示されます。
@@ -37,7 +40,7 @@ ssh root@192.168.127.3
 
 ## 動作
 
-- `vphone-hv` が動いている間、アダプタは接続されたままです。ゲストが再起動しても同じです。VM が停止すると、macOS はインターフェイスを削除し、クライアントも終了します。次回の起動後に接続し直してください。
+- `vphone-hv` が動いている間、アダプタは接続されたままです。ゲストが再起動しても同じです。クライアントが終了すると、数秒後にもう一度起動されます。VM が停止すると、クライアントは終了し、macOS はインターフェイスを削除します。
 - DHCP の応答にはルーターも DNS サーバーも含まれないので、Mac のデフォルトルートとリゾルバは Mac 自身のネットワークに残ります。
 - リンク上で通信するのは Mac とゲストだけです。Mac のトラフィックはゲートウェイに届かないので、このリンク上ではゲートウェイのアドレスは Mac に応答しません。
 - ゲストは、ゲートウェイ経由だけでなく、リンク上の Mac のアドレスでも Mac にアクセスできます。

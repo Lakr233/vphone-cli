@@ -249,9 +249,10 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         this Mac. --mdns off puts the guest's own name back.
 
         --host-link <port> has vphone-hv offer a virtual network adapter to a USB/IP client on \
-        127.0.0.1:<port> (nat and tunnel). Plugged in with usbip-macos, it puts this Mac on the \
-        guest's subnet (at 192.168.127.2 on the default network), so the Mac reaches the guest at \
-        its own address on any port. --host-link off removes it.
+        127.0.0.1:<port> (nat and tunnel), and plug it in with usbip-macos 0.1.0 when it finds \
+        that client (Launchpad's copy, or usbip.app in /Applications or ~/Applications). It puts \
+        this Mac on the guest's subnet (at 192.168.127.2 on the default network), so the Mac \
+        reaches the guest at its own address on any port. --host-link off removes it.
 
         --mac-name (on by default) has the guest resolve this Mac's <LocalHostName>.local \
         at once, to the address the guest reaches the Mac at (the gateway, which leads to the \

@@ -6,19 +6,22 @@
 
 ## 开启
 
-需要[Xcode 与访达](../machines/xcode-and-finder.md)中使用的 USB/IP 客户端 usbip-macos 0.1.0。
-
 ```sh
 vphone-cli vm config <name> --host-link 3241
 vphone-cli vm launch <name>
-/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
-让客户端保持运行。macOS 会多出一个网络接口，并在上面获得 `192.168.127.2`：
+`vphone-hv` 会自己启动 USB/IP 客户端，也就是[Xcode 与访达](../machines/xcode-and-finder.md)中使用的 usbip-macos 0.1.0。它先找 Launchpad 安装的副本，再找 `/Applications` 和 `~/Applications` 中的 `usbip.app`，并且只在其通过与 Launchpad 相同的签名检查时才运行它。macOS 会多出一个网络接口，并在上面获得 `192.168.127.2`：
 
 ```sh
 ping 192.168.127.3
 ssh root@192.168.127.3
+```
+
+如果没有通过检查的客户端，虚拟机的日志会说明这一点，并给出手动接入网卡的命令：
+
+```sh
+/path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p 3241 attach --busid 1-1
 ```
 
 该设置从下一次启动起生效。`--host-link off` 将其删除。`vm info` 中显示为 `host-link 127.0.0.1:<port>`。
@@ -37,7 +40,7 @@ ssh root@192.168.127.3
 
 ## 行为
 
-- 只要 `vphone-hv` 在运行，网卡就保持接入，客户机重启时也一样。虚拟机停止时，macOS 会移除该接口，客户端也会退出；下次启动后需要重新连接。
+- 只要 `vphone-hv` 在运行，网卡就保持接入，客户机重启时也一样。客户端退出后，几秒钟内会被重新启动。虚拟机停止时，客户端会退出，macOS 会移除该接口。
 - DHCP 应答不包含路由器和 DNS 服务器，因此 Mac 的默认路由和解析器仍然留在它自己的网络上。
 - 链路上只有 Mac 和客户机相互通信。Mac 的流量不会到达网关，所以在这条链路上网关地址不会应答 Mac。
 - 客户机除了通过网关，也可以用 Mac 在链路上的地址访问 Mac。

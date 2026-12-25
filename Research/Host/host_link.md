@@ -51,6 +51,28 @@ virtio-net itself is unchanged and the link is absent without a port.
   survives a guest reboot: `vphone_host_link_detach()` and the next attach swap
   the switch's sockets while the USB/IP client stays connected.
 
+## Attaching at launch
+
+`vphone-hv` starts usbip-macos itself (`VPhoneHostLinkClient`), so `vm launch`
+is the only command. It never downloads the client: it takes the release
+Launchpad installs, from Launchpad's folder or Applications, checked as
+Launchpad checks it. The pinned release, the signature requirement and the
+check moved from Launchpad to `VPhoneKit/VPhoneCoreKit/Process/VPhoneUSBClient.swift`,
+and Launchpad's types are thin wrappers over them, so a new release is still
+pinned in one place. The client is started suspended
+(`VPhoneDetachedProcess`), its process is checked, and only then does it run.
+
+The adapter lives as long as the engine, and so does the client: there is one
+for the process, kept through `teardownForRestart`. A client that exits is
+started again after 5 s, doubling up to 60 s while clients keep exiting at once.
+Its output goes to the machine's log, the file `vm launch` opened as vphone-hv's
+standard output.
+
+Tested with the client in `~/Applications`: the adapter was plugged in and had
+its address by the time `vm launch --detach` returned, 5 s after it started; a guest reboot kept the same client process and
+interface; killing the client unplugged the adapter and it was plugged in again
+8 s later; `vm stop` ended the client and removed the interface.
+
 ## Dropped frames
 
 The first version dropped a frame for the Mac when its 256-frame queue was
@@ -87,8 +109,9 @@ guest 0` in the VM log).
 
 ## Limits
 
-- A VM's adapter goes when `vphone-hv` exits; the client has to attach again
-  after the next start, as with `vm usbip`.
+- A VM's adapter goes when `vphone-hv` exits and comes back with the next
+  start. Without the client in Launchpad's folder or Applications, it has to
+  be attached by hand; the log gives the command.
 - Two machines on one subnet would give macOS two interfaces for one route, so
   the manual asks for a subnet per machine. One adapter shared by several
   machines would need a switch outside the VM processes.
