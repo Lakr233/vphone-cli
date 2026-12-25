@@ -19,7 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
-| 3.4 | 3.4.0 | 3.4.1, 3.4.2 |
+| 3.4 | 3.4.0 | 3.4.1, 3.4.2, 3.4.3 |
 | 3.3 | 3.3.0, 3.3.1, 3.3.2, 3.3.3 | — |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
@@ -33,8 +33,11 @@ Use a `VPhone.bundle` from the same series as Launchpad. The series is the first
 
 Within a series, install the newest `VPhone.bundle`. Patch releases fix problems without changing how Launchpad and the bundle work together.
 
-> [!NOTE]
-> Launchpad does not update itself. Download the new version from the release page and replace the old app.
+### Update Launchpad
+
+From 3.4.3, a notarized Launchpad can replace itself. Choose **Check for Updates…** in the app menu, then **Update and Relaunch**. Launchpad checks only when you choose this, never by itself. It installs a release only when that is notarized and signed with the same Developer ID as the copy you have.
+
+Replace the app by hand with the new version from the release page if you have 3.4.2 or older, or a Launchpad that is not notarized.
 
 ### Move your machines to a new series
 

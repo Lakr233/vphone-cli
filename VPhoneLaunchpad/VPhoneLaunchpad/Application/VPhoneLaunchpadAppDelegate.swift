@@ -150,6 +150,10 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         return .terminateLater
     }
 
+    func applicationWillTerminate(_: Notification) {
+        model.updater.openNewCopy()
+    }
+
     private func confirmStopWork() -> Bool {
         let alert = NSAlert()
         if model.machines.hasActiveCreation {

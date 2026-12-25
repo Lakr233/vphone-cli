@@ -99,6 +99,26 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
                 model.ipswImport.outcome = nil
             }
         })
+        content.present(VPhoneLaunchpadPresentation(item: { model.updater.outcome }, id: { $0.id }) { outcome, window, done in
+            guard let page = outcome.page else {
+                window.inform(outcome.title, outcome.message, ok: String(localized: "OK"), onDismiss: done)
+                return
+            }
+            window.confirm(
+                outcome.title,
+                outcome.message,
+                action: String(localized: "View on GitHub"),
+                cancel: String(localized: "Cancel"),
+                onCancel: done,
+            ) {
+                NSWorkspace.shared.open(page)
+                done()
+            }
+        } onDismiss: { outcome in
+            if model.updater.outcome?.id == outcome.id {
+                model.updater.outcome = nil
+            }
+        })
         // A sheet shows its own errors; these cover work done with none open,
         // such as the helper update on launch.
         let hasNoPanel = { model.panel == nil && !panels.isShown }
@@ -124,6 +144,7 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
         case .bundleInstall: VPhoneLaunchpadInstallController(model: model)
         case .ipswCache: VPhoneLaunchpadIPSWCacheController(model: model)
         case .templates: VPhoneLaunchpadTemplatesController(model: model)
+        case .update: VPhoneLaunchpadUpdateController(model: model)
         }
     }
 }

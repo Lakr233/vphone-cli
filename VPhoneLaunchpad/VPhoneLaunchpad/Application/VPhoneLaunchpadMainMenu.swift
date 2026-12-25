@@ -40,8 +40,16 @@ enum VPhoneLaunchpadMainMenu {
         let menu = NSMenu(title: appName)
         let servicesItem = NSMenuItem(title: services.title, action: nil, keyEquivalent: "")
         servicesItem.submenu = services
+        let about = system(String(localized: "About \(appName)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        addCommands(to: menu, after: about) {
+            let isChecking = model.updater.isChecking
+            return [VPhoneMenuItem(
+                isChecking ? String(localized: "Checking for Updates…") : String(localized: "Check for Updates…"),
+                isEnabled: !isChecking && !model.updater.installation.isRunning,
+            ) { Task { await model.updater.check() } }]
+        }
         menu.items = [
-            system(String(localized: "About \(appName)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            about,
             .separator(),
             VPhoneMenuItem(String(localized: "Host Setup…")) { model.present(.hostSetup) },
             VPhoneMenuItem(String(localized: "Core Bundle…")) { model.present(.coreBundle) },

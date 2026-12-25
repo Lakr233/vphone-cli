@@ -4060,6 +4060,40 @@
         }
       }
     },
+    "Check for Updates…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check for Updates…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートを確認…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 확인…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiểm tra cập nhật…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新…"
+          }
+        }
+      }
+    },
     "Check Signature" : {
       "localizations" : {
         "en" : {
@@ -4124,6 +4158,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请检查拼写或尝试其他搜索。"
+          }
+        }
+      }
+    },
+    "Checking for Updates…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking for Updates…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートを確認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 확인 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang kiểm tra cập nhật…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查更新…"
           }
         }
       }
@@ -12193,6 +12261,142 @@
         }
       }
     },
+    "Launchpad %@ Is Available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ Is Available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ が利用可能です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ 사용 가능"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã có Launchpad %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ 已可供下载"
+          }
+        }
+      }
+    },
+    "Launchpad %@ is out, but its notarized download is not ready yet. Try again later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ is out, but its notarized download is not ready yet. Try again later."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ は公開されていますが、公証済みのダウンロードはまだ準備中です。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@이(가) 출시되었지만 공증된 다운로드가 아직 준비되지 않았습니다. 나중에 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ đã phát hành nhưng bản tải về đã công chứng chưa sẵn sàng. Hãy thử lại sau."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ 已发布，但经过公证的下载文件尚未就绪。请稍后重试。"
+          }
+        }
+      }
+    },
+    "Launchpad %@ is the latest version." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ is the latest version."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ は最新バージョンです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@은(는) 최신 버전입니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ là phiên bản mới nhất."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ 已是最新版本。"
+          }
+        }
+      }
+    },
+    "Launchpad %@ needs macOS %@ or later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %1$@ needs macOS %2$@ or later."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %1$@ には macOS %2$@ 以降が必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %1$@에는 macOS %2$@ 이상이 필요합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %1$@ cần macOS %2$@ trở lên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %1$@ 需要 macOS %2$@ 或更高版本。"
+          }
+        }
+      }
+    },
     "Launchpad cannot apply some of these patches. vphone-cli fw patches names the steps." : {
       "localizations" : {
         "en" : {
@@ -12223,6 +12427,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其中部分补丁无法在 Launchpad 中应用。运行 vphone-cli fw patches 可查看步骤。"
+          }
+        }
+      }
+    },
+    "Launchpad cannot replace itself where it is now. Move it to the Applications folder and open it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad cannot replace itself where it is now. Move it to the Applications folder and open it again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad は現在の場所では自身をアップデートできません。「アプリケーション」フォルダに移動してから、もう一度開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad는 현재 위치에서 스스로 업데이트할 수 없습니다. 응용 프로그램 폴더로 옮긴 다음 다시 여십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad không thể tự cập nhật ở vị trí hiện tại. Hãy chuyển ứng dụng vào thư mục Ứng dụng rồi mở lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad 无法在当前位置更新自身。请将它移到“应用程序”文件夹，然后重新打开。"
+          }
+        }
+      }
+    },
+    "Launchpad is still creating, importing or exporting a machine, or installing a Core Bundle. Update when it has finished." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad is still creating, importing or exporting a machine, or installing a Core Bundle. Update when it has finished."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad はマシンの作成、読み込み、書き出し、またはコアバンドルのインストールを実行中です。完了してからアップデートしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad가 아직 머신을 생성하거나 가져오거나 내보내는 중이거나 코어 번들을 설치하는 중입니다. 완료된 후 업데이트하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad vẫn đang tạo, nhập hoặc xuất máy ảo, hoặc đang cài đặt Bundle lõi. Hãy cập nhật khi đã xong."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad 仍在创建、导入或导出虚拟机，或正在安装核心 Bundle。请在完成后再更新。"
           }
         }
       }
@@ -13009,6 +13281,40 @@
         }
       }
     },
+    "New Version" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Version"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいバージョン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 버전"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên bản mới"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新版本"
+          }
+        }
+      }
+    },
     "No Port Forwards" : {
       "localizations" : {
         "en" : {
@@ -13039,6 +13345,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有端口转发"
+          }
+        }
+      }
+    },
+    "No Update Available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Update Available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用できるアップデートはありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 가능한 업데이트 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có bản cập nhật"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可用的更新"
           }
         }
       }
@@ -13417,6 +13757,74 @@
         }
       }
     },
+    "Running machines keep running while Launchpad restarts." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running machines keep running while Launchpad restarts."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad の再起動中も、実行中のマシンは動作を続けます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad가 다시 열리는 동안에도 실행 중인 머신은 계속 실행됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các máy ảo đang chạy vẫn tiếp tục chạy trong khi Launchpad mở lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad 重新打开期间，运行中的虚拟机会继续运行。"
+          }
+        }
+      }
+    },
+    "Running machines keep running. To start a machine after the update, install a Core Bundle %@ and choose it for that machine." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running machines keep running. To start a machine after the update, install a Core Bundle %@ and choose it for that machine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のマシンは動作を続けます。アップデート後にマシンを起動するには、コアバンドル %@ をインストールし、そのマシンで選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중인 머신은 계속 실행됩니다. 업데이트 후 머신을 시작하려면 코어 번들 %@을(를) 설치하고 해당 머신에서 선택하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các máy ảo đang chạy vẫn tiếp tục chạy. Để khởi động máy ảo sau khi cập nhật, hãy cài đặt Bundle lõi %@ rồi chọn nó cho máy ảo đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行中的虚拟机会继续运行。更新后要启动虚拟机，请先安装核心 Bundle %@，并为该虚拟机选择它。"
+          }
+        }
+      }
+    },
     "Running since %@" : {
       "localizations" : {
         "en" : {
@@ -13689,6 +14097,40 @@
         }
       }
     },
+    "Software Update" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Software Update"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソフトウェアアップデート"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소프트웨어 업데이트"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật phần mềm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "软件更新"
+          }
+        }
+      }
+    },
     "Some of these patches are applied only by a restore, which erases the data." : {
       "localizations" : {
         "en" : {
@@ -13957,6 +14399,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 上的 CFW 工作目录不是真正的目录。"
+          }
+        }
+      }
+    },
+    "The download does not match the checksum on GitHub, so it was not installed. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The download does not match the checksum on GitHub, so it was not installed. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードしたファイルが GitHub のチェックサムと一致しないため、インストールしませんでした。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드한 파일이 GitHub의 체크섬과 일치하지 않아 설치하지 않았습니다. 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tệp tải về không khớp với mã kiểm tra trên GitHub nên chưa được cài đặt. Hãy thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的文件与 GitHub 上的校验和不符，因此未安装。请重试。"
+          }
+        }
+      }
+    },
+    "The download is not Launchpad %@, so it was not installed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The download is not Launchpad %@, so it was not installed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードしたアプリは Launchpad %@ ではないため、インストールしませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드한 앱이 Launchpad %@이(가) 아니어서 설치하지 않았습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng tải về không phải Launchpad %@ nên chưa được cài đặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的 App 不是 Launchpad %@，因此未安装。"
+          }
+        }
+      }
+    },
+    "The download is not signed by the developer of this copy and notarized by Apple, so it was not installed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The download is not signed by the developer of this copy and notarized by Apple, so it was not installed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードしたアプリに、この Launchpad のデベロッパの署名または Apple の公証がないため、インストールしませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드한 앱에 이 Launchpad 개발자의 서명 또는 Apple의 공증이 없어 설치하지 않았습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng tải về không có chữ ký của nhà phát triển bản Launchpad này hoặc chứng thực của Apple nên chưa được cài đặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的 App 没有此 Launchpad 开发者的签名或 Apple 的公证，因此未安装。"
           }
         }
       }
@@ -14845,6 +15389,40 @@
         }
       }
     },
+    "This copy of Launchpad is not notarized, so it cannot update itself. Download the notarized version from GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This copy of Launchpad is not notarized, so it cannot update itself. Download the notarized version from GitHub."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Launchpad は公証されていないため、自身をアップデートできません。GitHub から公証済みのバージョンをダウンロードしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Launchpad는 공증되지 않아 스스로 업데이트할 수 없습니다. GitHub에서 공증된 버전을 다운로드하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản Launchpad này chưa được công chứng nên không thể tự cập nhật. Hãy tải phiên bản đã công chứng từ GitHub."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Launchpad 未经公证，无法自动更新。请从 GitHub 下载经过公证的版本。"
+          }
+        }
+      }
+    },
     "This preset has no options" : {
       "localizations" : {
         "en" : {
@@ -15049,6 +15627,142 @@
         }
       }
     },
+    "Unable to Check for Updates" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to Check for Updates"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートを確認できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트를 확인할 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kiểm tra cập nhật"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查更新"
+          }
+        }
+      }
+    },
+    "Unable to download Launchpad %@. Check your connection and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to download Launchpad %@. Check your connection and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@ をダウンロードできません。接続を確認して、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad %@을(를) 다운로드할 수 없습니다. 연결을 확인한 후 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể tải xuống Launchpad %@. Hãy kiểm tra kết nối rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法下载 Launchpad %@。请检查网络连接后重试。"
+          }
+        }
+      }
+    },
+    "Unable to put the new version of Launchpad in place. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to put the new version of Launchpad in place. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいバージョンの Launchpad に置き換えられません。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 버전의 Launchpad로 교체할 수 없습니다. 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể thay bằng phiên bản Launchpad mới. Hãy thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法换上新版本的 Launchpad。请重试。"
+          }
+        }
+      }
+    },
+    "Unable to unpack the new version of Launchpad. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to unpack the new version of Launchpad. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいバージョンの Launchpad を展開できません。もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 버전의 Launchpad 압축을 풀 수 없습니다. 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể giải nén phiên bản Launchpad mới. Hãy thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法解压新版本的 Launchpad。请重试。"
+          }
+        }
+      }
+    },
     "Unfinished build" : {
       "localizations" : {
         "en" : {
@@ -15079,6 +15793,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未完成的构建"
+          }
+        }
+      }
+    },
+    "Update and Relaunch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update and Relaunch"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートして再起動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 및 다시 열기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật và mở lại"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新并重新打开"
+          }
+        }
+      }
+    },
+    "Update Not Ready" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Not Ready"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートはまだ準備中です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트가 아직 준비되지 않음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản cập nhật chưa sẵn sàng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新尚未就绪"
           }
         }
       }
