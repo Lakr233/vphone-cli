@@ -218,21 +218,6 @@ char * _Null_unspecified vp_usb_set_serial(const char * _Null_unspecified serial
 /// `unique-chip-id`. malloc-owned, or NULL when the device tree lacks either.
 char * _Null_unspecified vp_usb_own_serial(void);
 
-/// The names of the APFS snapshots of the volume mounted at `mount`, in
-/// `*names` (free with `vp_apfs_snapshot_names_free`). Returns 0 or an errno value.
-int vp_apfs_snapshot_list(const char * _Null_unspecified mount, char * _Null_unspecified * _Null_unspecified * _Null_unspecified names, int * _Null_unspecified count);
-void vp_apfs_snapshot_names_free(char * _Null_unspecified * _Null_unspecified names, int count);
-
-/// Append the names in one `fs_snapshot_list` batch of `entries` entries
-/// (`ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME`) to `*names`, skipping names
-/// already there and malformed entries; `*added` counts the new ones.
-/// Returns 0 or ENOMEM.
-int vp_apfs_snapshot_parse(const char * _Null_unspecified buffer, size_t size, int entries, char * _Null_unspecified * _Null_unspecified * _Null_unspecified names, int * _Null_unspecified count, int * _Null_unspecified added);
-
-/// Delete the snapshot `name` of the volume mounted at `mount`. Returns 0 or
-/// an errno value. Needs root and com.apple.private.vfs.snapshot.
-int vp_apfs_snapshot_delete(const char * _Null_unspecified mount, const char * _Null_unspecified name);
-
 /// Register the Apple app bundle at `app_path`, inside the bundle container
 /// `container_path`, with LaunchServices as a deletable system app. Returns a
 /// malloc-owned error or NULL, with the registration call that worked in
