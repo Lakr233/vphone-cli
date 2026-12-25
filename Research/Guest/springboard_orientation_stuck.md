@@ -452,7 +452,7 @@ The first repair delivered the direction again after
 `matcher:servicesDidMatch:`, `serviceDidDisappear:` and
 `_queue_postUpdatedRawAccelerometerDeviceOrientation:` beside its initializers.
 The other methods are direct calls, without a selector to hook. The fault is the
-same: with 270 held, the interface came back at 0 after a restart of SpringBoard.
+same: with 270 held, the interface could come back at 0 after a restart of SpringBoard.
 
 That repair was not reliable on 27.3.1 either. Its guest runs were made after a
 restart of backboardd, which loads a new library. In a guest that had just started,
@@ -493,7 +493,7 @@ on both. The numbers are the interface's degrees with Safari in front.
 
 | Case | 26.6.2 | 27.3.1 |
 | --- | --- | --- |
-| Before the repair: first SpringBoard restart after a fresh start, 270 held | 0 | 0 once, 270 once |
+| Before the repair: SpringBoard restart soon after a start, 270 held, two starts | 0, 270 | 0, 270 |
 | First SpringBoard restart after a fresh start, 270 and 90 held, two starts each | 270, 90 | 270, 90 |
 | Later SpringBoard restarts at 90, 270 and 0 | 90, 270, 0 | 90, 270, 0 |
 | backboardd restarted, 270 held | 270 | 270 |
@@ -510,7 +510,9 @@ screen that is portrait only stays portrait with 270 held: Clock on 26.6.2, also
 the first app after a restart, Settings and the Home Screen on 27.3.1. (Clock turns on
 27.3.1.) With the lock on, 27.3.1 behaved the same with the earlier library.
 
-The guest environment of 3.4.5 has the same fault on 26.6.2.
+The 26.6.2 runs before the repair used the guest environment of 3.4.5, so the fault
+is older than the first repair. With that repair in place, the restarts at 90 and
+270 also came back at 0 on 26.6.2.
 
 ## Residual unknowns
 
