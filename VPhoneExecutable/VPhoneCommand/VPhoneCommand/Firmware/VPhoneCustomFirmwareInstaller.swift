@@ -676,6 +676,8 @@ struct VPhoneCustomFirmwareInstaller {
         var liveGuest = Set<String>()
         var notApplicableGuest = Set<String>()
         var guestMissReasons: [String: String] = [:]
+        // Patches no known change exists for, by facts their finder read.
+        var guestLeftOut: [String: FirmwarePatchLeftOut] = [:]
         if nativeHomeView { notApplicableGuest.insert(tvOTA) }
         // Resolved once the system volume is mounted (it needs the "was
         // installed" signal there), then used again by the Preboot pass.
@@ -749,6 +751,7 @@ struct VPhoneCustomFirmwareInstaller {
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: false,
                     privateClone: cloned,
@@ -776,6 +779,7 @@ struct VPhoneCustomFirmwareInstaller {
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: true,
                     privateClone: cloned,
@@ -847,6 +851,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let guestMisses = FirmwareGuestPatchResolution.missedPatches(
             enabled: expectedGuest, live: liveGuest, notApplicable: notApplicableGuest, reasons: guestMissReasons,
+            leftOut: guestLeftOut,
         )
         let guestFirmware = FirmwarePatchMiss.firmware(iOS: plan?.iOSBaseVersion, cloudOS: plan?.cloudOSVersion)
         for miss in guestMisses {
@@ -2290,6 +2295,7 @@ struct VPhoneCustomFirmwareInstaller {
         priorGuest: Set<String>,
         notApplicable: inout Set<String>,
         missReasons: inout [String: String],
+        leftOut: inout [String: FirmwarePatchLeftOut],
         kernelPatches: Set<String>?,
         environmentOnly: Bool,
         privateClone: Bool,
@@ -3018,29 +3024,18 @@ struct VPhoneCustomFirmwareInstaller {
                 ("dyld-boot-xpc_lwcr", "patch-xpc-lwcr", [dsc]),
                 ("dyld-boot-lockdown_mode", "patch-lockdown-mode", [dsc]),
             ]
-            // 27.3 submits a larger swap in a new layout. What it has to become
-            // follows from the size this guest's kernel accepts. Without that
-            // size the entry is left out, so the cache keeps what it has.
-            let swapEnd = homeView273 ? FirmwareGuestDisplayPatchSet.homeViewSwapEnd : FirmwareGuestDisplayPatchSet.swapEnd
-            if plan?.isEnabled(swapEnd) ?? true {
-                isolate([swapEnd]) {
-                    try dyld.append((swapEnd, "patch-iomfb-swapend", [dsc, "--kernel", guestKernelcache().path]))
-                }
-            } else {
-                dyld.append((swapEnd, "patch-iomfb-swapend", [dsc]))
+        }
+        // Every release: what the submitted swap has to become follows from its
+        // size and the one this guest's kernel accepts. Without the second the
+        // entry is left out, so the cache keeps what it has.
+        let swapEnd = guestDevice.family == .homeView
+            ? FirmwareGuestDisplayPatchSet.homeViewSwapEnd : FirmwareGuestDisplayPatchSet.swapEnd
+        if plan?.isEnabled(swapEnd) ?? true {
+            isolate([swapEnd]) {
+                try dyld.append((swapEnd, "patch-iomfb-swapend", [dsc, "--kernel", guestKernelcache().path]))
             }
-        } else if version.hasPrefix("26.0") || version.hasPrefix("18.") || version.hasPrefix("17.") || version.hasPrefix("16.") {
-            // The resize is for a cloudOS 26 kernel. A later one has a larger
-            // structure these releases have no conversion to.
-            if let cloudOS = VPhoneVersion(plan?.cloudOSVersion), cloudOS.major > 26 {
-                notApplicable.insert(FirmwareGuestDisplayPatchSet.swapEnd)
-                if plan?.isEnabled(FirmwareGuestDisplayPatchSet.swapEnd) == true {
-                    print("[*] Not looked for on iOS \(version) on cloudOS \(cloudOS), by version alone: \(FirmwareGuestDisplayPatchSet.swapEnd)")
-                }
-            } else {
-                dyld.append((FirmwareGuestDisplayPatchSet.swapEnd, "patch-iomfb-swapend",
-                             [dsc, "--target-size", FirmwareGuestDisplayPatchSet.swapEndTargetSize]))
-            }
+        } else {
+            dyld.append((swapEnd, "patch-iomfb-swapend", [dsc]))
         }
         dyld += [
             (FirmwareGuestSystemPatchSet.ios16PortsLookup, "patch-ios16-mach-ports", [dsc]),
@@ -3173,7 +3168,7 @@ struct VPhoneCustomFirmwareInstaller {
             dyld.filter { !preservedGLES.contains($0.id) },
             dsc: dsc, cacheRelative: cacheRelative, system: system, plan: plan, priorGuest: priorGuest,
             disabled: skippedGLES.union(skippedX1),
-            live: &live, notApplicable: &notApplicable, failures: &failures,
+            live: &live, notApplicable: &notApplicable, leftOut: &leftOut, failures: &failures,
         )
         try requireX1Bootstrap()
 
@@ -4212,6 +4207,7 @@ struct VPhoneCustomFirmwareInstaller {
         disabled: Set<String> = [],
         live: inout Set<String>,
         notApplicable: inout Set<String>,
+        leftOut: inout [String: FirmwarePatchLeftOut],
         failures: inout [String: String],
     ) throws {
         func enabled(_ id: String) -> Bool {
@@ -4236,17 +4232,6 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
         let undoAbsolute = (dsc as NSString).appendingPathComponent(Self.dscUndoLogLeaf)
-        // A verb also succeeds in a guest that has nothing to patch, so its
-        // exit status alone does not put the patch in the guest.
-        func apply(_ entry: (id: String, verb: String, args: [String])) throws {
-            let output = try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
-            if let fact = FirmwareGuestPatchOutcome.notNeededFact(inOutput: output) {
-                print("  [*] Not needed: \(entry.id) (\(fact))")
-                notApplicable.insert(entry.id)
-            } else {
-                live.insert(entry.id)
-            }
-        }
         let undoRelative = "\(cacheRelative)/\(Self.dscUndoLogLeaf)"
         // Convert the old X1 page runs or repair an earlier conversion before
         // any patch can use or remove the records that identify its writes.
@@ -4265,6 +4250,21 @@ struct VPhoneCustomFirmwareInstaller {
             return try? DyldSharedCacheUndoLog.decode(json, words: words)
         }
         let recorded = undoLog?.patchIDs ?? []
+
+        // A verb also succeeds in a guest that has nothing to patch, so its
+        // exit status alone does not put the patch in the guest. The undo log
+        // does: it names what an earlier install wrote into this cache.
+        func apply(_ entry: (id: String, verb: String, args: [String])) throws {
+            let output = try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
+            if let reason = FirmwareGuestPatchOutcome.leftOut(inOutput: output) {
+                leftOut[entry.id] = reason
+            } else if let fact = FirmwareGuestPatchOutcome.notNeededFact(inOutput: output), !recorded.contains(entry.id) {
+                print("  [*] Not needed: \(entry.id) (\(fact))")
+                notApplicable.insert(entry.id)
+            } else {
+                live.insert(entry.id)
+            }
+        }
 
         var revertable: [String] = []
         for entry in dyld {

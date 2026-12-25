@@ -2,6 +2,17 @@
 
 # Apple Watch
 
+## Frame size on watchOS 27.3 and later (2026-12-25)
+
+watchOS 27.3.1 (`24S320`) submits each frame in `0x830` bytes. The kernel of a
+watch machine on cloudOS 27.2 takes its kexts from watchOS 27.2 (`24S116`) and
+accepts `0x6e0` only, so it refuses every frame. That follows from the two sizes;
+the picture of such a guest has not been compared yet.
+`fw patch` converts the frame in the restore image now
+(`filesystem-boot-iomfb_swapend`, in `watchos` and `minimal`). watchOS 26.4 on cloudOS
+26.4 and 27.2 on 27.2 have equal sizes and stay as they are. See
+[Every swap size, and who decides](kernels.md#every-swap-size-and-who-decides-2026-12-25).
+
 ## Watch audio budget runtime check (2026-10-31)
 
 A fresh Watch7,18 VM on

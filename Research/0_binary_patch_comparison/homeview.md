@@ -17,6 +17,7 @@ bytes. A size-only change from 0x830 lost every swap with a zero ID.
 Both edits share one undo group. The kernel and other presets keep
 their previous display behavior. Since 2026-12-23 the whole structure is
 converted instead; see [iOS 27.3 swap layout](kernels.md#ios-273-swap-layout-2026-12-23).
+Since 2026-12-25 no release is named: the two sizes decide, also for 27.2.
 On 24V669 `system-breadboard-exp-mach_lookup` also admits the
 `com.apple.iconservices` endpoint. Without it the grid shows generic
 icons and BreadBoard reports Cocoa error 4099. The separate

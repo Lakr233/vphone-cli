@@ -213,6 +213,20 @@ struct FirmwareGuestPatchNotApplicableTests {
             #expect(line.contains(part))
         }
         #expect(FirmwarePatchMiss.summary(optional)?.contains(videoFlow) == true)
+
+        // Left out by facts: a miss that does not end the install, unless its step failed.
+        let swapEnd = FirmwareGuestDisplayPatchSet.swapEnd
+        let leftOut = FirmwarePatchLeftOut(facts: "sent 0x560, accepted 0x588", consequence: "no change is known")
+        for (reasons, isLeftOut) in [([:], true), ([swapEnd: "its step failed"], false)] as [([String: String], Bool)] {
+            let missed = FirmwareGuestPatchResolution.missedPatches(
+                enabled: [swapEnd], live: [], notApplicable: [], reasons: reasons, leftOut: [swapEnd: leftOut],
+            )
+            #expect(missed.map(\.identifier) == [swapEnd])
+            #expect(missed.map(\.isLeftOut) == [isLeftOut])
+            #expect(missed.first?.bootEssential == true)
+            let goesOn = (try? FirmwarePatchMiss.requireBootEssentials(missed, firmware: "")) != nil
+            #expect(goesOn == isLeftOut)
+        }
         #expect(FirmwarePatchMiss.summary([]) == nil)
 
         let essential = misses(without: ["dyld-boot-maxslide"])

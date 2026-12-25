@@ -125,7 +125,7 @@ enum VPhoneCustomFirmwareDyldSharedCacheVerbs {
 
     /// Tells the install that ran the verb why the patch is not in the guest.
     static func report(_ outcome: FirmwareGuestPatchOutcome) {
-        if let line = outcome.notNeededLine { print(line) }
+        if let line = outcome.line { print(line) }
     }
 
     /// `int(value, 0)`, which is how `cfw.py` reads `--target-size 0x560`.
@@ -603,10 +603,12 @@ struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
         presents nothing and the VM window stays black. Screenshots taken in the
         guest still work, because they do not go through this call.
 
-        --kernel reads the accepted size from the guest's kernelcache. Equal
-        sizes need nothing. iOS 27.3's 0x830-byte swap for a kernel that accepts
-        0x6e0 is converted field by field, because most of its fields moved. Any
-        other pair is an error, and nothing is written.
+        --kernel reads the accepted size from the guest's kernelcache, and the
+        two sizes decide. Equal sizes need nothing. A 0x830-byte swap for a
+        kernel that accepts 0x6e0 is converted field by field, because most of
+        its fields moved. A swap below 0x560 bytes is resized for a kernel that
+        accepts 0x560. No change is known for any other pair: it is reported as
+        left out, and nothing is written.
 
         --target-size sets the size instead, in any base `int(x, 0)` reads, and
         rewrites only the size move of an older release. Default is 0x588 for a
@@ -660,7 +662,7 @@ struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
         if let accepted {
             print("  [.] the guest's kernel accepts a 0x\(String(accepted, radix: 16, uppercase: true))-byte swap")
         }
-        try DyldSharedCacheIOMFBSwapEndPatcher.patch(
+        let result = try DyldSharedCacheIOMFBSwapEndPatcher.patch(
             chunksDirectory: chunksDirectory,
             targetSize: accepted ?? targetSize ?? DyldSharedCacheIOMFBSwapEndPatcher.defaultTargetSize,
             matchingKernel: accepted != nil,
@@ -670,6 +672,7 @@ struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
         try undo.persist(captured, dryRun: dryRun)
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.outcome)
     }
 }
 
