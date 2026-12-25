@@ -89,7 +89,7 @@ iOS 18.1 到 18.7.2 运行在各自版本的 cloudOS 上，用户空间来自 iP
 
 iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS 27.2 的内核会拒绝它。`VPhone.bundle` 3.3.0 及更新版本会转换每一帧。如果虚拟机的客户机环境较旧，窗口会一直是黑的，直到你更新客户机环境；见[故障排查](../help/troubleshooting.md#ios-273-的虚拟机窗口一直是黑的)。
 
-iOS 27.3.1 和 27.4 beta 使用相同的结构，应该可以正常显示，但尚未运行过。
+iOS 27.3.1 使用相同的结构，已在 3.4.6 上运行过。27.4 beta 应该可以正常显示，但尚未运行过。
 
 ### cloudOS 27.2 上的 iPhone19 机型
 
@@ -99,22 +99,25 @@ iOS 27.3.1 和 27.4 beta 使用相同的结构，应该可以正常显示，但�
 
 ## 3.x 的测试结果
 
-以下内容来自各版本的发布说明。3.3.3 和 3.4.0 的测试在搭载 M4 和 M1、运行 macOS 27.3.1 的 Mac 上进行；这两个版本都没有在 macOS 26 或更早版本上测试过。
+以下内容来自各版本的发布说明。3.3.3 和 3.4.0 的测试在搭载 M4 和 M1、运行 macOS 27.3.1 的 Mac 上进行；3.4.6 的测试在搭载 M4、运行 macOS 27.3.1 的 Mac 上进行。这几个版本都没有在 macOS 26 或更早版本上测试过。
 
 | 客户机 | 版本 | 上次运行所用版本 |
 | --- | --- | --- |
-| iPhone17,3 | cloudOS 27.2 上的 iOS 27.3 | 3.4.0 |
+| iPhone17,3 | cloudOS 27.2 上的 iOS 27.3.1 | 3.4.6 |
+| iPhone17,3 | iOS 26.6.2 | 3.4.6 |
+| iPhone19,4（iPhone Duo） | iOS 27.3.1 | 3.4.6 |
 | iPhone19,4（iPhone Duo） | cloudOS 27.2 上的 iOS 27.2 | 3.4.0 |
 | iPhone19,4（iPhone Duo） | cloudOS 26.4 上的 iOS 27.1 | 3.3.3 |
 | iPhone17,2 | iOS 26.5 | 3.3.3 |
 | iPhone（未记录机型） | iOS 18.6.2、27.0.1 和 27.2 | 3.3.2 |
-| iPad | iPadOS 27.0.1 | 3.4.0 |
+| iPad（iPad16,1） | iPadOS 27.3.1 | 3.4.6 |
 | Apple TV 4K | tvOS 26.6 | 3.4.0 |
-| Apple TV 4K（AppleTV14,1） | tvOS 27.0 | 3.3.1 |
-| HomePod | HomePod 软件 27.2 | 3.3.3 |
-| HomeView（HomeAccessory17,1） | 27.3，跳过了设置 | 3.3.3 |
-| Apple Watch | watchOS 27.2，运行到配对屏幕 | 3.3.3 |
-| Apple Vision Pro | visionOS 27.2.1 | 3.3.3 |
+| Apple TV 4K（AppleTV14,1） | tvOS 27.3.1 | 3.4.6 |
+| Apple TV HD（AppleTV5,3） | tvOS 26.6.1 | 3.4.6 |
+| HomePod mini（AudioAccessory5,1） | HomePod 软件 27.3.1 | 3.4.6 |
+| HomeView（HomeAccessory17,1） | 27.3.1，跳过了设置 | 3.4.6 |
+| Apple Watch（Watch7,18） | cloudOS 27.2 上的 watchOS 27.3.1，运行到配对屏幕 | 3.4.6 |
+| Apple Vision Pro | cloudOS 27.2 上的 visionOS 27.3.1 | 3.4.6 |
 
 ## 其他 iPhone 机型
 
@@ -132,7 +135,7 @@ iPhone17,3 以外的机型见[其他 iPhone 机型](iphone-models.md)。以下�
 
 ## iPadOS
 
-iPad 客户机见 [iPadOS 客户机](ipados.md)。iPadOS 27.0.1 已在 3.4.0 上运行过。iPad16,1 搭配 iPadOS 26.6.2 和 cloudOS `26.4-23E5207q` 的组合，上次检查时[使用的是 2.x](../legacy/firmware-results.md#ipados)。
+iPad 客户机见 [iPadOS 客户机](ipados.md)。iPadOS 27.0.1 已在 3.4.0 上运行过，27.3.1 已在 3.4.6 上运行过。iPad16,1 搭配 iPadOS 26.6.2 和 cloudOS `26.4-23E5207q` 的组合，上次检查时[使用的是 2.x](../legacy/firmware-results.md#ipados)。
 
 ## Apple TV、HomePod 与 HomeView
 
@@ -140,7 +143,7 @@ tvOS 27.0（24J361）、tvOS 27.2 beta（24K120）、tvOS 27.3.1（24K330）和 
 
 Apple TV 4K（第 4 代），即 `AppleTV18,1` / `J265AP`，目前仅供早期适配，使用 tvOS 27.2 beta 和 tvOS 27.3.1。它需要 macOS 27 和 `tvos-4k` 预设。上次检查时使用的是 2.x，当时启动到了语言屏幕，设置没有完成。见[适配记录](../../../Research/Firmware/tvos_support/apple-tv-4k.md)。
 
-运行 tvOS 26.6 的 Apple TV HD（AppleTV5,3）、运行 27.0 的 HomePod mini 和运行 watchOS 26.4 的 Watch7,18，上次检查时同样[使用的是 2.x](../legacy/firmware-results.md#macos-2662-宿主机)。
+更早的系统版本，例如运行 27.0 的 HomePod mini 和运行 watchOS 26.4 的 Watch7,18，上次检查时[使用的是 2.x](../legacy/firmware-results.md#macos-2662-宿主机)。
 
 全部补丁及各自的适用范围见[补丁清单](../../../Research/0_binary_patch_comparison.md)。
 

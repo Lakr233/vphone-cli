@@ -89,7 +89,7 @@ iOS 18.1〜18.7.2 は、それぞれのリリースに対応する cloudOS 上�
 
 iOS 27.3 は各フレームをより大きな構造体でディスプレイドライバに渡しますが、cloudOS 27.2 のカーネルはこれを拒否します。`VPhone.bundle` 3.3.0 以降はすべてのフレームを変換します。ゲスト環境がそれより古いマシンでは、更新するまでウィンドウが真っ黒になります。[トラブルシューティング](../help/troubleshooting.md#ios-273-で仮想マシンのウィンドウが真っ黒のまま)をご覧ください。
 
-iOS 27.3.1 と 27.4 ベータも同じ構造体を使うため動作するはずですが、まだ実行していません。
+iOS 27.3.1 も同じ構造体を使い、3.4.6 で実行済みです。27.4 ベータも動作するはずですが、まだ実行していません。
 
 ### cloudOS 27.2 の iPhone19 モデル
 
@@ -99,22 +99,25 @@ iOS 27.2 の iPhone19,4 で確認しました。ほかの iPhone19 モデルは�
 
 ## 3.x での結果
 
-各バージョンのリリースノートに基づきます。3.3.3 と 3.4.0 は、M4 と M1 を搭載した macOS 27.3.1 の Mac で実行しました。どちらも macOS 26 以前ではテストしていません。
+各バージョンのリリースノートに基づきます。3.3.3 と 3.4.0 は、M4 と M1 を搭載した macOS 27.3.1 の Mac で実行しました。3.4.6 は、M4 を搭載した macOS 27.3.1 の Mac で実行しました。いずれも macOS 26 以前ではテストしていません。
 
 | ゲスト | リリース | 最後に実行したバージョン |
 | --- | --- | --- |
-| iPhone17,3 | cloudOS 27.2 上の iOS 27.3 | 3.4.0 |
+| iPhone17,3 | cloudOS 27.2 上の iOS 27.3.1 | 3.4.6 |
+| iPhone17,3 | iOS 26.6.2 | 3.4.6 |
+| iPhone19,4（iPhone Duo） | iOS 27.3.1 | 3.4.6 |
 | iPhone19,4（iPhone Duo） | cloudOS 27.2 上の iOS 27.2 | 3.4.0 |
 | iPhone19,4（iPhone Duo） | cloudOS 26.4 上の iOS 27.1 | 3.3.3 |
 | iPhone17,2 | iOS 26.5 | 3.3.3 |
 | iPhone（モデルの記録なし） | iOS 18.6.2、27.0.1、27.2 | 3.3.2 |
-| iPad | iPadOS 27.0.1 | 3.4.0 |
+| iPad（iPad16,1） | iPadOS 27.3.1 | 3.4.6 |
 | Apple TV 4K | tvOS 26.6 | 3.4.0 |
-| Apple TV 4K（AppleTV14,1） | tvOS 27.0 | 3.3.1 |
-| HomePod | HomePod ソフトウェア 27.2 | 3.3.3 |
-| HomeView（HomeAccessory17,1） | 27.3、セットアップは省略 | 3.3.3 |
-| Apple Watch | watchOS 27.2、ペアリング画面まで | 3.3.3 |
-| Apple Vision Pro | visionOS 27.2.1 | 3.3.3 |
+| Apple TV 4K（AppleTV14,1） | tvOS 27.3.1 | 3.4.6 |
+| Apple TV HD（AppleTV5,3） | tvOS 26.6.1 | 3.4.6 |
+| HomePod mini（AudioAccessory5,1） | HomePod ソフトウェア 27.3.1 | 3.4.6 |
+| HomeView（HomeAccessory17,1） | 27.3.1、セットアップは省略 | 3.4.6 |
+| Apple Watch（Watch7,18） | cloudOS 27.2 上の watchOS 27.3.1、ペアリング画面まで | 3.4.6 |
+| Apple Vision Pro | cloudOS 27.2 上の visionOS 27.3.1 | 3.4.6 |
 
 ## その他の iPhone モデル
 
@@ -132,7 +135,7 @@ iPhone17,3 以外のモデルについては[その他の iPhone モデル](ipho
 
 ## iPadOS
 
-iPad ゲストについては [iPadOS ゲスト](ipados.md)をご覧ください。iPadOS 27.0.1 は 3.4.0 で実行済みです。cloudOS `26.4-23E5207q` 上の iPadOS 26.6.2 の iPad16,1 を最後に確認したのは [2.x](../legacy/firmware-results.md#ipados) です。
+iPad ゲストについては [iPadOS ゲスト](ipados.md)をご覧ください。iPadOS 27.0.1 は 3.4.0 で、27.3.1 は 3.4.6 で実行済みです。cloudOS `26.4-23E5207q` 上の iPadOS 26.6.2 の iPad16,1 を最後に確認したのは [2.x](../legacy/firmware-results.md#ipados) です。
 
 ## Apple TV、HomePod、HomeView
 
@@ -140,7 +143,7 @@ tvOS 27.0（24J361）、tvOS 27.2 ベータ（24K120）、tvOS 27.3.1（24K330�
 
 Apple TV 4K（第 4 世代）、`AppleTV18,1` / `J265AP` は、立ち上げ作業用としてのみ、tvOS 27.2 ベータと tvOS 27.3.1 で利用できます。macOS 27 と `tvos-4k` プリセットが必要です。最後に確認したのは 2.x で、言語選択画面まで起動しましたが、セットアップは完了していません。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください。
 
-tvOS 26.6 の Apple TV HD（AppleTV5,3）、27.0 の HomePod mini、watchOS 26.4 の Watch7,18 も、最後に確認したのは [2.x](../legacy/firmware-results.md#macos-2662-のホスト) です。
+27.0 の HomePod mini や watchOS 26.4 の Watch7,18 など、以前のリリースを最後に確認したのは [2.x](../legacy/firmware-results.md#macos-2662-のホスト) です。
 
 すべてのパッチとその適用先の一覧は、[パッチ一覧](../../../Research/0_binary_patch_comparison.md)をご覧ください。
 

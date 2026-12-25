@@ -261,7 +261,7 @@ with `cloudOS: .major(26)`:
 
 **Validation.** Unit-tested by `BackboardWirelessPerceptionTests` (`make -C
 VPhoneGuestComponents test-backboard-wirelessperception`) and
-`FirmwarePatchSetCatalogTests`. Boot-tested end-to-end on `uozi-m6-01` (Apple
+`FirmwarePatchSetCatalogTests`. Boot-tested end-to-end on a Mac (Apple
 M6, macOS 27.2.1) for `iPhone17,3` `27.3 (24C69)` on both `cloudOS 27.2 (24B115)`
 (full `vm create`, 236 patches, SplashBoard `.ktx` `decmpfs` type 16 read, Home,
 Settings, Safari) and `cloudOS 26.4 (23E5207q)` (`cfw install` with both
