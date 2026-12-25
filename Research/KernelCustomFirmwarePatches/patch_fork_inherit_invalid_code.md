@@ -1,5 +1,20 @@
 # `patchForkInheritInvalidCode` (`kernel-exp-frida_fork_inherit_invalid_code`)
 
+> **3.4.6: found on cloudOS 26.4 (release), 26.5, 26.6, 26.7 and 27.2 too.** Two of the
+> anchors below were true of the 26.4 beta kernel only:
+>
+> - From 26.4 on, the shared `vm_map_store_entry_link` call passes `mov w4, #1`, not 0.
+>   The finder takes any constant there, as long as the callee hands it on to
+>   `vm_map_entry_cs_associate`. The cave adds its bit to the flags (`movk`, where the
+>   listing below has `movz`), so what was there stays.
+> - The flags word, its permanent bit and the debug bit are read by
+>   `readVmMapEntryLayout()`; on 27.2 they are bits 16 and 23, not 19 and 27.
+>
+> Hooks: 26.4 beta `0xfffffe0008dcf074` (as before), 26.4 `0xfffffe0008b05ebc`, 26.5
+> `0xfffffe0008b0718c`, 26.6 `0xfffffe0008b0fd80`, 26.7 `0xfffffe0008b1030c`, 27.2
+> `0xfffffe0008da9d84`. cloudOS 26.1 has no `vm_map_fork(%p): attempting to fork` string,
+> so there the function is not found. Only the 26.4 beta kernel has been tested in a guest.
+
 ## Scope
 
 Opt-in Frida patch in `com.vphone.patchset.kernel.frida`, off in every preset

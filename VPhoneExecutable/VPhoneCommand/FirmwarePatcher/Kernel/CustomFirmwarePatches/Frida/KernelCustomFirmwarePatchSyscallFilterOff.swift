@@ -8,10 +8,11 @@
 // Frida's agent runs inside the target, so its own calls are judged against the
 // target's masks: in trustd, apsd, cfprefsd, backboardd or runningboardd the
 // agent is denied kqueue, thread_get_state and MIG routines it needs, and the
-// injection dies (`Autobox: trustd deny(1) syscall-mig 153`). The masks get past
-// `kernel-boot-syscallmask` on these processes, so this patch works at the other
-// end: the two mask accessors report "no filter" (NULL, the state of an
-// unfiltered task) and the MACF BSD syscall check allows. The rest of the
+// injection dies (`Autobox: trustd deny(1) syscall-mig 153`). The patch works
+// where a call is judged and leaves the masks themselves alone, since Sandbox
+// compares those of a process with its profile after each exec and panics when they
+// differ: the two mask accessors of the dispatch paths report "no filter" (NULL, the
+// state of an unfiltered task) and the MACF BSD syscall check allows. The rest of the
 // sandbox is untouched. Ported from mowisec/frida_patches_srd
 // (`syscall-filter-off`).
 // Reveal + validation: Research/KernelCustomFirmwarePatches/patch_syscall_filter_off.md.

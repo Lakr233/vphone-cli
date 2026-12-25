@@ -41,10 +41,6 @@ extension KernelCustomFirmwarePatcher {
     private static let forkInheritInvalidCodeID = "kernel-exp-frida_fork_inherit_invalid_code"
     private static let threadSetStateEntitlement = "com.apple.private.thread-set-state"
     private static let vmMapForkPanic = "vm_map_fork(%p): attempting to fork from a kernel map @%s:%d"
-    private static let vmMapProtectPanic = "vm_map_protect(%p,0x%llx,0x%llx) new=0x%x wired=%x @%s:%d"
-    /// Offset of the packed flags word in `struct vm_map_entry` (vm_map_xnu.h:
-    /// links, store and the alias/offset qword precede it).
-    private static let entryFlagsOffset: Int64 = 0x38
 
     @discardableResult
     func patchForkInheritInvalidCode() -> Bool {
@@ -54,19 +50,8 @@ extension KernelCustomFirmwarePatcher {
             log("  [-] vm_map_fork not recovered from its kernel-map panic; failing closed")
             return false
         }
-        guard let protect = functionReferencing(Self.vmMapProtectPanic) else {
-            log("  [-] vm_map_protect not recovered from its panic; failing closed")
-            return false
-        }
-        guard let assoc = findCsAssociateCall(in: protect) else {
-            log("  [-] vm_map_protect: no unique `mov x2, #remap_prot_copy ; bl vm_map_entry_cs_associate`; failing closed")
-            return false
-        }
-        guard let debugBit = debugEntryBit(in: assoc.function) else {
-            log("  [-] vm_map_entry_cs_associate: no vme_xnu_user_debug store after the debug-region call; failing closed")
-            return false
-        }
-        guard let site = findForkEntryLink(in: fork) else {
+        guard let layout = readVmMapEntryLayout() else { return false }
+        guard let site = findForkEntryLink(in: fork, layout) else {
             log("  [-] vm_map_fork: no unique share/fast-copy entry link with a callee-saved old entry; failing closed")
             return false
         }
@@ -75,7 +60,7 @@ extension KernelCustomFirmwarePatcher {
             return false
         }
         log("  [+] vm_map_fork at 0x\(String(fork, radix: 16)), link hook at 0x\(String(site.call, radix: 16)) (old entry x\(site.oldEntry))")
-        log("  [+] vm_map_entry_cs_associate at 0x\(String(assoc.function, radix: 16)) with flags 0x\(String(assoc.flags, radix: 16)), debug bit \(debugBit)")
+        log("  [+] vm_map_entry_cs_associate at 0x\(String(layout.associate, radix: 16)) with flags 0x\(String(layout.remapProtCopy, radix: 16)), debug bit \(layout.userDebug)")
         log("  [+] IOTaskHasEntitlement at 0x\(String(hasEntitlement, radix: 16))")
 
         let entitlement = Array(Self.forkInheritInvalidCodeEntitlement.utf8) + [0]
@@ -87,10 +72,10 @@ extension KernelCustomFirmwarePatcher {
         guard let caveData = buildForkInheritCave(
             at: cave,
             link: site.callee,
+            linkFlags: site.flags,
             oldEntry: site.oldEntry,
-            debugBit: debugBit,
+            layout: layout,
             hasEntitlement: hasEntitlement,
-            flags: assoc.flags,
             entitlement: entitlement,
         ) else {
             log("  [-] cave assembly or Capstone round-trip failed")
@@ -109,7 +94,7 @@ extension KernelCustomFirmwarePatcher {
             caveData,
             patchID: Self.forkInheritInvalidCodeID + ".cave",
             virtualAddress: fileOffsetToVA(cave),
-            description: "fork cave: old entry debug && IOTaskHasEntitlement(NULL, \(Self.forkInheritInvalidCodeEntitlement)) ? link with flags = remap_prot_copy : link [frida]",
+            description: "fork cave: old entry debug && IOTaskHasEntitlement(NULL, \(Self.forkInheritInvalidCodeEntitlement)) ? link with remap_prot_copy added : link [frida]",
         )
         emit(
             site.call,
@@ -123,24 +108,6 @@ extension KernelCustomFirmwarePatcher {
 
     // MARK: - Semantic matchers
 
-    /// The one function holding every ADRP+ADD reference to `string`.
-    private func functionReferencing(_ string: String) -> Int? {
-        guard let strOff = buffer.findString(string) else { return nil }
-        let starts = Set(findStringRefs(strOff).compactMap { findFunctionStart($0.adrpOff) })
-        guard starts.count == 1, let fn = starts.first else { return nil }
-        return fn
-    }
-
-    private func moveImmediate(_ insn: ARM64Instruction, to rd: ARM64Register) -> Int64? {
-        guard insn.mnemonic == "mov" || insn.mnemonic == "movz",
-              let o = insn.detail?.operands, o.count == 2,
-              o[0].type == .register, o[0].reg == rd, o[1].type == .immediate
-        else { return nil }
-        // Capstone folds the `lsl #n` of a movz alias into the immediate; a
-        // shift it leaves on the operand is applied here.
-        return o[1].shift.type == .lsl ? o[1].imm << Int64(o[1].shift.amount) : o[1].imm
-    }
-
     private func moveRegister(_ insn: ARM64Instruction) -> (rd: ARM64Register, rm: ARM64Register)? {
         guard insn.mnemonic == "mov", let o = insn.detail?.operands, o.count == 2,
               o[0].type == .register, o[1].type == .register
@@ -148,76 +115,23 @@ extension KernelCustomFirmwarePatcher {
         return (o[0].reg, o[1].reg)
     }
 
-    /// In vm_map_protect, `vm_map_entry_cs_associate(map, current, flags)` with
-    /// flags = VM_MAP_KERNEL_FLAGS_NONE + vmkf_remap_prot_copy: a single-bit
-    /// `mov x2, #imm` right before the `bl`, and a callee that tests that bit
-    /// of x2 (`tbz/tbnz x2, #n`). Exactly one such call.
-    private func findCsAssociateCall(in protect: Int) -> (function: Int, flags: UInt64)? {
-        let end = findFuncEnd(protect, maxSize: 0x2000)
-        let count = (end - protect) / 4
-        let w = disasm.disassemble(in: buffer.data, at: protect, count: count)
-        guard w.count == count else { return nil }
-        var hits: [(Int, UInt64)] = []
-        for i in 1 ..< count where w[i].mnemonic == "bl" {
-            guard let imm = moveImmediate(w[i - 1], to: .x(2)), imm > 0,
-                  imm & (imm - 1) == 0,
-                  let callee = decodeBL(at: protect + i * 4), jbIsInCodeRange(callee)
-            else { continue }
-            let bit = Int64(UInt64(imm).trailingZeroBitCount)
-            let body = disasm.disassemble(in: buffer.data, at: callee, count: 0x100 / 4)
-            let testsFlag = body.contains { insn in
-                guard insn.mnemonic == "tbz" || insn.mnemonic == "tbnz",
-                      let o = insn.detail?.operands, o.count == 3
-                else { return false }
-                return o[0].reg == .x(2) && o[1].type == .immediate && o[1].imm == bit
-            }
-            if testsFlag { hits.append((callee, UInt64(imm))) }
-        }
-        guard Set(hits.map(\.0)).count == 1, let first = hits.first else { return nil }
-        return first
-    }
-
-    /// The `vme_xnu_user_debug` bit: in vm_map_entry_cs_associate, the
-    /// debug-region path stores `ldr wF, [x1, #0x38] ; orr wF, wF, #(1 << b) ;
-    /// str wF, [x1, #0x38]` right after the call into the monitor. The first
-    /// such single-bit store after a `bl` is that one.
-    private func debugEntryBit(in assoc: Int) -> Int? {
-        let count = 0x400 / 4
-        let w = disasm.disassemble(in: buffer.data, at: assoc, count: count)
-        guard w.count == count, let firstCall = w.firstIndex(where: { $0.mnemonic == "bl" }) else { return nil }
-        func flagsAccess(_ insn: ARM64Instruction, _ mnemonic: String) -> ARM64Register? {
-            guard insn.mnemonic == mnemonic, let o = insn.detail?.operands, o.count == 2,
-                  o[0].type == .register, o[1].type == .memory, o[1].mem.base == .x(1),
-                  o[1].mem.index == .invalid, Int64(o[1].mem.disp) == Self.entryFlagsOffset
-            else { return nil }
-            return o[0].reg
-        }
-        for i in (firstCall + 1) ..< (count - 2) {
-            guard let reg = flagsAccess(w[i], "ldr"), w[i + 1].mnemonic == "orr",
-                  let o = w[i + 1].detail?.operands, o.count == 3,
-                  o[0].reg == reg, o[1].reg == reg, o[2].type == .immediate,
-                  o[2].imm > 0, o[2].imm & (o[2].imm - 1) == 0,
-                  flagsAccess(w[i + 2], "str") == reg
-            else { continue }
-            let bit = UInt64(o[2].imm).trailingZeroBitCount
-            // The packed word ends at bit 31; the flag is above the protections.
-            return bit > 14 && bit < 32 ? bit : nil
-        }
-        return nil
-    }
-
     /// vm_map_fork's link of a shared or quickly copied entry:
     ///
-    ///     mov x0, xMap ; mov x1, xNew ; mov x2, #0 ; mov x3, #0 ; mov x4, #0
+    ///     mov x0, xMap ; mov x1, xNew ; mov x2, #0 ; mov x3, #0 ; mov x4, #flags
     ///     bl  vm_map_store_entry_link
     ///
+    /// The flags are none up to cloudOS 26.4 beta, and one bit of their own from
+    /// 26.4 on, which the cave keeps.
+    ///
     /// The old entry is the register R of the inlined vm_map_entry_copy's
-    /// "inherit permanent" step: `ldr wA, [R, #0x38] ; and wA, wA, #(1 << 19)`
-    /// followed by a store of the merged word to `[xNew, #0x38]`. Two link
-    /// sites share the callee; the slow-copy loop links a copy entry, so the
+    /// "inherit permanent" step: `ldr wA, [R, #word] ; and wA, wA, #permanent`
+    /// followed by a store of the merged word to `[xNew, #word]`. A second link
+    /// site may share the callee; that slow-copy loop links a copy entry, so the
     /// right one is where x1 is the new entry and differs from R. R must be
     /// callee-saved and outside the cave's own x19…x23 (x24…x28).
-    private func findForkEntryLink(in fork: Int) -> (call: Int, callee: Int, oldEntry: UInt32)? {
+    private func findForkEntryLink(
+        in fork: Int, _ layout: KernelVmMapEntryLayout,
+    ) -> (call: Int, callee: Int, oldEntry: UInt32, flags: UInt64)? {
         let end = findFuncEnd(fork, maxSize: 0x2000)
         let count = (end - fork) / 4
         let w = disasm.disassemble(in: buffer.data, at: fork, count: count)
@@ -225,7 +139,7 @@ extension KernelCustomFirmwarePatcher {
         func ops(_ i: Int) -> [ARM64Operand] { w[i].detail?.operands ?? [] }
         func flagsMem(_ i: Int) -> ARM64Register? {
             guard let m = ops(i).last, m.type == .memory, m.mem.index == .invalid,
-                  Int64(m.mem.disp) == Self.entryFlagsOffset
+                  m.mem.disp == layout.flagsOffset
             else { return nil }
             return m.mem.base
         }
@@ -234,7 +148,8 @@ extension KernelCustomFirmwarePatcher {
         var pairs = Set<[UInt32]>()
         for i in 0 ..< max(0, count - 6) where w[i].mnemonic == "ldr" {
             guard let old = flagsMem(i), w[i + 1].mnemonic == "and",
-                  ops(i + 1).count == 3, ops(i + 1)[2].type == .immediate, ops(i + 1)[2].imm == 1 << 19,
+                  ops(i + 1).count == 3, ops(i + 1)[2].type == .immediate,
+                  ops(i + 1)[2].imm.nonzeroBitCount == 1, ops(i + 1)[2].imm & Int64(layout.associatedBits) != 0,
                   let store = (i + 2 ... i + 5).first(where: { w[$0].mnemonic == "str" && flagsMem($0) != nil }),
                   let new = flagsMem(store), new != old,
                   let rOld = registerNumber(old), let rNew = registerNumber(new)
@@ -245,20 +160,39 @@ extension KernelCustomFirmwarePatcher {
         let (oldEntry, newEntry) = (pair[0], pair[1])
         guard (24 ... 28).contains(oldEntry) else { return nil }
 
-        var sites: [(Int, Int)] = []
+        var sites: [(Int, Int, UInt64)] = []
         for i in 5 ..< count where w[i].mnemonic == "bl" {
             guard let m0 = moveRegister(w[i - 5]), m0.rd == .x(0),
                   let m1 = moveRegister(w[i - 4]), m1.rd == .x(1),
                   registerNumber(m1.rm) == newEntry,
                   moveImmediate(w[i - 3], to: .x(2)) == 0,
                   moveImmediate(w[i - 2], to: .x(3)) == 0,
-                  moveImmediate(w[i - 1], to: .x(4)) == 0,
-                  let callee = decodeBL(at: fork + i * 4), jbIsInCodeRange(callee)
+                  let flags = moveImmediate(w[i - 1], to: .x(4)) ?? moveImmediate(w[i - 1], to: .w(4)),
+                  let callee = decodeBL(at: fork + i * 4), jbIsInCodeRange(callee),
+                  linkAssociatesWithItsFlags(callee, layout.associate)
             else { continue }
-            sites.append((fork + i * 4, callee))
+            sites.append((fork + i * 4, callee, UInt64(bitPattern: flags)))
         }
         guard sites.count == 1, let site = sites.first else { return nil }
-        return (site.0, site.1, oldEntry)
+        return (site.0, site.1, oldEntry, site.2)
+    }
+
+    /// Whether the function at `link` hands its fifth argument on as the flags
+    /// of `vm_map_entry_cs_associate`.
+    private func linkAssociatesWithItsFlags(_ link: Int, _ associate: Int) -> Bool {
+        var kept: ARM64Register?
+        var third: ARM64Register?
+        for off in stride(from: link, to: findFuncEnd(link, maxSize: 0x1000), by: 4) {
+            guard let insn = disasAt(off) else { return false }
+            if let move = moveRegister(insn) {
+                if kept == nil, move.rm == .x(4) { kept = move.rd }
+                if move.rd == .x(2) { third = move.rm }
+            } else if insn.mnemonic == "bl" {
+                if decodeBL(at: off) == associate, let kept, third == kept { return true }
+                third = nil
+            }
+        }
+        return false
     }
 
     private func registerNumber(_ reg: ARM64Register) -> UInt32? {
@@ -301,15 +235,15 @@ extension KernelCustomFirmwarePatcher {
     private static let forkInheritCaveWords = 35
     private static let forkInheritCaveShape = [
         "pacibsp", "sub", "stp", "stp", "stp", "str", "mov", "mov", "mov", "mov",
-        "mov", "mov", "ldr", "tbz", "mov", "adrp", "add", "bl", "cbz", "mov",
+        "mov", "mov", "ldr", "tbz", "mov", "adrp", "add", "bl", "cbz", "movk",
         "mov", "mov", "mov", "mov", "mov", "bl", "ldr", "ldr", "ldr", "ldr",
         "ldr", "ldr", "ldr", "add", "retab",
     ]
 
     /// The cave vm_map_fork calls in place of
-    /// `vm_map_store_entry_link(map, entry, 0, 0, flags = 0)`. The link
-    /// associates the entry with the code-signing monitor using `flags`; the
-    /// cave changes only that argument:
+    /// `vm_map_store_entry_link(map, entry, 0, 0, flags)`. The link associates
+    /// the entry with the code-signing monitor using `flags`; the cave only adds
+    /// one bit to that argument:
     ///
     ///       pacibsp
     ///       sub  sp, sp, #0x40
@@ -317,13 +251,13 @@ extension KernelCustomFirmwarePatcher {
     ///       str  x23, [sp, #0x30]
     ///       mov  x29, sp
     ///       mov  x19…x23, x0…x4             ; the link's arguments
-    ///       ldr  w8, [xOLD, #0x38]          ; the parent's entry (callee-saved in vm_map_fork)
+    ///       ldr  w8, [xOLD, #word]          ; the parent's entry (callee-saved in vm_map_fork)
     ///       tbz  w8, #debug, link           ; not a debug region in the parent
     ///       mov  x0, #0                     ; NULL task: the current (parent) task
     ///       adrp x1, entitlement ; add x1, x1, #lo12
     ///       bl   IOTaskHasEntitlement
     ///       cbz  w0, link
-    ///       movz x23, #flags                ; vmkf_remap_prot_copy, as vm_map_protect passes it
+    ///       movk x23, #flag, lsl #lane      ; vmkf_remap_prot_copy, as vm_map_protect passes it
     /// link: mov  x0…x4, x19…x23
     ///       bl   vm_map_store_entry_link    ; its result stays in x0
     ///       ldr  x29, x30, x19…x23 from the frame
@@ -333,21 +267,24 @@ extension KernelCustomFirmwarePatcher {
     private func buildForkInheritCave(
         at cave: Int,
         link: Int,
+        linkFlags: UInt64,
         oldEntry: UInt32,
-        debugBit: Int,
+        layout: KernelVmMapEntryLayout,
         hasEntitlement: Int,
-        flags: UInt64,
         entitlement: [UInt8],
     ) -> Data? {
         guard (24 ... 28).contains(oldEntry) else { return nil }
         let frame: UInt32 = 0x40
         let strOff = cave + Self.forkInheritCaveWords * 4
         guard let caveVA = fileOffsetToVA(cave), let strVA = fileOffsetToVA(strOff) else { return nil }
-        // The flags are one bit; express it as one movz lane.
+        // The flag is one bit; it goes into the original flags with one movk, so
+        // nothing of those may be in its lane.
+        let flags = layout.remapProtCopy
         guard flags.nonzeroBitCount == 1 else { return nil }
         let bit = flags.trailingZeroBitCount
         let lane = UInt32(bit / 16 * 16)
         let laneValue = UInt16(truncatingIfNeeded: flags >> UInt64(lane))
+        guard linkFlags >> UInt64(lane) & 0xFFFF == 0 else { return nil }
         func pc(_ i: Int) -> Int { cave + i * 4 }
         let call = 20
         var words: [Data?] = [
@@ -363,14 +300,14 @@ extension KernelCustomFirmwarePatcher {
             words.append(ARM64Encoder.encodeMovX(rd: 19 + k, rm: k))
         }
         words += [
-            ARM64Encoder.encodeLdrWUnsignedOffset(rt: 8, rn: oldEntry, offset: UInt32(Self.entryFlagsOffset)),
-            ARM64Encoder.encodeTestBitBranch(nonzero: false, register: 8, bit: UInt32(debugBit), from: pc(13), to: pc(call)),
+            ARM64Encoder.encodeLdrWUnsignedOffset(rt: 8, rn: oldEntry, offset: UInt32(layout.flagsOffset)),
+            ARM64Encoder.encodeTestBitBranch(nonzero: false, register: 8, bit: layout.userDebug, from: pc(13), to: pc(call)),
             ARM64.movX0_0,
             ARM64Encoder.encodeADRP(rd: 1, pc: caveVA + 15 * 4, target: strVA),
             ARM64Encoder.encodeAddImm12(rd: 1, rn: 1, imm12: UInt32(strVA & 0xFFF)),
             ARM64Encoder.encodeBL(from: pc(17), to: hasEntitlement),
             ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: pc(18), to: pc(call)),
-            ARM64Encoder.encodeMovzX(rd: 23, imm16: laneValue, shift: lane),
+            ARM64Encoder.encodeMovkX(rd: 23, imm16: laneValue, shift: lane),
         ]
         for k: UInt32 in 0 ... 4 {
             words.append(ARM64Encoder.encodeMovX(rd: k, rm: 19 + k))
@@ -398,7 +335,7 @@ extension KernelCustomFirmwarePatcher {
         guard check.count == Self.forkInheritCaveWords,
               check.map(\.mnemonic) == Self.forkInheritCaveShape,
               op(12, 1)?.mem.base == .x(Int(oldEntry)),
-              op(13, 1)?.imm == Int64(debugBit), op(13, 2)?.imm == Int64(pc(call)),
+              op(13, 1)?.imm == Int64(layout.userDebug), op(13, 2)?.imm == Int64(pc(call)),
               op(17, 0)?.imm == Int64(hasEntitlement),
               op(18, 1)?.imm == Int64(pc(call)),
               op(19, 1).map({ $0.shift.type == .lsl ? $0.imm << Int64($0.shift.amount) : $0.imm }) == Int64(bitPattern: flags),

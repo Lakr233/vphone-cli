@@ -727,14 +727,15 @@ public enum FirmwareGuestSystemPatchSet {
                 identifier: textRecognitionANE,
                 title: "Accurate text recognition",
                 summary: """
-                Runs TextRecognition's E5 text detection and recognition models on the paravirtual \
-                Neural Engine, compiled from the host's copies of the same models, which are added \
-                beside the firmware's. Otherwise the guest picks CPU models the iPhone firmware has \
-                no weights for, and accurate recognition fails. Each app compiles the models once, \
-                on its first accurate request.
+                Runs TextRecognition's E5 text detection and recognition models on the CPU, compiled \
+                from the host's copies of the same models, which are added beside the firmware's. A \
+                guest has no Neural Engine, so TextRecognition otherwise picks a CPU detector the \
+                iPhone firmware has no weights for, and accurate recognition fails. Each app compiles \
+                the models once, on its first accurate request. Not needed, and reported so with the \
+                reason, when the guest's device tree has a Neural Engine or its system has no \
+                TextRecognition or no E5 models.
                 """,
                 target: .dyldSharedCache,
-                applicability: ios27,
             ),
             VPhonePatchDeclaration(
                 identifier: afscLZ4Fallback,

@@ -20,8 +20,6 @@
 
 static VPhoneDeviceOrientationSink *vpOrientationSink;
 static void (*vpOriginalServicesMatched)(id, SEL, id, id);
-static void (*vpOriginalSetupPipeline)(id, SEL, id);
-static void (*vpOriginalAccelerometerChanged)(id, SEL, id, NSInteger);
 static BOOL vpOrientationInstalled;
 
 static NSString *vpIvarContaining(Class cls, NSString *needle) {
@@ -119,6 +117,69 @@ static void vpOrientationServicesMatched(id manager, SEL selector, id matcher, i
     vpOrientationDeliver();
 }
 
+// MARK: - After a CoreMotion sample
+
+// BKOrientationManager asks CoreMotion for a sample when it turns its
+// orientation events on, which every start of SpringBoard does, and when it
+// refreshes the effective orientation. CoreMotion waits a second for a motion
+// coprocessor this board does not have and answers Unknown (0), which replaces
+// the direction the guest is held in. Both methods queue that work, so a
+// delivery made after them comes last.
+
+static void (*vpOriginalSetEventsEnabled)(id, SEL, BOOL);
+static void (*vpOriginalRefresh)(id, SEL);
+
+static void vpOrientationDeliverAgain(void) {
+    VPhoneDeviceOrientationSink *sink = vpOrientationSink;
+    dispatch_queue_t statusQueue;
+    @synchronized (sink) { statusQueue = sink.statusQueue; }
+    // Never on the caller's thread: the delivery waits for the manager's queue.
+    dispatch_async(statusQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @synchronized (sink) { sink.deliveredOrientation = 0; }
+        vpOrientationDeliver();
+    });
+}
+
+static void vpOrientationSetEventsEnabled(id manager, SEL selector, BOOL enabled) {
+    vpOriginalSetEventsEnabled(manager, selector, enabled);
+    if (enabled)
+        vpOrientationDeliverAgain();
+}
+
+static void vpOrientationRefresh(id manager, SEL selector) {
+    vpOriginalRefresh(manager, selector);
+    vpOrientationDeliverAgain();
+}
+
+static BOOL vpMethodTakes(Method method, const char *argument) {
+    char type[8] = "";
+    if (!method || method_getNumberOfArguments(method) != (argument ? 3 : 2))
+        return NO;
+    method_getReturnType(method, type, sizeof(type));
+    if (strcmp(type, "v") != 0)
+        return NO;
+    if (!argument)
+        return YES;
+    method_getArgumentType(method, 2, type, sizeof(type));
+    return strcmp(type, argument) == 0;
+}
+
+static void vpOrientationFollowSamples(Class cls) {
+    Method enable = class_getInstanceMethod(cls, sel_registerName("setOrientationEventsEnabled:"));
+    Method refresh = class_getInstanceMethod(cls, sel_registerName("refreshEffectiveDeviceOrientation"));
+    BOOL enables = vpMethodTakes(enable, @encode(BOOL)), refreshes = vpMethodTakes(refresh, NULL);
+    if (enables && !vpOriginalSetEventsEnabled) {
+        vpOriginalSetEventsEnabled = (void (*)(id, SEL, BOOL))method_getImplementation(enable);
+        method_setImplementation(enable, (IMP)vpOrientationSetEventsEnabled);
+    }
+    if (refreshes && !vpOriginalRefresh) {
+        vpOriginalRefresh = (void (*)(id, SEL))method_getImplementation(refresh);
+        method_setImplementation(refresh, (IMP)vpOrientationRefresh);
+    }
+    NSLog(@"[vphone-accelerometer] orientation kept after CoreMotion samples: events on %s, refresh %s",
+          enables ? "yes" : "method absent", refreshes ? "yes" : "method absent");
+}
+
 void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t statusChanged) {
     @synchronized (VPhoneDeviceOrientationSink.class) {
         if (!vpOrientationSink) {
@@ -146,6 +207,7 @@ void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t
                     vpOrientationSink.queueIvar = queueName;
                     vpOrientationSink.error = nil;
                 }
+                vpOrientationFollowSamples(object_getClass(manager));
                 vpOrientationInstalled = YES;
                 return;
             }
@@ -214,153 +276,4 @@ NSDictionary *VPhoneOrientationSinkStatus(void) {
             @"device_orientation": @(sink.deliveredOrientation), @"deliveries": @(sink.deliveries),
             @"error": sink.error ?: @""};
     }
-}
-
-// MARK: - SpringBoard's backlight seed
-
-static BOOL vpSpringBoardScreenIsOn(void) {
-    Class cls = NSClassFromString(@"SBBacklightController");
-    for (NSString *selectorName in @[@"sharedInstanceIfExists", @"sharedInstanceForMainDisplayIfExists"]) {
-        SEL selector = sel_registerName(selectorName.UTF8String);
-        if (![cls respondsToSelector:selector])
-            continue;
-        id controller = ((id (*)(id, SEL))objc_msgSend)(cls, selector);
-        SEL screenIsOn = sel_registerName("screenIsOn");
-        if (controller && [controller respondsToSelector:screenIsOn])
-            return ((BOOL (*)(id, SEL))objc_msgSend)(controller, screenIsOn);
-    }
-    return YES;
-}
-
-static void vpSpringBoardRefreshOrientationGate(id manager) {
-    Ivar backlight = class_getInstanceVariable(object_getClass(manager), "_backlightIsOn");
-    if (backlight)
-        *(BOOL *)((uint8_t *)(__bridge void *)manager + ivar_getOffset(backlight)) = vpSpringBoardScreenIsOn();
-    SEL deferral = sel_registerName("_updateOrientationInputsDeferralAnimated:");
-    if ([manager respondsToSelector:deferral])
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(manager, deferral, NO);
-    SEL updateInputs = sel_registerName("_updateInputs");
-    if ([manager respondsToSelector:updateInputs])
-        ((void (*)(id, SEL))objc_msgSend)(manager, updateInputs);
-}
-
-static void vpSpringBoardAccelerometerChanged(id manager, SEL selector, id accelerometer, NSInteger orientation) {
-    vpSpringBoardRefreshOrientationGate(manager);
-    vpOriginalAccelerometerChanged(manager, selector, accelerometer, orientation);
-    vpSpringBoardRefreshOrientationGate(manager);
-}
-
-static void vpOrientationSetupPipeline(id manager, SEL selector, id arbiter) {
-    vpOriginalSetupPipeline(manager, selector, arbiter);
-    Class cls = NSClassFromString(@"SBBacklightController");
-    SEL shared = sel_registerName("sharedInstanceIfExists");
-    if (![cls respondsToSelector:shared])
-        return;
-    id controller = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
-    SEL screenIsOn = sel_registerName("screenIsOn");
-    if (![controller respondsToSelector:screenIsOn])
-        return;
-    BOOL on = ((BOOL (*)(id, SEL))objc_msgSend)(controller, screenIsOn);
-    [manager setValue:@(on) forKey:@"_backlightIsOn"];
-    ((void (*)(id, SEL))objc_msgSend)(manager, sel_registerName("_updateOrientationEventsEnabledState"));
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(manager,
-        sel_registerName("_updateOrientationInputsDeferralAnimated:"), NO);
-    NSLog(@"[vphone-accelerometer] Recomputed orientation gates after backlight seed: %d", on);
-}
-
-// MARK: - SpringBoard's wake
-
-// SpringBoard stops listening for device orientation while the screen is off
-// (_updateOrientationEventsEnabledState) and, turning it back on, does not ask
-// where the device is. A real device sends a new orientation with the next
-// gravity sample; this one holds still, so a turn made with the screen off
-// stayed unapplied after it came on. Give the pipeline the accelerometer's
-// current orientation each time the backlight animates on, as that sample
-// would. An unchanged orientation changes nothing.
-static void (*vpOriginalBacklightWillAnimateFloat)(id, SEL, id, float, NSInteger);
-static void (*vpOriginalBacklightWillAnimateDouble)(id, SEL, id, double, NSInteger);
-
-static void vpSpringBoardRedeliverOrientation(id manager) {
-    Ivar ivar = class_getInstanceVariable(object_getClass(manager), "_accelerometer");
-    id accelerometer = ivar ? object_getIvar(manager, ivar) : nil;
-    SEL current = sel_registerName("currentDeviceOrientation");
-    SEL changed = sel_registerName("accelerometer:didChangeDeviceOrientation:");
-    if (![accelerometer respondsToSelector:current] || ![manager respondsToSelector:changed])
-        return;
-    // SpringBoard's own accelerometer answered 0 after a SpringBoard restart,
-    // until its first delivery. An instance of our own, which never takes
-    // delivery, reads where backboardd has the device now; SpringBoard's
-    // answer stands in only when it cannot.
-    static id fresh;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ fresh = [[object_getClass(accelerometer) alloc] init]; });
-    NSInteger orientation = [fresh respondsToSelector:current]
-        ? ((NSInteger (*)(id, SEL))objc_msgSend)(fresh, current) : 0;
-    if (orientation < 1 || orientation > 4)
-        orientation = ((NSInteger (*)(id, SEL))objc_msgSend)(accelerometer, current);
-    if (orientation < 1 || orientation > 4)
-        return;
-    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(manager, changed, accelerometer, orientation);
-}
-
-static void vpSpringBoardBacklightAnimated(id manager, double factor) {
-    if (factor <= 0)
-        return;
-    // After the original has turned orientation events back on.
-    dispatch_async(dispatch_get_main_queue(), ^{ vpSpringBoardRedeliverOrientation(manager); });
-}
-
-static void vpSpringBoardBacklightWillAnimateFloat(id manager, SEL selector, id controller, float factor, NSInteger source) {
-    vpOriginalBacklightWillAnimateFloat(manager, selector, controller, factor, source);
-    vpSpringBoardBacklightAnimated(manager, factor);
-}
-
-static void vpSpringBoardBacklightWillAnimateDouble(id manager, SEL selector, id controller, double factor, NSInteger source) {
-    vpOriginalBacklightWillAnimateDouble(manager, selector, controller, factor, source);
-    vpSpringBoardBacklightAnimated(manager, factor);
-}
-
-static void VPhoneOrientationWakeInstall(void) {
-    static BOOL installed;
-    if (installed)
-        return;
-    Class cls = NSClassFromString(@"SBTraitsEmbeddedDisplayPipelineManager");
-    Method method = class_getInstanceMethod(cls, sel_registerName("backlightController:willAnimateBacklightToFactor:source:"));
-    if (!method || method_getNumberOfArguments(method) != 5 || !class_getInstanceVariable(cls, "_accelerometer")) {
-        NSLog(@"[vphone-accelerometer] SpringBoard backlight wake API unavailable");
-        return;
-    }
-    char factorType[16] = {0};
-    method_getArgumentType(method, 3, factorType, sizeof factorType);
-    if (factorType[0] == 'f')
-        vpOriginalBacklightWillAnimateFloat = (void (*)(id, SEL, id, float, NSInteger))method_setImplementation(
-            method, (IMP)vpSpringBoardBacklightWillAnimateFloat);
-    else if (factorType[0] == 'd')
-        vpOriginalBacklightWillAnimateDouble = (void (*)(id, SEL, id, double, NSInteger))method_setImplementation(
-            method, (IMP)vpSpringBoardBacklightWillAnimateDouble);
-    else {
-        NSLog(@"[vphone-accelerometer] Unexpected backlight factor type %s", factorType);
-        return;
-    }
-    installed = YES;
-}
-
-void VPhoneOrientationGateInstall(void) {
-    VPhoneOrientationWakeInstall();
-    Class cls = NSClassFromString(@"SBTraitsEmbeddedDisplayPipelineManager");
-    Method method = class_getInstanceMethod(cls, sel_registerName("setupDefaultPipelineForArbiter:"));
-    if (method && method_getNumberOfArguments(method) == 3 &&
-        class_getInstanceVariable(cls, "_backlightIsOn") &&
-        [cls instancesRespondToSelector:sel_registerName("_updateOrientationInputsDeferralAnimated:")]) {
-        vpOriginalSetupPipeline = (void (*)(id, SEL, id))method_setImplementation(method, (IMP)vpOrientationSetupPipeline);
-        return;
-    }
-    Method changed = class_getInstanceMethod(cls, sel_registerName("accelerometer:didChangeDeviceOrientation:"));
-    if (changed && method_getNumberOfArguments(changed) == 4 && class_getInstanceVariable(cls, "_backlightIsOn") &&
-        [cls instancesRespondToSelector:sel_registerName("_updateOrientationInputsDeferralAnimated:")]) {
-        vpOriginalAccelerometerChanged = (void (*)(id, SEL, id, NSInteger))method_setImplementation(
-            changed, (IMP)vpSpringBoardAccelerometerChanged);
-        return;
-    }
-    NSLog(@"[vphone-accelerometer] SpringBoard orientation gate API unavailable");
 }

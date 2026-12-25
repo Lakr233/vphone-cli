@@ -146,21 +146,19 @@ extension KernelPatcher {
         // Collect unique caller function starts.
         var seenFuncs = Set<Int>()
         var hits: [Int] = []
+        // `cmp w0, #1 ; b.ne`: only SHA-1 is refused.
+        var refusesOnlySHA1 = Set<Int>()
 
         for (adrpOff, _) in refs {
             guard let callerStart = findFunctionStart(adrpOff),
                   !seenFuncs.contains(callerStart) else { continue }
             seenFuncs.insert(callerStart)
 
-            // Find caller end: scan forward for next PACIBSP (= next function boundary).
-            let callerEnd = nextFunctionBoundary(after: callerStart, maxSize: 0x2000)
+            let callerEnd = findFuncEnd(callerStart, maxSize: 0x2000)
 
             // Collect BL targets by direct instruction decode across the caller body.
             var blTargets = Set<Int>()
             for scan in stride(from: callerStart, to: callerEnd, by: 4) {
-                if scan > callerStart, buffer.readU32(at: scan) == ARM64.pacibspU32 {
-                    break
-                }
                 if let target = decodeBL(at: scan) {
                     blTargets.insert(target)
                 }
@@ -171,14 +169,9 @@ extension KernelPatcher {
             for blTarget in blTargets.sorted() {
                 guard isWithinCodeRange(blTarget) else { continue }
                 let target = functionBody(at: blTarget)
-                let calleeEnd = nextFunctionBoundary(after: target, maxSize: 0x200)
+                let calleeEnd = findFuncEnd(target, maxSize: 0x200)
 
                 for off in stride(from: target, to: calleeEnd - 4, by: 4) {
-                    // Stop at next function boundary.
-                    if off > target, buffer.readU32(at: off) == ARM64.pacibspU32 {
-                        break
-                    }
-
                     let insns = disasm.disassemble(in: buffer.data, at: off, count: 2)
                     guard insns.count >= 2 else { continue }
                     let i0 = insns[0], i1 = insns[1]
@@ -188,7 +181,7 @@ extension KernelPatcher {
                     let op0 = detail0.operands[0]
                     let op1 = detail0.operands[1]
                     guard op0.type == .register, op0.reg == .w(0) else { continue }
-                    guard op1.type == .immediate, Self.isSHA256RejectCompare(op1.imm) else { continue }
+                    guard op1.type == .immediate else { continue }
 
                     // Must be preceded by a BL within 2 instructions (4 or 8 bytes back).
                     var hasBlBefore = false
@@ -199,12 +192,20 @@ extension KernelPatcher {
                         }
                     }
                     guard hasBlBefore else { continue }
-                    hits.append(off)
+                    if Self.isSHA256RejectCompare(op1.imm) {
+                        hits.append(off)
+                    } else {
+                        refusesOnlySHA1.insert(off)
+                    }
                 }
             }
         }
 
         let uniqueHits = Array(Set(hits)).sorted()
+        if uniqueHits.isEmpty, refusesOnlySHA1.count == 1, let off = refusesOnlySHA1.first {
+            log("  [=] the hash type gate at \(String(format: "0x%X", off)) refuses only SHA-1; nothing to patch")
+            return true
+        }
         guard uniqueHits.count == 1 else {
             log("  [-] expected 1 postValidation compare site, found \(uniqueHits.count)")
             return false
@@ -222,18 +223,6 @@ extension KernelPatcher {
     }
 
     // MARK: - Private helpers
-
-    /// Find the start offset of the next function after `start` (exclusive),
-    /// up to `maxSize` bytes ahead. Returns `start + maxSize` if none found.
-    private func nextFunctionBoundary(after start: Int, maxSize: Int) -> Int {
-        let limit = min(start + maxSize, buffer.count)
-        for off in stride(from: start + 4, to: limit, by: 4) {
-            if buffer.readU32(at: off) == ARM64.pacibspU32 {
-                return off
-            }
-        }
-        return limit
-    }
 
     /// Return true if `offset` falls within any known code range.
     private func isWithinCodeRange(_ offset: Int) -> Bool {

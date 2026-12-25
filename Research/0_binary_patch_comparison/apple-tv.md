@@ -25,9 +25,9 @@ declaration or instruction patch. An arm64e Apple TV now admits
 `tvos` and `tvos-4k` and on the plain-arm64 HD. On TV the environment is
 `launchdhook-vphone.dylib` and `SystemHook-vphone.dylib` alone, their
 `LC_BUILD_VERSION` rewritten to tvOS (`MachOBuildPlatform`) and re-signed at
-install, with `/vh`; turning it off removes them. The launchd patch is
-unchanged: on `tv4k`'s tvOS 26.6 arm64e launchd it rewrote `tbnz w0, #0,
-0xdac4` at `0xDA68` to `b 0xdac4` (anchor `jetsam property category`) and
+install, with `/vh`; turning it off removes them. The launchd patch was
+the same as elsewhere (its site
+[has changed since](launchd-and-trust.md)), and
 `/vh` went in as `LC_LOAD_WEAK_DYLIB`. With both on, `tv4k` booted to the
 home screen with SystemHook in every process and the vphoned RootHide root
 as `VPHONE_JB_ROOT`; with both off again launchd came back from its backup

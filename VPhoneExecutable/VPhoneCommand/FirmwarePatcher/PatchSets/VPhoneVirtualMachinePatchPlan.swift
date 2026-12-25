@@ -72,6 +72,41 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         return true
     }
 
+    /// What ``followGuestSelection(preset:blocked:allowed:device:)`` changed.
+    public struct GuestSelectionChange: Sendable, Equatable {
+        /// False when the preset does not resolve: the recorded plan stays.
+        public var isResolved: Bool
+        /// On in today's selection and not in the plan.
+        public var added: [String]
+        /// On in the plan and not in today's selection.
+        public var dropped: [String]
+        /// Selected, but only another kind of device has a use for them.
+        public var forAnotherDevice: [String]
+    }
+
+    /// Follows today's selection as an install does: then leaves out what only
+    /// another kind of device has a use for, unless someone chose it by name.
+    public mutating func followGuestSelection(
+        preset: VPhonePatchPreset?,
+        blocked: Set<String>,
+        allowed: Set<String>,
+        device: VPhoneGuestDevice,
+    ) -> GuestSelectionChange {
+        let recorded = Set(enabledPatches)
+        let isResolved = preset.map { followGuestSelection(preset: $0, blocked: blocked, allowed: allowed) } ?? false
+        let other = FirmwareGuestPatchResolution.patchesForAnotherDevice(
+            enabled: Set(enabledPatches), device: device, preset: preset, allowed: allowed,
+        )
+        enabledPatches.removeAll(where: other.contains)
+        let enabled = Set(enabledPatches)
+        return GuestSelectionChange(
+            isResolved: isResolved,
+            added: enabled.subtracting(recorded).sorted(),
+            dropped: recorded.subtracting(enabled).subtracting(other).sorted(),
+            forAnotherDevice: other.sorted(),
+        )
+    }
+
     /// Why `identifier` is off, for the install's log. A patch that was selected
     /// and dropped by its declared releases is not one the preset left out.
     public func reasonOff(
@@ -114,13 +149,13 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         enabledPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
             container.decode([String].self, forKey: .enabledPatches),
         )
-        notApplicablePatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        notApplicablePatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .notApplicablePatches) ?? [],
         )
-        unplacedPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        unplacedPatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .unplacedPatches) ?? [],
         )
-        otherReleasePatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+        otherReleasePatches = try FirmwarePatchSetCatalog.currentExcludedIdentifiers(
             container.decodeIfPresent([String].self, forKey: .otherReleasePatches) ?? [],
         )
         iOSBaseVersion = try container.decodeIfPresent(String.self, forKey: .iOSBaseVersion)

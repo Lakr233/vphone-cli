@@ -351,6 +351,26 @@ extension DeviceTreePatcher {
         return (before, property.value)
     }
 
+    /// The Neural Engine type a guest's device tree names, or nil when it has no
+    /// engine. MobileGestalt answers `AppleNeuralEngineSubtype` from the first
+    /// `ane-type` property anywhere in the tree. Takes an IM4P or its payload.
+    public static func neuralEngineType(from data: Data) throws -> Data? {
+        let payload: Data
+        if let im4p = try? IM4P(data) {
+            guard im4p.fourcc == "dtre", !im4p.isEncrypted else {
+                throw PatcherError.invalidFormat("Neural Engine type: expected an unencrypted dtre IM4P")
+            }
+            payload = try im4p.payload()
+        } else {
+            payload = data
+        }
+        func type(in node: DTNode) -> Data? {
+            node.properties.first { $0.name == "ane-type" }?.value
+                ?? node.children.lazy.compactMap(type).first
+        }
+        return type(in: try DeviceTreePatcher(data: payload, verbose: false).parsePayload(payload))
+    }
+
     /// MobileGestalt matches this exact 20-byte donor token against its product
     /// table; VirtualAudio uses that result to select the HomePod mini's enum 4
     /// routing. Root model strings alone do not select the native audio family.

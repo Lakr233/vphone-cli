@@ -73,19 +73,101 @@ struct CustomFirmwareGuestFactsTests {
             FirmwareGuestSystemPatchSet.homeViewNetwork, FirmwareGuestSystemPatchSet.homeViewWidgetFallback,
             FirmwareGuestSystemPatchSet.homeViewHomeGesture,
         ])
-        for (feature, names) in CustomFirmwareHomeViewShell.names {
-            try SyntheticDyldCache(images: [.init(installName: "/usr/lib/libshell.dylib", strings: names)]).withDirectory {
-                try CustomFirmwareHomeViewShell.require(feature, in: DyldSharedCacheChunkSet(directory: $0))
+        func missed(_ feature: String, _ cache: SyntheticDyldCache) throws -> Set<String> {
+            try cache.withDirectory {
+                try Set(CustomFirmwareHomeViewShell.unsupported([feature], in: DyldSharedCacheChunkSet(directory: $0)).keys)
             }
+        }
+        for (feature, names) in CustomFirmwareHomeViewShell.names {
+            #expect(try missed(feature, .init(images: [.init(installName: "/usr/lib/libshell.dylib", strings: names)])).isEmpty)
             // A longer string that ends or starts with the name is another name.
             let last = try #require(names.last)
             for replacement in [[], ["x" + last], [last + "x"]] {
                 let strings = names.dropLast() + replacement
-                try SyntheticDyldCache(images: [.init(installName: "/usr/lib/libshell.dylib", strings: Array(strings))]).withDirectory { directory in
-                    let chunks = try DyldSharedCacheChunkSet(directory: directory)
-                    #expect(throws: PatcherError.self) { try CustomFirmwareHomeViewShell.require(feature, in: chunks) }
-                }
+                let cache = SyntheticDyldCache(images: [.init(installName: "/usr/lib/libshell.dylib", strings: Array(strings))])
+                #expect(try missed(feature, cache) == [feature])
             }
         }
+    }
+
+    /// 24V690 has eight of the names only in a read-only mapping of another
+    /// subcache, which a search beside the code did not see.
+    @Test(arguments: [1, 3, 5])
+    func `the names count in every mapping of every subcache`(protection: Int) throws {
+        let features = Set(CustomFirmwareHomeViewShell.names.keys)
+        let names = CustomFirmwareHomeViewShell.names.values.flatMap(\.self)
+        let code = SyntheticDyldCache.Image(installName: "/usr/lib/libshell.dylib", strings: ["CWFInterface"])
+        try SyntheticDyldCache(images: [code], names: names, namesProtection: protection).withDirectory { directory in
+            let missed = try CustomFirmwareHomeViewShell.unsupported(features, in: DyldSharedCacheChunkSet(directory: directory))
+            #expect(missed.isEmpty, "\(missed)")
+        }
+        // One name less leaves out the feature that hooks it, and says which.
+        let network = FirmwareGuestSystemPatchSet.homeViewNetwork
+        try SyntheticDyldCache(
+            images: [code], names: names.filter { $0 != "setEventID:" }, namesProtection: protection,
+        ).withDirectory { directory in
+            let missed = try CustomFirmwareHomeViewShell.unsupported(features, in: DyldSharedCacheChunkSet(directory: directory))
+            #expect(Set(missed.keys) == [network])
+            #expect(missed[network]?.description.contains("hooks setEventID:, which") == true)
+        }
+    }
+
+    @Test
+    func `a BreadBoard the library does not fit keeps its lookups`() throws {
+        let features = Set(CustomFirmwareHomeViewShell.names.keys)
+        var steps: [Set<String>] = [], settled: [Set<String>] = []
+        let whole = try CustomFirmwareHomeViewShell.compose(features, prior: [], settle: { settled.append($0) }) {
+            steps.append($0)
+        }
+        #expect(whole == nil)
+        #expect(steps == [features] && settled == [features])
+
+        (steps, settled) = ([], [])
+        let alone = try CustomFirmwareHomeViewShell.compose(features, prior: features, settle: { settled.append($0) }) { library in
+            steps.append(library)
+            guard !library.isEmpty else { return }
+            var other = HomeViewHeaderTests.executable()
+            other[32] = 0x26 // LC_FUNCTION_STARTS, so there is no command to reuse
+            try CustomFirmwareInjectDylib.prepareHomeViewHeader(&other)
+        }
+        #expect("\(try #require(alone))".contains("no empty data-in-code command"))
+        #expect(steps == [features, []] && settled == [[]])
+
+        // Its files could not be completed: the program is written again without.
+        (steps, settled) = ([], [])
+        let incomplete = try CustomFirmwareHomeViewShell.compose(features, prior: [], settle: { kept in
+            settled.append(kept)
+            if !kept.isEmpty { throw PatcherError.fileNotFound("policy") }
+        }) { steps.append($0) }
+        #expect(incomplete != nil)
+        #expect(steps == [features, []] && settled == [features, []])
+
+        (steps, settled) = ([], [])
+        let off = try CustomFirmwareHomeViewShell.compose([], prior: features, settle: { settled.append($0) }) { steps.append($0) }
+        #expect(off == nil)
+        #expect(steps == [[]] && settled == [[]])
+    }
+
+    /// The program on disk is the one from before the install then: a new guest
+    /// keeps none of the files, an older one those of the features it had.
+    @Test
+    func `a BreadBoard that cannot be written keeps only what it had`() throws {
+        struct Unreadable: Error {}
+        struct Full: Error {}
+        let features = Set(CustomFirmwareHomeViewShell.names.keys)
+        for prior in [[], [FirmwareGuestSystemPatchSet.homeViewNetwork], features] {
+            var settled: [Set<String>] = []
+            #expect(throws: Unreadable.self) {
+                _ = try CustomFirmwareHomeViewShell.compose(features, prior: prior, settle: { settled.append($0) }) { _ in
+                    throw Unreadable()
+                }
+            }
+            #expect(settled == [prior])
+        }
+        // Files that could not be taken back are named beside the cause.
+        let error = #expect(throws: PatcherError.self) {
+            _ = try CustomFirmwareHomeViewShell.compose([], prior: [], settle: { _ in throw Full() }) { _ in throw Unreadable() }
+        }
+        #expect(error?.description.contains("Unreadable") == true && error?.description.contains("Full") == true)
     }
 }

@@ -207,4 +207,83 @@ struct VPhoneVirtualMachinePatchPlanTests {
         #expect(followed4)
         #expect(!kept.isEnabled(patch) && kept.reasonOff(patch) == "not needed by this guest")
     }
+
+    /// A `PatchSelection.plist` of an earlier release that names patches which were
+    /// renamed, merged or withdrawn since must not stop the machine from being patched.
+    @Test(arguments: ["BlockedPatches", "AllowedPatches"])
+    func `A selection that names old patches still gives a plan`(list: String) throws {
+        // A patch of a set the preset does not carry is refused with the way out (PatchScopeTests).
+        let renamed = FirmwarePatchSetCatalog.renamedPatches
+            .filter { $0.value != FirmwareRestoreImagePatchSet.launchdCacheLoader }
+        let old = Array(renamed.keys) + FirmwarePatchSetCatalog.mergedPatches.keys
+            + FirmwarePatchSetCatalog.withdrawnPatches + ["kernel-boot-kcall10"]
+        let record = try PropertyListSerialization.data(
+            fromPropertyList: ["Preset": "standard", list: old] as [String: Any], format: .xml, options: 0,
+        )
+        let selection = try PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: record)
+
+        let pipeline = FirmwarePipeline(
+            vmDirectory: FileManager.default.temporaryDirectory, variant: .jb, verbose: false,
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            blockedPatches: Set(selection.blockedPatches), allowedPatches: Set(selection.allowedPatches),
+        )
+        let plan = try #require(try pipeline.resolvePlan(iOSBase: VPhoneVersion("27.3.1"), cloudOS: VPhoneVersion("27.2")))
+        #expect(plan.isEnabled("kernel-boot-kcall10") == (list == "AllowedPatches"))
+        for new in FirmwarePatchSetCatalog.mergedPatches.values {
+            #expect(plan.isEnabled(new), "\(new) must stay on")
+        }
+    }
+
+    /// A list of patches that stay off names only the old patch. Read as the one
+    /// it was merged into, it would keep that one off as well.
+    @Test(arguments: ["NotApplicablePatches", "UnplacedPatches", "OtherReleasePatches"])
+    func `an old patch that stayed off does not keep its successor off`(list: String) throws {
+        let merged = FirmwarePatchSetCatalog.mergedPatches.keys.sorted()
+        let plan = try PropertyListDecoder().decode(Plan.self, from: PropertyListSerialization.data(fromPropertyList: [
+            "Preset": "standard", "EnabledPatches": [String](), list: merged,
+            "IOSBaseVersion": "27.3.1", "CloudOSVersion": "27.2",
+        ] as [String: Any], format: .binary, options: 0))
+        #expect(!merged.isEmpty)
+        #expect((plan.notApplicablePatches + plan.unplacedPatches + plan.otherReleasePatches).isEmpty)
+    }
+
+    // MARK: - Patches of another kind of device
+
+    /// The call an install and an environment update make. A preset exported
+    /// before the bundle knew the HomeView and visionOS patches selects them on
+    /// every device, and an iPhone's install ended with a refusal.
+    @Test func anOlderBlockPresetFollowsTheKindOfDevice() throws {
+        let gesture = FirmwareGuestSystemPatchSet.homeViewHomeGesture
+        let services = FirmwareGuestSystemPatchSet.visionOSNonfatalServices
+        let older = VPhonePatchPreset(
+            identifier: "older", title: "Older", summary: "Exported by an older bundle.",
+            patchSets: FirmwarePatchSetCatalog.standardPreset.patchSets,
+            selection: .block(FirmwarePatchSetCatalog.manualOnlyPatches.subtracting([gesture, services])),
+        )
+        let recorded = try PropertyListDecoder().decode(Plan.self, from: PropertyListSerialization.data(fromPropertyList: [
+            "Preset": "older", "EnabledPatches": [services], "IOSBaseVersion": "27.3.1", "CloudOSVersion": "26.4",
+        ] as [String: Any], format: .binary, options: 0))
+
+        var plan = recorded
+        let change = plan.followGuestSelection(preset: older, blocked: [], allowed: [], device: .iPhone17_3)
+        #expect(change.isResolved)
+        #expect(Set([gesture, services]).isSubset(of: change.forAnotherDevice))
+        #expect(!plan.isEnabled(gesture) && !plan.isEnabled(services))
+        #expect(!change.added.contains(gesture) && !change.dropped.contains(services))
+        #expect(FirmwareGuestPatchResolution.refusal(enabled: Set(plan.enabledPatches), for: .iPhone17_3) == nil)
+        #expect(Set([gesture, services]).isSubset(of: FirmwareGuestPatchResolution.patchesForOtherDevices(than: .iPhone17_3)))
+
+        // A HomeView keeps its own, and one named by the owner stays and stops.
+        plan = recorded
+        let own = plan.followGuestSelection(preset: older, blocked: [], allowed: [], device: .homeAccessory17_1)
+        #expect(plan.isEnabled(gesture) && !own.forAnotherDevice.contains(gesture))
+        plan = recorded
+        _ = plan.followGuestSelection(preset: older, blocked: [], allowed: [gesture], device: .iPhone17_3)
+        #expect(FirmwareGuestPatchResolution.refusal(enabled: Set(plan.enabledPatches), for: .iPhone17_3) != nil)
+
+        // A preset that does not resolve leaves the recorded plan, without them.
+        plan = recorded
+        let unread = plan.followGuestSelection(preset: nil, blocked: [], allowed: [], device: .iPhone17_3)
+        #expect(!unread.isResolved && unread.forAnotherDevice == [services] && plan.enabledPatches.isEmpty)
+    }
 }

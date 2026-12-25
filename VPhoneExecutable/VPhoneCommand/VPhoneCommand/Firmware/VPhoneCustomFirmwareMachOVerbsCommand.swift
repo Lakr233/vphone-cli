@@ -248,19 +248,17 @@ struct VPhoneCustomFirmwarePatchLaunchdJetsamCommand: ParsableCommand {
         commandName: "patch-launchd-jetsam",
         abstract: "Bypass the jetsam panic guard in /sbin/launchd",
         discussion: """
-        launchd panics when its jetsam configuration does not add up, which a
-        CFW guest's rearranged daemon set reliably triggers. The conditional
-        branch that guards the panic is rewritten to an unconditional `b` to
-        the same target, so the function always takes its return path.
+        launchd ends itself, and with it the guest, when a jetsam property
+        overlay (a Developer disk image's, for one) names a category it has not
+        loaded. The branch that leads there gets the block that passes over an
+        entry as its target. Entries of loaded categories are merged as before.
 
-        The site is reached from the panic string's adrp+add xref, walking back
-        to the conditional branch whose target is the enclosing function's
-        return block.
+        The branch is the only one into the block that logs the failure, and the
+        new target is the one block of the function that returns true for the
+        entries Apple's code passes over itself. If either is missing or not
+        unique, nothing is written and the command fails.
 
-        Idempotent: an unconditional branch into the return block already
-        sitting ahead of every conditional one means a previous run did the
-        work, and nothing is written. Neither implementation would otherwise
-        pick the same site twice.
+        Idempotent: once no branch reaches the failure block, nothing is written.
         """,
     )
 
@@ -269,8 +267,7 @@ struct VPhoneCustomFirmwarePatchLaunchdJetsamCommand: ParsableCommand {
 
     func run() throws {
         try requireUntruncatedMachO(at: binary)
-        // Off in the library and off in the Python: cfw_install_{dev,jb,exp}.sh
-        // and cfw-kit/jb/install.sh all run ldid over the result.
+        // The installer signs the result itself.
         try CustomFirmwareJetsamPatcher.patch(fileAt: binary, reattest: false, log: machOVerbLog)
     }
 }
