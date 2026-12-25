@@ -66,6 +66,29 @@ and the `_accelerometer` ivar are resolved at runtime (present on iOS 18.6.2,
 26.6.2 and 27.0.1); the factor's float or double encoding is read from the
 method. Still no system executable, kernel or DSC byte change.
 
+**Pose provider on 27.3.1 (2026-12-25):** iOS 27.3.1 moved the accelerometer
+out of `SBTraitsEmbeddedDisplayPipelineManager` into `SBFDevicePoseProvider`,
+so both hooks found nothing and installed nothing. Neither of the faults they
+cure is left there: the provider turns orientation events on when it is created
+and off only when it is invalidated, and the manager reads the pose again when
+the backlight's deferral ends. What is left is the pose SpringBoard starts
+with, which is unknown until the device first turns. The library now hands the
+provider's `accelerometer:didChangeDeviceOrientation:` the orientation
+backboardd holds, once after `setupDefaultPipelineForArbiter:`, and leaves a
+foldable alone whose provider takes the pose from CoreMotion.
+
+| Release has | Hooks |
+| --- | --- |
+| `_backlightIsOn` (`B`) and `_accelerometer` in the manager | setup and backlight callback, as before |
+| `_devicePoseProvider`, declared with a class that has `_accelerometer` and `accelerometer:didChangeDeviceOrientation:` | setup |
+| neither | none, and one line in the log that names what is missing |
+
+Every method is checked for its number and kinds of arguments before it is
+replaced or called. The library's constructor installs a second time after five
+seconds; without a guard that stored each hook as its own original, and the
+next setup never returned. A hook is now installed once.
+`make -C VPhoneGuestComponents test-springboard-orientation`.
+
 ## Device attitude (2026-10-08; guest acceptance pending)
 
 `system-apps-cfw-memory_warning` installs `libvphonememorywarning.dylib` on

@@ -381,6 +381,43 @@ rotation sampled every 0.1 s through `display.geometry`) stayed still for
 refused turns, turned once when the guest turned for an accepted one, and
 turned by itself on wake and on switching to Safari.
 
+## iOS 27.3.1: the pose provider (2026-12-25)
+
+Read from the shared caches of iPhone17,3 and iPad16,1 27.3.1; no guest run
+yet. SpringBoard was rebuilt around `SBFDevicePoseProvider`
+(SpringBoardFoundation), which owns the `BKSAccelerometer`:
+
+- `-[SBFDevicePoseProvider initWithInstrumentationEmitter:]` calls
+  `setOrientationEventsEnabled:YES`. The only other caller in SpringBoard,
+  SpringBoardFoundation and BackBoardServices besides the accelerometer's own
+  `dealloc` is the provider's `invalidate`. Orientation keeps arriving with the
+  screen off. On a foldable with CoreMotion's angle and pose managers, events
+  stay off and the orientation comes from those.
+- `SBTraitsEmbeddedDisplayPipelineManager` has no `_backlightIsOn`:
+  `_isBacklightOn` asks the backlight controller each time, so there is no seed
+  that can be stale. While the screen is off the manager holds a deferral
+  assertion with the reason `Backlight off`. When it ends,
+  `deviceOrientationUpdateDeferralStateDidChange:forWindowScene:` leads to
+  `_updateDeviceOrientationAnimated:forReason:`, which reads the provider's
+  current pose.
+- The provider starts with orientation 0 and never asks its accelerometer for
+  the current value: SpringBoardFoundation has no call of
+  `currentDeviceOrientation`, and the one in BackBoardServices is the delivery
+  itself. A SpringBoard that starts while the device is held sideways
+  knows that only after the next delivery.
+
+So the wedge after a language change and the lost turn with the screen off
+cannot happen in this form any more. The starting pose can still be wrong on a
+device that holds still, and that is what the library seeds now.
+
+To check in a guest on 27.3.1, with the interface read back each time:
+
+1. Pose 90, change the language, wait for the new SpringBoard: 90 without a
+   further request.
+2. Screen off, pose 90 and then 270, screen on: 270.
+3. Rotation lock on, pose 90, lock off: 0, then 90.
+4. iPhone Duo: 1 and 2 on the inner and on the cover display.
+
 ## Residual unknowns
 
 - `BKSAccelerometer` internals (`setOrientationEventsEnabled:`,
