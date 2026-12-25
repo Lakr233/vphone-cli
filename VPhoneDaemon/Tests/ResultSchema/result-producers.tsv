@@ -109,7 +109,7 @@ input.tap	icli:IcliKit/Input/Screen.swift#tap
 input.touch	VPhoneDaemon/Daemon/GuestAPI+PointGeometry.swift#edgeTouchResult;icli:IcliKit/Input/RawInput.swift#touch
 input.touch2	VPhoneDaemon/Daemon/GuestAPI+Core.swift#executeCore
 input.touch_sequence	icli:IcliKit/Input/RawInput.swift#touchSequence
-input.type	icli:IcliKit/Input/Screen.swift#typeText
+input.type	VPhoneDaemon/Daemon/GuestAPI+Input.swift#executeInput
 keychain.add	VPhoneDaemon/Daemon/GuestKeychain.swift#add
 keychain.database	icli:IcliKit/KeychainDatabase.swift#listKeychainDatabaseMetadata
 keychain.delete	VPhoneDaemon/Daemon/GuestKeychain.swift#delete
@@ -186,7 +186,7 @@ services.print	icli:IcliSystem/Services.swift#printService
 services.profile	VPhoneDaemon/Daemon/GuestAPI+ServiceProfile.swift#serviceProfileState
 services.profile.apply	VPhoneDaemon/Daemon/GuestAPI+ServiceProfile.swift#applyServiceProfile
 services.remove	icli:IcliKit/Services.swift#removeService
-services.signal	icli:IcliKit/Services.swift#signalService
+services.signal	VPhoneDaemon/Daemon/GuestAPI+Service.swift#executeService
 services.start	icli:IcliKit/Services.swift#startService
 services.status	icli:IcliSystem/Services.swift#serviceStatus
 services.stop	icli:IcliKit/Services.swift#stopService

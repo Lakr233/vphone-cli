@@ -13,7 +13,9 @@ extension GuestAPI {
         case .inputKey:
             return try pressKey(string(params, "name"))
         case .inputType:
-            return try typeText(string(params, "text"), delayMS: number(params, "delay_ms", default: 30))
+            var result = try typeText(string(params, "text"), delayMS: number(params, "delay_ms", default: 30))
+            result["stopped"] = nil // icli's addition, for callers that can stop it
+            return result
         case .inputPaste:
             return try pasteText(string(params, "text"))
         case .inputTap:
