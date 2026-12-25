@@ -133,18 +133,22 @@ extension CryptexFilesystemPatcher {
     /// the HALSPP graph watchOS 26 routes through, then the one watchOS 27 ships.
     static let watchAudioGraphFiles = ["graph_configurations_halspp.plist", "graph_configurations.plist"]
 
-    func patchWatchAudioBudget(targetMount: String) throws {
-        let version = try getProductVersion()
-        guard CustomFirmwareWatchAudioBudget.supports(VPhoneVersion(version)) else {
-            print("  [!] Watch audio budget: Playback audio class fix not verified on \(version), so not applied")
-            print("      Local-speaker Playback sessions will fail the MediaExperience power budget")
-            return
-        }
-        
+    /// False when the classifier was not found and nothing was written: the
+    /// speaker plugin is installed, so the restore goes on, and the whole
+    /// payload is reported as missed.
+    func patchWatchAudioBudget(targetMount: String) throws -> Bool {
         let cache = try DyldSharedCacheChunkSet(
             directory: URL(filePath: targetMount).appending(path: "System/Library/Caches/com.apple.dyld"),
             architecture: "arm64e",
         )
+        do {
+            try CustomFirmwareWatchAudioBudget.patchCache(in: cache, dryRun: true, log: nil)
+        } catch {
+            print("  [!] \(error)")
+            print("      Local-speaker Playback sessions will fail the MediaExperience power budget")
+            return false
+        }
         try CustomFirmwareWatchAudioBudget.patchCache(in: cache)
+        return true
     }
 }

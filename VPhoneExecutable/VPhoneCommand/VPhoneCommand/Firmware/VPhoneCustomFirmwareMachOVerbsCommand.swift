@@ -47,10 +47,10 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
         commandName: "patch-arm64e-x1",
         abstract: "Lower X1 instructions in a supported standalone executable",
         discussion: """
-        Supports dyld, launchd, fsck, mount, CIBarcode, SpringBoardHomePopAccessibility \
-        and the standalone debug libraries, accessibility plug-ins and forking \
-        programs declared in the Guest System patch set. These optional images \
-        require a complete conversion. Re-attests modified code pages.
+        Supports dyld, launchd, fsck, mount and the standalone debug libraries, \
+        Core Image and accessibility plug-ins and forking programs declared in the \
+        Guest System patch set. These optional images require a complete \
+        conversion. Re-attests modified code pages.
         """,
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var binary: URL
@@ -65,14 +65,11 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
         case "launchd": identifier = FirmwareGuestSystemPatchSet.arm64eX1LaunchdBootstrap
         case "fsck": identifier = FirmwareGuestSystemPatchSet.arm64eX1FsckBootstrap
         case "mount": identifier = FirmwareGuestSystemPatchSet.arm64eX1MountBootstrap
-        case "SpringBoardHomePopAccessibility":
-            identifier = FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility
-        case "CIBarcode": identifier = FirmwareGuestSystemPatchSet.arm64eX1CIBarcode
         default:
             guard let optionalImage else {
                 throw ValidationError(
-                    "X1 static lowering supports only dyld, launchd, fsck, mount, CIBarcode, "
-                        + "SpringBoardHomePopAccessibility and the images declared in the Guest System patch set",
+                    "X1 static lowering supports only dyld, launchd, fsck, mount "
+                        + "and the images declared in the Guest System patch set",
                 )
             }
             identifier = optionalImage.identifier
@@ -251,19 +248,17 @@ struct VPhoneCustomFirmwarePatchLaunchdJetsamCommand: ParsableCommand {
         commandName: "patch-launchd-jetsam",
         abstract: "Bypass the jetsam panic guard in /sbin/launchd",
         discussion: """
-        launchd panics when its jetsam configuration does not add up, which a
-        CFW guest's rearranged daemon set reliably triggers. The conditional
-        branch that guards the panic is rewritten to an unconditional `b` to
-        the same target, so the function always takes its return path.
+        launchd ends itself, and with it the guest, when a jetsam property
+        overlay (a Developer disk image's, for one) names a category it has not
+        loaded. The branch that leads there gets the block that passes over an
+        entry as its target. Entries of loaded categories are merged as before.
 
-        The site is reached from the panic string's adrp+add xref, walking back
-        to the conditional branch whose target is the enclosing function's
-        return block.
+        The branch is the only one into the block that logs the failure, and the
+        new target is the one block of the function that returns true for the
+        entries Apple's code passes over itself. If either is missing or not
+        unique, nothing is written and the command fails.
 
-        Idempotent: an unconditional branch into the return block already
-        sitting ahead of every conditional one means a previous run did the
-        work, and nothing is written. Neither implementation would otherwise
-        pick the same site twice.
+        Idempotent: once no branch reaches the failure block, nothing is written.
         """,
     )
 
@@ -272,8 +267,7 @@ struct VPhoneCustomFirmwarePatchLaunchdJetsamCommand: ParsableCommand {
 
     func run() throws {
         try requireUntruncatedMachO(at: binary)
-        // Off in the library and off in the Python: cfw_install_{dev,jb,exp}.sh
-        // and cfw-kit/jb/install.sh all run ldid over the result.
+        // The installer signs the result itself.
         try CustomFirmwareJetsamPatcher.patch(fileAt: binary, reattest: false, log: machOVerbLog)
     }
 }
@@ -287,7 +281,7 @@ struct VPhoneCustomFirmwarePatchVisionOSFramePacingCommand: ParsableCommand {
         shouldDisplay: false,
     )
 
-    @Argument(help: "Path to the reviewed visionOS wakeboardd Mach-O", transform: URL.init(fileURLWithPath:))
+    @Argument(help: "Path to a visionOS wakeboardd Mach-O", transform: URL.init(fileURLWithPath:))
     var binary: URL
 
     @Flag(name: .customLong("dry-run"), help: "Validate without writing")
@@ -295,7 +289,8 @@ struct VPhoneCustomFirmwarePatchVisionOSFramePacingCommand: ParsableCommand {
 
     func run() throws {
         try requireUntruncatedMachO(at: binary)
-        try CustomFirmwareVisionOSFramePacing.patch(at: binary, dryRun: dryRun, log: machOVerbLog)
+        let outcome = try CustomFirmwareVisionOSFramePacing.patch(at: binary, dryRun: dryRun, log: machOVerbLog)
+        if let line = outcome.line { print(line) }
     }
 }
 
@@ -308,7 +303,7 @@ struct VPhoneCustomFirmwarePatchVisionOSMigrationProgressCommand: ParsableComman
         shouldDisplay: false,
     )
 
-    @Argument(help: "Path to the reviewed visionOS datamigrator Mach-O", transform: URL.init(fileURLWithPath:))
+    @Argument(help: "Path to a visionOS datamigrator Mach-O", transform: URL.init(fileURLWithPath:))
     var binary: URL
 
     @Flag(name: .customLong("dry-run"), help: "Validate without writing")
@@ -694,7 +689,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUIndexOffsetCommand: ParsableCommand {
         commandName: "patch-paravirt-gpu-index-offset",
         abstract: "Send every indexed draw from the paravirtual GPU driver with 64-bit offsets",
         discussion: """
-        The cloudOS 26.4 AppleParavirtGPUMetalIOGPUFamily picks a compact
+        AppleParavirtGPUMetalIOGPUFamily picks a compact
         drawIndexedPrimitives command when indexBufferOffset fits in 16 bits,
         then stores the index buffer's heap offset plus indexBufferOffset in
         that 16-bit field. An index buffer 64 KiB or more into an MTLHeap is
@@ -728,7 +723,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUPrimitiveRestartCommand: ParsableComm
         abstract: "Stop the paravirtual GPU driver sending the primitive restart override",
         discussion: """
         OpenGL ES calls setPrimitiveRestartEnabled:index: with the restart
-        index itself, 0xffffffff. The cloudOS 26.4 driver sends it as command
+        index itself, 0xffffffff. The driver sends it as command
         0x91, and the host checks the index against maxViewportCount, throws,
         and fails the command buffer. The serialiser method's pacibsp becomes
         ret, so the command is never sent and Metal's own restart behaviour
@@ -757,7 +752,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUCompilerCacheCommand: ParsableCommand
         commandName: "patch-paravirt-gpu-compiler-cache",
         abstract: "Version the paravirtual GPU shader cache with its compiler plugin",
         discussion: """
-        The cloudOS 26.4 driver hashes a fixed compiler identity into its shader-cache
+        The driver hashes a fixed compiler identity into its shader-cache
         namespace. Replace its two eight-byte identity inputs with a SHA-256-derived
         identity of the compiler plugin that will be loaded in the guest. A plugin
         update then recompiles shaders without deleting existing caches.

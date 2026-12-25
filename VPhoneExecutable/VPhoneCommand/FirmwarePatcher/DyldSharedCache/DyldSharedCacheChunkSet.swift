@@ -95,8 +95,14 @@ public final class DyldSharedCacheChunkSet {
         public var isExecutable: Bool {
             initProt & DyldSharedCacheChunkSet.vmProtExecute != 0
         }
+
+        /// Neither code nor data that dyld writes to.
+        var isReadOnly: Bool {
+            initProt & (DyldSharedCacheChunkSet.vmProtWrite | DyldSharedCacheChunkSet.vmProtExecute) == 0
+        }
     }
 
+    static let vmProtWrite: UInt32 = 2
     public static let vmProtExecute: UInt32 = 4
 
     /// Directory holding the chunk files.
@@ -178,15 +184,18 @@ public final class DyldSharedCacheChunkSet {
         directory.appendingPathComponent("dyld_shared_cache_\(architecture).symbols")
     }
 
-    /// Prefers arm64e when both cache variants exist.
+    /// Prefers arm64e when several cache variants exist. An Apple TV HD has the
+    /// plain arm64 one alone.
     public static func mainCacheURL(in directory: URL, architecture: String? = nil) -> URL {
-        if let architecture {
-            return directory.appendingPathComponent("dyld_shared_cache_\(architecture)")
+        let architecture = architecture ?? architectures(in: directory).first ?? "arm64e"
+        return directory.appendingPathComponent("dyld_shared_cache_\(architecture)")
+    }
+
+    /// The 64-bit caches under `directory`, in the order they are preferred.
+    public static func architectures(in directory: URL) -> [String] {
+        ["arm64e", "arm64e_x1", "arm64"].filter {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("dyld_shared_cache_\($0)").path)
         }
-        let standard = directory.appendingPathComponent("dyld_shared_cache_arm64e")
-        let x1 = directory.appendingPathComponent("dyld_shared_cache_arm64e_x1")
-        return !FileManager.default.fileExists(atPath: standard.path)
-            && FileManager.default.fileExists(atPath: x1.path) ? x1 : standard
     }
 
     /// Lowest and highest address the cache covers.
@@ -569,6 +578,30 @@ public final class DyldSharedCacheChunkSet {
             }
         }
         return results
+    }
+
+    /// The C strings among `texts` that the cache does not have.
+    ///
+    /// A cache keeps the class and selector names dyld looks up in a read-only
+    /// mapping of a subcache of their own, not beside the code, so this reads
+    /// every mapping of every subcache, unlike ``findStringVMAs(_:)``. One pass
+    /// for all of them, the read-only mappings first, which ends once each was
+    /// seen.
+    func missingStrings(_ texts: [String]) throws -> [String] {
+        var missing = texts
+        for mapping in mappings.filter(\.isReadOnly) + mappings.filter({ !$0.isReadOnly }) where !missing.isEmpty {
+            let buffer = try Self.window(over: mapping, at: mapping.fileOffset, length: Int(mapping.size))
+            missing.removeAll { text in
+                let needle = Data(text.utf8) + [0]
+                var searchFrom = buffer.startIndex
+                while let found = buffer.range(of: needle, in: searchFrom ..< buffer.endIndex) {
+                    if found.lowerBound == buffer.startIndex || buffer[found.lowerBound - 1] == 0 { return true }
+                    searchFrom = found.lowerBound + 1
+                }
+                return false
+            }
+        }
+        return missing
     }
 
     /// Whether `text` occurs anywhere in the cache.

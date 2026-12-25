@@ -719,6 +719,10 @@ public final class FirmwarePipeline {
             log("  [+] \(count) \(componentName) patches applied")
 
             componentRecords.append(contentsOf: records)
+            if let reporting = patcher as? any PatchOutcomeReporting {
+                componentRecords.append(contentsOf: reporting.recordsFromApply)
+                try outcomes.addAfterApply(reporting, records: componentRecords)
+            }
             currentData = extractPatchedData(from: patcher, fallback: currentData, records: records)
         }
 
@@ -790,6 +794,8 @@ public final class FirmwarePipeline {
                 if identifier != FirmwareKernelCustomFirmwarePatchSet.sharedRegionSize {
                     notApplicablePatches.insert(identifier)
                 }
+            } else if let leftOut = outcomes.leftOut[identifier] {
+                misses.append(FirmwarePatchMiss(declaration, leftOut: leftOut))
             } else {
                 misses.append(FirmwarePatchMiss(declaration))
             }
@@ -819,7 +825,7 @@ public final class FirmwarePipeline {
     /// Public so the tests and `vm create`'s template key can resolve a preset,
     /// external sets included, without a restore tree to patch.
     public func resolvePlan(iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> VPhonePatchPlan? {
-        guard let preset else { return nil }
+        guard let preset = preset.map(FirmwarePatchSetCatalog.current) else { return nil }
         try Self.validateExecutionPrivilege(preset: preset, effectiveUID: geteuid())
 
         var available = patchSets
@@ -838,15 +844,20 @@ public final class FirmwarePipeline {
             patchSets: available,
             iOSBase: iOSBase,
             cloudOS: cloudOS,
-            blocked: blockedPatches,
-            allowed: allowedPatches,
+            blocked: Set(FirmwarePatchSetCatalog.currentExcludedIdentifiers(blockedPatches.sorted())),
+            allowed: Set(FirmwarePatchSetCatalog.currentIdentifiers(allowedPatches.sorted())),
             presets: FirmwarePatchSetCatalog.builtInPresets,
         )
 
         log("[*] Patch preset:     \(preset.identifier)"
             + "  (\(plan.patchSets.count) sets, \(plan.enabled.count) patches on)")
         if !plan.skippedByVersion.isEmpty {
-            log("[*] Not applicable:    \(plan.skippedByVersion.count) patches for other OS versions")
+            log("[*] Not for iOS \(iOSBase?.description ?? "of an unknown release") on cloudOS "
+                + "\(cloudOS?.description ?? "of an unknown release"): \(plan.skippedByVersion.count) selected patches")
+            let skipped = plan.declarations.filter { plan.skippedByVersion.contains($0.identifier) }
+            for (releases, patches) in Dictionary(grouping: skipped, by: \.applicability.description).sorted(by: { $0.key < $1.key }) {
+                log("    declared for \(releases): \(patches.map(\.identifier).sorted().joined(separator: ", "))")
+            }
         }
         let blocked: [String] = plan.declarations
             .filter { !plan.enabled.contains($0.identifier) && !plan.skippedByVersion.contains($0.identifier) }

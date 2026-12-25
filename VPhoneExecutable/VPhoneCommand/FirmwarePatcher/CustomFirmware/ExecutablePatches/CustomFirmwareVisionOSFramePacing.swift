@@ -6,7 +6,10 @@
 // Keep the current tick when less than one whole period late. The compositor
 // still targets the next tick and retains all its rendering/presentation waits;
 // genuinely missed whole periods still advance the IDs and timestamps.
-// Native visionOS 26.4 wakeboardd only; the patch-set gate owns the release.
+//
+// A later wakeboardd counts the periods since the display started with an
+// integer division, which drops the remainder. That one has nothing to correct,
+// and its own code says so.
 
 import Foundation
 import VPhonePatchKit
@@ -15,6 +18,7 @@ public enum CustomFirmwareVisionOSFramePacing {
     public static let patchID = "system-wakeboard-exp-visionos_frame_pacing"
     static let dequeueSymbol = "_rt_v201_display_vsync_dequeue"
     static let statusSymbol = "_rt_v201_display_status"
+    static let queueSymbol = "_rt_v201_vsync_queue_dequeue"
 
     public enum Outcome: String, Sendable { case patched, wouldPatch, alreadyPatched }
 
@@ -34,11 +38,12 @@ public enum CustomFirmwareVisionOSFramePacing {
     @discardableResult
     public static func patch(
         at url: URL, dryRun: Bool = false, log: ((String) -> Void)? = nil,
-    ) throws -> Report {
+    ) throws -> FirmwareGuestPatchOutcome {
         var data = try Data(contentsOfFileToRewrite: url)
+        if let fact = notNeededFact(in: data) { return .notNeeded(fact) }
         let report = try patch(&data, dryRun: dryRun, log: log)
         if report.outcome == .patched { try data.write(to: url) }
-        return report
+        return report.outcome == .alreadyPatched ? .alreadyInPlace : .applied
     }
 
     /// Resolve, encode and re-attest a private copy before changing the caller's
@@ -98,13 +103,9 @@ public enum CustomFirmwareVisionOSFramePacing {
         else { throw fail() }
 
         func exactSymbol(_ name: String) throws -> UInt64 {
-            let matches = (0..<symbols.symbolCount).compactMap { index -> UInt64? in
-                let entry = symbols.symbolOffset + index * 16
-                guard data[entry + 4] & 0xEE == 0x0E,
-                      symbols.symbolName(at: index) == name else { return nil }
-                return data.loadLE(UInt64.self, at: entry + 8)
+            guard let value = definedSymbol(name, in: data, symbols: symbols) else {
+                throw PatcherError.patchSiteNotFound("wakeboardd has no single function \(name)")
             }
-            guard matches.count == 1, let value = matches.first else { throw fail() }
             return value
         }
         let start = try exactSymbol(dequeueSymbol), end = try exactSymbol(statusSymbol)
@@ -153,6 +154,59 @@ public enum CustomFirmwareVisionOSFramePacing {
         }
         guard matches.count == 1, let site = matches.first else { throw fail() }
         return site
+    }
+
+    /// The one function of this name that the image itself defines.
+    private static func definedSymbol(_ name: String, in data: Data, symbols: MachOSymbolTargets) -> UInt64? {
+        let matches = (0..<symbols.symbolCount).compactMap { index -> UInt64? in
+            let entry = symbols.symbolOffset + index * 16
+            guard data[entry + 4] & 0xEE == 0x0E,
+                  symbols.symbolName(at: index) == name else { return nil }
+            return data.loadLE(UInt64.self, at: entry + 8)
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    /// Why this wakeboardd needs no correction, or nil when it may need one.
+    ///
+    /// Its dequeue subtracts the display's start from the time it just read and
+    /// divides by the period. The quotient is a whole number of elapsed periods,
+    /// so a small lateness never skips a tick, and nothing is rounded or waited
+    /// for in that function.
+    static func notNeededFact(in data: Data) -> String? {
+        guard let symbols = MachOSymbolTargets(data: data),
+              definedSymbol(dequeueSymbol, in: data, symbols: symbols) == nil,
+              let start = definedSymbol(queueSymbol, in: data, symbols: symbols),
+              let text = MachOParser.parseSections(from: data)["__TEXT,__text"],
+              text.size <= UInt64(data.count), UInt64(text.fileOffset) <= UInt64(data.count) - text.size,
+              start >= text.address, start % 4 == 0, start - text.address < text.size
+        else { return nil }
+        let base = Int(text.fileOffset) + Int(start - text.address)
+        let length = min(1024, Int(text.size - (start - text.address))) & ~3
+        let decoded = ARM64Disassembler().disassemble(data.subdata(in: base..<base + length), at: start)
+        guard let end = decoded.firstIndex(where: { $0.mnemonic.hasPrefix("ret") }) else { return nil }
+        let code = decoded[..<end]
+
+        let calls = code.filter { $0.mnemonic == "bl" }.map { call in
+            immediate(call).flatMap { $0 >= 0 ? symbols.name(forBranchTarget: UInt64($0)) : nil }
+        }
+        let divisions = code.indices.filter { ["sdiv", "udiv"].contains(code[$0].mnemonic) }
+        guard calls == ["_mach_absolute_time"], divisions.count == 1, let at = divisions.first,
+              !code.contains(where: { $0.mnemonic.hasPrefix("f") }),
+              let division = code[at].detail?.operands.map(\.reg.name), division.count == 3,
+              // Elapsed time: what the call returned less the display's start.
+              let elapsed = code[..<at].last(where: { $0.detail?.operands.first?.reg.name == division[1] }),
+              elapsed.mnemonic == "subs", elapsed.detail?.operands.dropFirst().first?.reg.name == "x0",
+              let period = code[..<at].last(where: { $0.detail?.operands.first?.reg.name == division[2] }),
+              period.mnemonic == "ldr", period.detail?.operands.last?.type == .memory,
+              // Both the current and the next tick are whole periods of it.
+              code[(at + 1)...].contains(where: { instruction in
+                  guard instruction.mnemonic == "madd", let names = instruction.detail?.operands.map(\.reg.name)
+                  else { return false }
+                  return names.contains(division[0]) && names.contains(division[2])
+              })
+        else { return nil }
+        return "wakeboardd counts whole elapsed display periods with an integer division"
     }
 
     static func validateSignature(in data: Data, covering offset: Int) throws {

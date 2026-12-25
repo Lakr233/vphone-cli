@@ -5,7 +5,7 @@ import Foundation
 struct VPhoneCustomFirmwarePatchSettingsSoftwareUpdateCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-settings-software-update",
-        abstract: "Hide Software Update in reviewed GeneralSettingsUI and re-attest its cache page",
+        abstract: "Hide Software Update in GeneralSettingsUI and re-attest its cache page",
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var chunksDirectory: URL
     @Flag var dryRun = false

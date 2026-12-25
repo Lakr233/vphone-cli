@@ -591,6 +591,10 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
         let (resolved, presetFile) = try VPhonePatchPresetStore.resolve(preset ?? selection.presetIdentifier, forVM: bundle.url)
         selection.presetIdentifier = resolved.identifier
 
+        // A template or a script can still name a patch that was renamed, merged
+        // or withdrawn.
+        let block = FirmwarePatchSetCatalog.currentExcludedIdentifiers(block)
+        let allow = FirmwarePatchSetCatalog.currentIdentifiers(allow)
         let declarations = FirmwarePatchSetCatalog.allDeclarations
         let declared = Set(declarations.map(\.identifier))
         // A typo would otherwise write a list that turns nothing on or off.
@@ -731,8 +735,8 @@ struct VPhoneFirmwareExportPresetCommand: ParsableCommand {
             // As fw set-patches: the options name the whole choice, and a VM
             // named with them is where a preset of its own resolves.
             original = try VPhonePatchPresetStore.resolve(preset ?? record.presetIdentifier, forVM: directory).preset
-            blocked = Set(block)
-            allowed = Set(allow)
+            blocked = Set(FirmwarePatchSetCatalog.currentExcludedIdentifiers(block))
+            allowed = Set(FirmwarePatchSetCatalog.currentIdentifiers(allow))
             // A typo would otherwise export a selection naming nothing.
             let unknown = blocked.union(allowed).subtracting(FirmwarePatchSetCatalog.allDeclarations.map(\.identifier)).sorted()
             guard unknown.isEmpty else {

@@ -166,7 +166,8 @@ readback, re-attestation and undo remain fail-closed on the mandatory private
 APFS clone. A late failure never commits only one half. Replacement bytes for
 the measured OS pair are unchanged. Adjacent primitive-restart, point-draw,
 vertex-ID and orientation repairs no longer gate on iOS userland version;
-they retain the cloudOS 26.4 driver-transport boundary.
+[the installed GPU driver](../0_binary_patch_comparison/opengl-es.md#the-driver-decides-2026-12-25)
+decides whether they are needed.
 
 New installs resolve the declaration through the normal preset. Existing
 guests need `cfw update-environment` while powered off; changing the selected

@@ -62,6 +62,7 @@
 			<string>devicetree-cfw-watch_presentation</string>
 			<string>filesystem-boot-cryptex_merge</string>
 			<string>filesystem-boot-gpu_driver</string>
+			<string>filesystem-boot-iomfb_swapend</string>
 			<string>filesystem-boot-ios18_surface_compression</string>
 			<string>filesystem-boot-mobileactivationd_should_hactivate</string>
 			<string>filesystem-boot-vphoned</string>

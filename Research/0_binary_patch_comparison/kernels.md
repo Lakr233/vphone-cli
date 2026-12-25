@@ -162,8 +162,10 @@ same on both boot chains, and the existing "last two gates" logic then finds
 anchor is tried first, so a boot chain that still has the size gate resolves
 byte for byte as before: the 26.4 LLB keeps all five records at 0x36A1C,
 0x366F0, 0x36A64, 0x3A608 and 0x3A7C8. The 27.2 LLB gains four
-(0x41D18, 0x41D3C, 0x45C7C, 0x45E58); the `cmp x8, #0x400` NOP has no site
-there because the comparison is gone. This is a pre-existing boot-chain gap,
+(0x41D18, 0x41D3C, 0x45C7C, 0x45E58). *Corrected 2026-12-25:* this said that the
+`cmp x8, #0x400` NOP has no site there because the comparison is gone. It is
+spelled `cmp x8, #0x3ff ; b.hi`, the same bound, at 0x41B70, and is patched since
+3.4.6 (see "Finders that landed wrong or drifted"). This is a pre-existing boot-chain gap,
 not a regression — `minimal` misses the same five and boots anyway, because it
 keeps the sealed snapshot and never asks LLB to accept a modified volume.
 
@@ -204,10 +206,52 @@ and after, all of them the missing `ipsws/` reference fixtures.
 (iPhone17,3, iOS 27.2 24B119 on cloudOS 27.2 24B115, preset `standard`, no
 overrides) reaches the UI with vphoned answering: `device.info` reports
 `ios_version 27.2.0`, `kernel 27.2.0`, screen on and unlocked, 200 apps, no
-panic. The remaining `fw patch` misses on that kernel are
+panic. The remaining `fw patch` misses on that kernel were
 `kernel-cfw-aks_unlock_bag` (self-guards on a kernel that already accepts five
 scalars) and `kernel-cfw-display_promotion` (120 Hz; the guest runs at 60),
-neither boot-essential.
+neither boot-essential; since 3.4.6 the first is in place and the second is found.
+
+## Finders that landed wrong or drifted (2026-12-25, 3.4.6)
+
+An offline audit of the patches on all nine cloudOS kernels (26.1, 26.2, 26.3, 26.4
+beta, 26.4, 26.5, 26.6, 26.7, 27.2) found patches that wrote at a wrong place, wrote one
+instruction too many, or found nothing where there was something. What changed, with the
+sites of the kernels:
+
+| Patch | Fault | Now |
+| --- | --- | --- |
+| `kernel-boot-syscallmask` | The tail branch it redirected belonged to the next function, so it had no effect on any kernel. At its place it panics the guest: Sandbox compares the masks of a process with its profile after each exec. | Withdrawn. [Page](../KernelCustomFirmwarePatches/patch_syscallmask_apply_to_proc.md) with the readers of the masks per kernel. |
+| `kernel-boot-handle_get_dev_by_role` | The third NOP removed the refusal of a lookup outside a volume group, which is about the arguments and not a permission. | Two records (26.4 beta `0xfffffe0008b7da14`, `…da28`; 27.2 `0xfffffe0008b4cf2c`, `…cf40`). The third branch stays (`0xfffffe0008b7dac0`, `0xfffffe0008b4cfd8`). |
+| `kernel-boot-cred_label_update_execve` | `cbz x26` in the cave skipped onto the store, so a NULL flags pointer was written to. | It skips to `mov w0, #0`. |
+| `kernel-cfw-proc_pidinfo` | `.nop_guard_a` removed the `kernproc` fallback of the inlined `current_proc()`. | Only `.nop_guard_b`. |
+| `kernel-boot-dounmount` | Removed `vnode_rele(coveredvp)`: each unmount leaked a use count. | Withdrawn. [Page](../KernelCustomFirmwarePatches/patch_dounmount.md) |
+| `kernel-boot-bsd_init_auth`, `kernel-boot-post_validation_unsigned`, `kernel-boot-amfi_execve` | Wrote what `bsd_init_rootvp`, `post_validation` and `cred_label_update_execve` write, and never had a record. | Merged into those; the old names are still read. |
+| `kernel-cfw-aks_unlock_bag` | Reported missed on kernels that take five scalars. The block was told from its sibling by a register the compiler chose. | The case of selector 12 (`mov w1, #0xc` for the permission check after the arguments). 26.6, 26.7 and 27.2 test for 5 themselves (`cmp w8, #5` at `0xfffffe0007dfda70`, 27.2 `0xfffffe0007ff6970`) and are in place. |
+| `kernel-cfw-display_promotion` | Missed on 27.2, where the three loads use other addressing forms. | Width, height and rate are three loads at d, d+2 and d+4 from one base, whatever the form. 27.2 `0xfffffe0007f67984`. |
+| `llb-boot-rootfs.bhs_0x400` | Missed on 27.2, where the bound is spelled `cmp x8, #0x3ff ; b.hi`. | Both spellings, on the field loaded from `+0x38`. The branch is at 26.1 `0x2ACA0`, 26.2 and 26.3 `0x2AD20`, 26.4 beta `0x366F0`, 26.4, 26.5 and 26.6 `0x367F0`, 26.7 `0x36844`, 27.2 `0x41B74`. It has no effect in a guest and is checked offline only: LLB runs neither in a DFU restore nor in a normal boot, where `vphone-hv` loads the kernel itself. That is true of every `llb-*` patch. |
+| `kernel-boot-shared_region_size` | Missed on 26.1 to 26.3. | The form with a register each for size and base. [Page](../KernelCustomFirmwarePatches/patch_shared_region_size.md) |
+| `kernel-exp-frida_vm_map_delete_immutable_code` | Missed on 27.2 and called it success. | Reads the entry's layout from the kernel. [Page](../KernelCustomFirmwarePatches/patch_vm_map_delete_immutable_code.md) |
+| `kernel-exp-frida_fork_inherit_invalid_code` | Found on the 26.4 beta kernel only. | Found on 26.4 to 27.2. [Page](../KernelCustomFirmwarePatches/patch_fork_inherit_invalid_code.md) |
+| `txm-boot-trustcache_bypass` | With `txm-cfw-executable_remap` its call lies behind the early return of `txm-boot-selector24_bypass`, on every TXM. | Not written there and reported as not needed. With `txm-boot-precheck_admission`, or without the selector 24 bypass, it is written as before. |
+
+The base the finders stand on:
+
+- `findFuncEnd` took the next `pacibsp` for the end of a function. XNU has functions
+  without one. It follows the control flow now: a function ends behind the last
+  instruction its own branches reach that does not fall through.
+- `findPanic` fell back to the third most called function when it could not confirm
+  `_panic`. It now asks for callers that pass a format with `@%s:%d`, for more than half
+  of the callers whose string is known, and has no fallback. `_panic` leads by a wide
+  margin on all nine kernels (26.1: 8258 of 8467 callers; the next function has less than
+  a hundred).
+- The rows of `mac_policy_ops` and `sysent` are checked against the C type that the
+  kernel signs each pointer with (`KernelFunctionPointerType`), before one is written.
+- `kernel-boot-post_validation.cmp_w0_w0` has no site on 27.2: the function there refuses
+  SHA-1 only. The base patch says so and reports no miss.
+
+What had to stay the same did: every other record on the prepared machines, one or more
+per cloudOS, has the offset and bytes of 3.4.4, apart from `kernel-boot-hook_cred_label`,
+which changed on its own (see "Set-uid exec on the cloudOS 27.2 kernel").
 
 ## iOS 27 MobileAsset Cryptex1 FourCCs and VirtIO ANE chunking ABI (`kernel-cfw-image4_cryptex1_vma2`, `kernel-cfw-virtio_ane_chunking`, 2026-12-20, issue #1002)
 
@@ -228,8 +272,8 @@ compatibility patches:
 
 When iOS 27.3 (`24C69`, `iPhone17,3`) is paired with the cloudOS 26.4
 (`23E5207q`) kernel, two guest-side compatibility patches are required, enabled
-in `standard`. The second is gated to `iOSBase: .atLeast(major: 27, minor: 3)`
-with `cloudOS: .major(26)`:
+in `standard`. The first follows from the two swap sizes alone. The second is
+gated to `iOSBase: .atLeast(major: 27, minor: 3)` with `cloudOS: .major(26)`:
 
 1. **`dyld-boot-iomfb_swapend` (extended applicability).** In iOS 27.3
    `IOMobileFramebuffer`'s `_kern_SwapEnd` grew from `0x6E0` to `0x830` bytes
@@ -285,8 +329,8 @@ refuses any other:
 | cloudOS 27.2 `24B115` | | `0x6e0` |
 | iOS 27.2 `24B119` | `0x6e0` | `0x6e0` |
 | iOS 27.3 `24C69` | `0x830` | `0x830` |
-| iOS 27.3.1 `24C101`, 27.4 beta `24D5036l` | `0x830` | not read |
-| HomeView 27.3 `24V669` | `0x830` | not read |
+
+[Every size that was read](#every-swap-size-and-who-decides-2026-12-25) is listed below.
 
 Of the 101 external methods in that table, this size is the only difference
 between the iPhone17,3 kernels of 27.2 and 27.3. No cloudOS accepts `0x830`.
@@ -343,17 +387,9 @@ that (`DyldSharedCacheIOMFBSwapEndConversion`):
 - Left out: the events and the enable mask of post-blend layers. The kernel these
   guests run has no code for them.
 
-**Gate.** iOS 27.3 or later (and 26.0, 18, 17, 16 as before) on cloudOS 26 or later.
-The version decides only whether the patch is looked at. What it does follows from
-the sizes: the installer reads the one the guest's kernel accepts from the
-kernelcache in Preboot (`patch-iomfb-swapend --kernel`).
-
-- Equal sizes: nothing is written.
-- `0x830` for `0x6e0`: converted, if five setters use the offsets of the table.
-- Anything else: an error that names both sizes, and nothing is written.
-
-The resize to `0x560` for 26.0, 18, 17 and 16 is unchanged. On a cloudOS 27 kernel,
-where it never applied, it is recorded as not applicable.
+**Gate.** None since 2026-12-25: every guest is looked at and the two sizes decide.
+See [Every swap size, and who decides](#every-swap-size-and-who-decides-2026-12-25).
+Up to 3.4.5 the patch was looked at on 27.3 and later, 26.0, 18, 17 and 16 only.
 
 **Machines that exist.** An environment update applies it. One that has the earlier
 alignment is recognised by its undo record, the 4 bytes of `add x2, x19, #0x18`
@@ -377,6 +413,98 @@ window), and compared with the guest's own screenshot.
 Not run on a guest: 27.3 on cloudOS 26.4, the replacement of an earlier alignment,
 27.3.1, 27.4 beta and HomeView. For those the framework and the 26.4 kernel, with and
 without its patch, were read.
+
+### Every swap size, and who decides (2026-12-25)
+
+A list of releases decided which guests were converted. Apple TV, HomePod,
+Apple Vision Pro and Apple Watch were not on it, and neither was the restore
+image of `minimal`. Their 27.3.x systems submit `0x830` as well, which the kernels
+they are paired with refuse, and nothing said so.
+
+`dyld-boot-iomfb_swapend` (`cfw install`; `dyld-exp-homeview_swapend` for
+HomeView) and `filesystem-boot-iomfb_swapend` (`fw patch`, in the restore image of
+`minimal` and `watchos`) now have no version condition. Both read the size
+`_kern_SwapEnd` submits from the guest's shared cache and the size the kernel
+accepts from the kernelcache that guest boots, and compare them
+(`DyldSharedCacheIOMFBSwapEndPatcher.change(sent:accepted:)`):
+
+| Submitted and accepted | Outcome |
+| --- | --- |
+| equal | not needed, with the size as the fact |
+| `0x830` and `0x6e0` | the structure is converted, if five setters use the offsets of the table above |
+| below `0x560` and `0x560` | `cfw install` raises the size, as for 26.0 and 18.6.2 before; in the restore image it is left out |
+| any other pair | left out: a MISSED line with both sizes, and the run goes on |
+| a size that cannot be read | an ordinary miss, which ends `fw patch` and `cfw install` |
+
+Sizes that kernels accept, read from each kernelcache:
+
+| Kernel | Accepts |
+| --- | --- |
+| cloudOS 18.1 | `0x508` |
+| cloudOS 18.2.1, 18.3.1, 18.5, 18.6, 18.7, 18.7.2 | `0x514` |
+| cloudOS 26.1, 26.2 | `0x560` |
+| cloudOS 26.3, 26.4 beta `23E5207q`, 26.4, 26.5, 26.6, 26.7 | `0x588` |
+| cloudOS 26.4 beta with `kernel-boot-iomfb_swapend`'s size patch for a 27 system | `0x6e0` |
+| cloudOS 27.2 `24B115`, and the watch mix with the kexts of `24S116` | `0x6e0` |
+
+Sizes that systems submit, read from each shared cache:
+
+| System | Submits |
+| --- | --- |
+| iOS 17.7, 18.1 | `0x508` |
+| iOS 18.2.1, 18.6.2, 18.7.2 | `0x514` |
+| iOS 26.0 | `0x548` |
+| iOS 26.1, 26.2, 26.2.1, iPadOS 26.1 | `0x560` |
+| iOS 26.3.1, 26.4.2, 26.5.2, 26.6.2, iPadOS 26.6.2, HomePod 26.5, watchOS 26.4 `23T240`, tvOS 26.6.1 `23L781` (Apple TV HD) | `0x588` |
+| iOS 27.0 `24A435`, 27.0.1, 27.2 `24B119`, 27.2.1, iPadOS 27.0.1 and 27.2.1, HomePod 27.0, 27.2 and 27.2.1, watchOS 27.2 `24S116`, visionOS 27.2.1 `24N124` | `0x6e0` |
+| iOS 27.3 `24C69`, 27.3.1 `24C101`, 27.4 beta `24D5036l`, iPadOS 27.3.1, HomePod 27.3, watchOS 27.3.1 `24S320`, visionOS 27.3.1 `24N340`, tvOS and HomePod 27.3.1 `24K330`, HomeView 27.3 `24V669` and 27.3.1 `24V690` | `0x830` |
+
+An Apple TV HD has a plain `arm64` cache and no other; the reader opens it.
+
+**Every offered pairing.** All recommended ones resolve: iOS 18.1 to 18.7.2 on
+their own cloudOS, 26.1 to 26.6.2, watchOS 26.4 and the Apple TV HD are equal;
+18.6.2, 26.0 and 26.0.1 on cloudOS 26.1 are raised to `0x560` by `cfw install`; 27.0 to 27.2.1 are
+equal, on cloudOS 26.4 through the kernel patch; 27.3 and later are converted.
+`minimal` never raised a size and still does not: see the next paragraph.
+
+**What a raise submits.** The field offsets of all `_kern_Swap*` setters, from the
+disassembled framework of 18.6.2 `22G100`, 26.0 `23A341` and 26.1 `23B85`, relative
+to the swap at `+0x18` of the connection:
+
+| Swap | Against the `0x560` one of 26.1 |
+| --- | --- |
+| `0x548` (26.0) | Every setter stores at the same offsets. 26.1 adds seven fields at `0x548`, which only `_kern_SwapSecureLayer` writes, and 26.0 has no such function. What a raised swap has there is the next field of the 26.0 connection, a pointer that `_kern_GetLayerDefaultSurface` stores at `+0x560`. QuartzCore calls that function (seen in 26.1; the 26.0 cache was not searched), so the kernel may read the pointer as the secure layer |
+| `0x514` (18.6.2) | Same up to `0x35c`. Brightness, its limits, the EDR values and the user adjustment sit one byte lower, ambient light and contrast two, the blit rectangle and the last two flags eighteen |
+
+So a raised 18.6.2 swap shows the right picture and gives the kernel misplaced
+brightness and blit values. `cfw install` has done that since 18.6.2 was
+supported, and it stays. The restore image never did, so there both pairs are
+left out and the guest is made as before.
+
+A cloudOS chosen by hand can give a pair without a known change: 26.0, 26.1, 26.2 or
+18.6.2 on 26.3 and later (`0x588`), 26.3 and later on 26.1 or 26.2 (`0x560`), and any 26.x
+on 27.2 (`0x6e0`). Their window was black before as well. The check is exact, not
+a minimum: the handler in the 26.4 beta kernel compares `w2` with `0x588`, takes
+`b.ne`, logs "CLCDTransaction size mismatch" and returns `0xE00002BC`, and the
+method table holds `0x588` for the same method. These machines are still made as
+before, so the patch is *left out* there instead of ending the run.
+
+**Left out.** The fourth outcome besides applied, not needed and missed
+(`FirmwarePatchLeftOut`). It is a miss: it prints the MISSED line, counts in the
+summary and is written to `Missed` in the plan and the receipt. It does not end the
+run. Only a finder that matched and read every fact may report it, and it has to
+name them. A finder that did not match throws, as before.
+
+**In the restore image.** The conversion changes one page of one cache file. The
+code signature's slot for that page is written again, and the trust cache of the
+image is generated afterwards from the finished files, so it lists the new hash of
+that file. On a copy of the cache of `24S320` with the kernel of cloudOS 27.2: 161
+bytes of `dyld_shared_cache_arm64e.03` change, a second run changes nothing, and the
+undo record restores the original byte for byte.
+
+**Not run on a guest yet:** the conversion on Apple TV, HomePod, Apple Vision Pro
+and Apple Watch, and in the restore image of `minimal`. For these the sizes, the
+exact check and the changed bytes were read, not the picture.
 
 **Finding it again.** Resolve `_kern_SwapEnd` and read the `mov w3, #size` of the
 selector 5 call. In the kernelcache, find the one `cmp w2, #0x400...0xfff ; b.ne` in

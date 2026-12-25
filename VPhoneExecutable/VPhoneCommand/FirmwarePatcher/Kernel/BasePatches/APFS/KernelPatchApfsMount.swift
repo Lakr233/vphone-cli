@@ -273,8 +273,10 @@ extension KernelPatcher {
     /// Patch 16: NOP CBZ/CBNZ on X0/W0 that branch to entitlement-error blocks
     /// in `handle_get_dev_by_role`.
     ///
-    /// Error blocks are identified by `mov w8, #0x332D` or `mov w8, #0x333B`
-    /// within the first 0x30 bytes (known entitlement-gate line IDs).
+    /// An error block is one that reports "This operation needs entitlement"
+    /// under this routine's name. The routine's third refusal, a lookup from a
+    /// volume inside a group for one outside it, is about its arguments, and its
+    /// caller has to see it.
     @discardableResult
     func patchHandleGetDevByRoleEntitlement() -> Bool {
         log("\n[16] handle_get_dev_by_role: bypass entitlement gate")
@@ -294,10 +296,7 @@ extension KernelPatcher {
 
         // Scope to this routine: its deny blocks load both the message and the
         // `handle_get_dev_by_role` name; the name excludes the adjacent keybag handler.
-        let msgRefs = stringRefSet(in: apfsRange, needles: [
-            "%s:%d: %s This operation needs entitlement",
-            "%s:%d: %s lookup takes place out of a volume group, but the source volume is in one",
-        ])
+        let msgRefs = stringRefSet(in: apfsRange, needles: ["%s:%d: %s This operation needs entitlement"])
         let nameRefs = stringRefSet(in: apfsRange, needles: ["handle_get_dev_by_role"])
 
         for ref in refs {

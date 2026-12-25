@@ -1,10 +1,9 @@
-import CryptoKit
 import Foundation
 import VPhonePatchKit
 
-/// GeneralSettingsUI's reviewed SoftwareUpdateListItemProvider Optional gate.
-/// Locates the image by its type-name string, checks its UUID, follows resilient
-/// Swift witnesses, and validates the cleanup path. No fixed address is used.
+/// GeneralSettingsUI's SoftwareUpdateListItemProvider Optional gate.
+/// Locates the image by its type-name string, follows resilient Swift witnesses,
+/// and validates the cleanup path. One site must remain, or nothing is changed.
 public enum DyldSharedCacheSettingsRowsPatcher {
     public struct Failure: Error, CustomStringConvertible { public let description: String }
     public struct Site: Sendable {
@@ -17,9 +16,6 @@ public enum DyldSharedCacheSettingsRowsPatcher {
     private static let provider = "SoftwareUpdateListItemProvider"
     private static let installName =
         "/System/Library/PrivateFrameworks/Settings/GeneralSettingsUI.framework/GeneralSettingsUI"
-    private static let uuid = Data([
-        0xF8, 0xC2, 0x94, 0xB7, 0x2C, 0xFB, 0x31, 0x2F, 0xA2, 0xAB, 0xF8, 0x72, 0x3F, 0x2B, 0x91, 0x07,
-    ])
     public static func discover(in chunks: DyldSharedCacheChunkSet) throws -> Site {
         func fail(_ text: String) -> Failure {
             Failure(description: text)
@@ -52,16 +48,11 @@ public enum DyldSharedCacheSettingsRowsPatcher {
         var proto: (UInt64, Int)?
         var link: (UInt64, UInt64, UInt64)?
         var startsInfo: (UInt64, Int)?
-        var imageUUID: Data?
         for _ in 0 ..< commandCount {
             guard p + 8 <= commandEnd else { throw fail("short command") }
             let cmd = head.loadLE(UInt32.self, at: p)
             let size = Int(head.loadLE(UInt32.self, at: p + 4))
             guard size >= 8, size <= commandEnd - p else { throw fail("invalid command size") }
-            if cmd == 0x1B {
-                guard size >= 24 else { throw fail("short UUID") }
-                imageUUID = head.subdata(in: p + 8 ..< p + 24)
-            }
             if cmd == 0x26 {
                 guard size >= 16 else { throw fail("short starts") }
                 startsInfo = (
@@ -91,7 +82,6 @@ public enum DyldSharedCacheSettingsRowsPatcher {
             }
             p += size
         }
-        guard imageUUID == uuid else { throw fail("unreviewed GeneralSettingsUI UUID") }
         guard let (pv, ps) = proto, ps > 0, ps < 1_048_576, ps % 4 == 0, let (lv, lf, ls) = link,
               let (fo, fs) = startsInfo, fo >= lf, fo - lf <= ls, fs > 0, fs <= 1_048_576,
               UInt64(fs) <= ls - (fo - lf)

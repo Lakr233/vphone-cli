@@ -102,8 +102,9 @@ guest:
   `/etc` → `/private/etc` lives on the **sealed root volume**; writing it needs
   the `mount -u -w /` remount path (`environment.install` uses it) and may not
   persist. Not done.
-- **`network.static_names`** (LocalOnly A records via mDNSResponder): usable,
-  but `vphone-vm` calls `network.static_names.set` with the Mac's `.local` name
+- **`network.static_names`** (LocalOnly A records via mDNSResponder): not
+  tried with a name outside `.local`, which mDNSResponder refuses on macOS 27.
+  Also, `vphone-vm` calls `network.static_names.set` with the Mac's `.local` name
   **after every connect**, which replaces the table — so a gdmf/mesu entry put
   there does not survive the next connect. Not durable.
 

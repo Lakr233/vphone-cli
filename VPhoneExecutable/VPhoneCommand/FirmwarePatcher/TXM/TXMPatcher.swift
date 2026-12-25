@@ -12,7 +12,7 @@ import VPhonePatchKit
 ///   1. Trustcache binary-search BL → mov x0, #0
 ///      (in the AMFI cert verification function identified by the
 ///       unique constant 0x2446 loaded into w19)
-public class TXMPatcher: BufferedPatcher {
+public class TXMPatcher: BufferedPatcher, PatchOutcomeReporting {
     public let component = "txm"
     public let verbose: Bool
 
@@ -22,6 +22,7 @@ public class TXMPatcher: BufferedPatcher {
     let buffer: BinaryBuffer
     let disasm = ARM64Disassembler()
     var patches: [PatchRecord] = []
+    var patchesNotNeeded: [String: String] = [:]
 
     public init(data: Data, verbose: Bool = true) {
         buffer = BinaryBuffer(data)
@@ -50,6 +51,11 @@ public class TXMPatcher: BufferedPatcher {
 
     public var patchedData: Data {
         buffer.data
+    }
+
+    /// Whether another selected patch makes the function return before `site`.
+    func returnsEarly(before _: Int) -> Bool {
+        false
     }
 
     // MARK: - Emit
@@ -130,6 +136,11 @@ extension TXMPatcher {
         }
 
         if let selector24BL = findSelector24HashFlagsCall() {
+            if returnsEarly(before: selector24BL) {
+                patchesNotNeeded["txm-boot-trustcache_bypass"] =
+                    "txm-boot-selector24_bypass returns before the hash flags call"
+                return
+            }
             emit(
                 selector24BL,
                 ARM64.movX0_0,

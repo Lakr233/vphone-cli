@@ -333,8 +333,8 @@ struct VPhoneVirtualMachineTemplateFindCommand: ParsableCommand {
                 ios: builds.ios,
                 cloudOS: builds.cloudOS,
                 preset: VPhonePatchPresetStore.resolve(preset ?? VPhoneGuestDevice.defaultPresetIdentifier(for: VPhoneGuestDevice.named(device ?? builds.device))).preset,
-                blocked: blocked,
-                allowed: allowed,
+                blocked: FirmwarePatchSetCatalog.currentExcludedIdentifiers(blocked),
+                allowed: FirmwarePatchSetCatalog.currentIdentifiers(allowed),
                 diskSizeGB: diskSize ?? 64,
                 slimming: wanted,
             )

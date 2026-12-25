@@ -2,6 +2,19 @@
 
 # Apple TV
 
+## The setup patches look at the guest (2026-12-25)
+
+All four named tvOS 27.2. An Apple TV 4K on 27.3 or 27.3.1 lost the focus adapter, the
+local activation (setup then fails with -71136) and the PineBoard lookup (setup stays
+black). The presets are the same, and no release is named now:
+
+| Patch | What decides |
+| --- | --- |
+| `system-setup-exp-deferred_focus` | `/Applications/Setup.app/Setup`, and its window class with the WaffleIron focus system. A guest without the app has nothing to patch; an app without the window is a miss. The library itself compared the version again; it only checks the classes and method types it uses now |
+| `system-mobileactivationd-exp-tv_activation` | The `should_hactivate` method, found as on iPhone |
+| `system-setupbackground-exp-pineboard_lookup` | SetupBackground's own entitlements. One that has the lookup is left alone |
+| `system-tv-exp-legacy_setup` | An app with the bundle identifier `com.apple.purplebuddy`. Without it the changed flags would leave the guest with no setup, so that is a miss. Still off in every preset |
+
 ## Apple TV RootHide bootstrap and environment hooks (2026-10-26)
 
 No new
@@ -12,9 +25,9 @@ declaration or instruction patch. An arm64e Apple TV now admits
 `tvos` and `tvos-4k` and on the plain-arm64 HD. On TV the environment is
 `launchdhook-vphone.dylib` and `SystemHook-vphone.dylib` alone, their
 `LC_BUILD_VERSION` rewritten to tvOS (`MachOBuildPlatform`) and re-signed at
-install, with `/vh`; turning it off removes them. The launchd patch is
-unchanged: on `tv4k`'s tvOS 26.6 arm64e launchd it rewrote `tbnz w0, #0,
-0xdac4` at `0xDA68` to `b 0xdac4` (anchor `jetsam property category`) and
+install, with `/vh`; turning it off removes them. The launchd patch was
+the same as elsewhere (its site
+[has changed since](launchd-and-trust.md)), and
 `/vh` went in as `LC_LOAD_WEAK_DYLIB`. With both on, `tv4k` booted to the
 home screen with SystemHook in every process and the vphoned RootHide root
 as `VPHONE_JB_ROOT`; with both off again launchd came back from its backup
@@ -26,8 +39,8 @@ refuses rootless there; both were validated live on `tv4k`. See
 ## Apple TV remote and native Setup (2026-10-24)
 
 The current
-`tvos-4k` preset selects `system-setupbackground-exp-pineboard_lookup` on
-27.2 and blocks `system-tv-exp-legacy_setup`. The environment update
+`tvos-4k` preset selects `system-setupbackground-exp-pineboard_lookup`
+and blocks `system-tv-exp-legacy_setup`. The environment update
 restores the original CompanionServices flags from their backup, returning
 to the new Setup app. Live debugger inspection localized Select's failure:
 Hello's native focus target exists but is deferred; a directional press
@@ -42,7 +55,7 @@ focus-initialization prototypes expired after the native 60-second idle timer.
 A live policy-0 test retained focus past 80 seconds and Select entered the
 native country picker. The adapter changes no
 pairing, drawing, ScenePhase, window suppression or setup-completion state.
-This patch is selected only by `tvos-4k` on 27.2; legacy setup remains off.
+This patch is selected only by `tvos-4k`; legacy setup remains off.
 Installed cold-boot testing passes the first Select after more than 65 seconds
 idle at Hello, without directional priming or a debugger. Completed
 AX/button taps now survive panel focus loss; pending holds are cancelled and
@@ -54,9 +67,8 @@ Home/Settings navigation and Control Center have passed live testing.
 Native Setup then reached manual activation and failed with -71136. The
 matching tvOS mobileactivationd retains the existing `should_hactivate`
 local-state path, but the TV preset had excluded it. The new declaration
-`system-mobileactivationd-exp-tv_activation` reuses that unchanged patcher
-with an exact 27.2 applicability gate, selected only by `tvos-4k` and admitted
-only for arm64e Apple TV. The installer uses one activation declaration per
+`system-mobileactivationd-exp-tv_activation` reuses that unchanged patcher,
+selected only by `tvos-4k` and admitted only for arm64e Apple TV. The installer uses one activation declaration per
 device, retaining the existing backup/revert path. Installed native Manual
 setup now advances past activation to room choice and Terms & Conditions.
 Cold boot of `a4b9ffc4` exposed a packaging failure: the final Setup bundle

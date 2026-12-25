@@ -164,7 +164,9 @@ public enum FirmwareGuestPatchResolution {
     }
 
     /// TV admits the gigalocker repair, opt-in dyld TPRO compatibility, virtual
-    /// Bluetooth, and vphoned with the launchd cache gate its launchd.plist entry needs.
+    /// Bluetooth, the swap-end structure, which the two sizes read from the guest
+    /// decide on any userland, and vphoned with the launchd cache gate its
+    /// launchd.plist entry needs.
     /// Other payloads, cache patches and shell integration need a TV port and
     /// validation before the installer can select them.
     public static let tvSupportedGuestPatches: Set<String> = [
@@ -172,6 +174,7 @@ public enum FirmwareGuestPatchResolution {
         "system-seputil-boot-gigalocker_uuid",
         "system-gigalocker-boot-rename",
         FirmwareGuestSystemPatchSet.tvTPRO,
+        FirmwareGuestDisplayPatchSet.swapEnd,
         "system-vphoned-boot-install",
         "system-launchd_cache_loader-boot-unsecure_cache_gate",
     ]
@@ -226,7 +229,7 @@ public enum FirmwareGuestPatchResolution {
     /// accepts no HomeView board, and `cfw install` refuses them there.
     public static let homeViewSupportedGuestPatches = tvSupportedGuestPatches
         .union(tvArm64eGuestPatches)
-        .subtracting([FirmwareGuestSystemPatchSet.tvTPRO, FirmwareGuestSystemPatchSet.tvLegacySetup,
+        .subtracting([FirmwareGuestSystemPatchSet.tvTPRO, FirmwareGuestDisplayPatchSet.swapEnd, FirmwareGuestSystemPatchSet.tvLegacySetup,
                      FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus,
                      FirmwareGuestSystemPatchSet.tvLocalActivation,
                      FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass])
@@ -310,15 +313,29 @@ public enum FirmwareGuestPatchResolution {
         blocked: Set<String>,
         allowed: Set<String>,
     ) -> Set<String>? {
-        guard let resolved = try? VPhonePatchPlan.resolve(
+        resolve(
+            preset: preset, iOSBaseVersion: iOSBaseVersion, cloudOSVersion: cloudOSVersion,
+            blocked: blocked, allowed: allowed,
+        ).map { effectiveEnabled(planEnabled: planEnabled, selectionEnabled: $0.enabled) }
+    }
+
+    /// `preset` with the VM's choices against the bundled sets, or nil when it
+    /// names an external one.
+    static func resolve(
+        preset: VPhonePatchPreset,
+        iOSBaseVersion: String?,
+        cloudOSVersion: String?,
+        blocked: Set<String>,
+        allowed: Set<String>,
+    ) -> VPhonePatchPlan? {
+        try? VPhonePatchPlan.resolve(
             preset: preset,
             patchSets: FirmwarePatchSetCatalog.bundled,
             iOSBase: VPhoneVersion(iOSBaseVersion),
             cloudOS: VPhoneVersion(cloudOSVersion),
             blocked: blocked,
             allowed: allowed,
-        ) else { return nil }
-        return effectiveEnabled(planEnabled: planEnabled, selectionEnabled: resolved.enabled)
+        )
     }
 
     /// The guest patches a selection leaves off — the ones a run should try to

@@ -109,7 +109,7 @@ public enum CustomFirmwareParavirtGPUPrimitiveRestart {
         let setups = CustomFirmwareParavirtGPUIndexOffset.offsets(of: setup, in: data, range: start ..< end)
         guard setups.count == 1, let setupOffset = setups.first else {
             throw PatcherError.patchSiteNotFound(
-                "\(method) — expected one command 0x\(hex(command)) setup in __text, found \(setups.count); this is not the cloudOS 26.4 (23E5207q) driver",
+                "\(method) — expected one command 0x\(hex(command)) setup in __text, found \(setups.count)",
             )
         }
         let pacibsp = ARM64.pacibsp.loadLE(UInt32.self, at: 0)

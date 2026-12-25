@@ -46,6 +46,24 @@
 // guardrails keep out (see `ARM64Inst.isORRImmW`'s comment for the same
 // refusal on the decode side).
 //
+// The 26.1 to 26.3 kernels
+// ------------------------
+// Their compiler kept the two values apart, so one instruction is enough:
+//
+//     mov  x25, #0x180000000          ; size → mov x25, #0x1c0000000
+//     mov  x8,  #0x180000000          ; base
+//     b    common
+//   common:
+//     str  x8, [sp, #0x70]
+//     ...
+//     ldr  x22, [sp, #0x70]
+//     mov  x1, x22                    ; csm_setup_nested_address_space(pmap, base, size)
+//     mov  x2, x25
+//     bl
+//
+// Which of the two is the size is read from that call: the size stays in its
+// register, the base goes through the stack slot.
+//
 // Downstream — verified by disassembling both vphone600 variants against
 // vm_shared_region.c — x26 feeds `base_address` and x22 `size` into
 // `csm_setup_nested_address_space`, `pmap_set_shared_region` and both
@@ -104,6 +122,9 @@ extension KernelCustomFirmwarePatcher {
             hits.append(hit)
         }
 
+        if hits.isEmpty {
+            return patchSeparateSharedRegionSize(from: textStart, to: min(textEnd, raw.count), stock: stock, size: size)
+        }
         guard hits.count == 1 else {
             log("  [-] arm64 shared region block not found uniquely (\(hits.count) candidates)")
             return false
@@ -146,6 +167,66 @@ extension KernelCustomFirmwarePatcher {
     }
 
     // MARK: - Private helpers
+
+    /// The form that holds size and base in registers of their own: only the
+    /// size's instruction changes.
+    private func patchSeparateSharedRegionSize(from start: Int, to end: Int, stock: UInt64, size: UInt64) -> Bool {
+        guard let stockMove = ARM64Encoder.encodeMovXOnes(rd: 0, value: stock)?.loadLE(UInt32.self, at: 0) else {
+            return false
+        }
+        let raw = buffer.original
+        let sites = stride(from: start, to: end - 12, by: 4).filter { off in
+            raw.loadLE(UInt32.self, at: off) & ~0x1F == stockMove
+                && raw.loadLE(UInt32.self, at: off + 4) & ~0x1F == stockMove
+                && isSeparateSharedRegionSize(at: off)
+        }
+        guard sites.count == 1, let site = sites.first else {
+            log("  [-] arm64 shared region block not found uniquely (\(sites.count) candidates)")
+            return false
+        }
+        guard let replacement = ARM64Encoder.encodeMovXOnes(rd: raw.loadLE(UInt32.self, at: site) & 0x1F, value: size) else {
+            log("  [-] patched size \(hex(size)) is not a logical immediate")
+            return false
+        }
+        emit(
+            site,
+            replacement,
+            patchID: "kernel-boot-shared_region_size",
+            virtualAddress: fileOffsetToVA(site),
+            description: "arm64 shared region size \(hex(stock)) → \(hex(size)) [vm_shared_region_create]",
+        )
+        return true
+    }
+
+    /// Whether the two equal constants at `off` are the size and the base, in this
+    /// order. See the file header.
+    private func isSeparateSharedRegionSize(at off: Int) -> Bool {
+        let raw = buffer.original
+        let sizeReg = ARM64Register.x(Int(raw.loadLE(UInt32.self, at: off) & 0x1F))
+        let baseReg = ARM64Register.x(Int(raw.loadLE(UInt32.self, at: off + 4) & 0x1F))
+        guard sizeReg != baseReg, let common = jbDecodeBBranch(at: off + 8), common > off, common < off + 0x400,
+              common + 4 <= raw.count, let store = disasAt(common), store.mnemonic == "str",
+              let stored = store.detail?.operands, stored.count == 2, stored[0].reg == baseReg,
+              stored[1].type == .memory, stored[1].mem.base == .sp, stored[1].mem.index == .invalid
+        else { return false }
+
+        // The first call that takes the slot in x1 takes the size in x2.
+        for load in stride(from: common + 4, to: min(common + 0x100, raw.count - 16), by: 4) {
+            let window = disasm.disassemble(in: raw, at: load, count: 4)
+            guard window.count == 4, window[0].mnemonic == "ldr",
+                  let loaded = window[0].detail?.operands, loaded.count == 2, loaded[1].type == .memory,
+                  loaded[1].mem.base == .sp, loaded[1].mem.index == .invalid,
+                  loaded[1].mem.disp == stored[1].mem.disp,
+                  let base = window[1].detail?.operands, window[1].mnemonic == "mov", base.count == 2,
+                  base[0].reg == .x(1), base[1].type == .register, base[1].reg == loaded[0].reg,
+                  let size = window[2].detail?.operands, window[2].mnemonic == "mov", size.count == 2,
+                  size[0].reg == .x(2), size[1].type == .register,
+                  window[3].mnemonic == "bl"
+            else { continue }
+            return size[1].reg == sizeReg
+        }
+        return false
+    }
 
     /// Confirm the four-instruction window around the `dup` at `dupOff`:
     /// `mov #stock` into Xs, `dup Vd.2d, Xs`, `str Vd, [sp, #disp]`,

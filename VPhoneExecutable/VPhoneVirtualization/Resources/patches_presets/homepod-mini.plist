@@ -114,7 +114,6 @@
 			<string>system-preferences-exp-root_rows</string>
 			<string>dyld-exp-settings_software_update_row</string>
 			<string>dyld-boot-arm64e_x1_bootstrap</string>
-			<string>dyld-boot-iomfb_swapend</string>
 			<string>dyld-cfw-camera</string>
 			<string>dyld-cfw-quartzcore_unrotated_framebuffer</string>
 			<string>dyld-cfw-metal_vertex_id_format</string>

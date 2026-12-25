@@ -113,6 +113,13 @@ patch as pending: update the kernel once to get it. An older 3.4 release ignores
 A missed boot-essential patch ends the run: `fw patch` before it writes the plan,
 the `cfw` commands before the changed clone replaces the disk image.
 
+A patch whose declaration names other releases is a third case. `fw patch` lists the
+selected ones in the plan under `OtherReleasePatches`, and `cfw install` says "not for
+iOS 27.3.1 on cloudOS 27.2: declared for iOS 26.4 | 27.2" where it said "off in preset"
+until 3.4.5. They are kept apart from `NotApplicablePatches` on purpose: what is in that
+list stays off for the machine, while a patch of this one is applied by the next update
+once a bundle no longer names a release for it. Older releases ignore the key.
+
 Two kinds of patches write no record and still count as installed:
 
 - a patch that finds its change already made, such as

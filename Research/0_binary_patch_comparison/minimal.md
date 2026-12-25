@@ -31,6 +31,7 @@ gone. The preset names three sets:
 | `filesystem-boot-gpu_driver` | Installs the PCC paravirtual GPU driver `fw prepare` staged |
 | `filesystem-boot-mobileactivationd_should_hactivate` | The `should_hactivate` patch, in the image |
 | `filesystem-boot-vphoned` | vphoned and its launch daemon, in the image |
+| `filesystem-boot-iomfb_swapend` | The conversion of `dyld-boot-iomfb_swapend`, in the image: the frame a system submits in the size the restored kernel accepts. Since 2026-12-25, for `minimal` and `watchos`; see [Every swap size, and who decides](kernels.md#every-swap-size-and-who-decides-2026-12-25) |
 | `filesystem-exp-launchd_cache_loader_unsecure_cache_gate` (was `filesystem-boot-…`) | NOPs launchd_cache_loader's `launchd_unsecure_cache=` gate. `minimal` and `watchos` no longer select it: `filesystem-boot-vphoned` signs the edited `launchd.plist` instead; see "The stock launchd_cache_loader takes a re-signed launchd.plist" below |
 | `filesystem-exp-watch_audio` | Watch images only, via `watchos`: the watchOS-marked virtio sound HAL plugin, a generic-DSP speaker chain, the three VirtualAudio playback routing-gate bypasses, and on watchOS 26.4 the MediaExperience device-class NOP for the virtual-device audio budget. Cannot be toggled without another restore |
 | `manifest-boot-digest_rehash` | Rewrites every BuildManifest digest to the files the restore now sends; for an AEA archive, the digest of its decrypted image, which is what Apple's manifests hold and what an 18.x restore checks the written image against |
@@ -374,7 +375,8 @@ checks that list. HomePod's list now admits the two, as validated below.
 **AMFI patches are not needed.** `kernel-boot-amfi_trustcache` and
 `kernel-boot-amfi_execve` were in the first cut "should debugserver run outside
 the image's trust cache". It doesn't: the re-sign is in the resealed trust cache.
-An iPhone17,3 26.5 `minimal` guest without them launches the re-signed
+(`kernel-boot-amfi_execve` is part of `kernel-boot-cred_label_update_execve` since
+3.4.6.) An iPhone17,3 26.5 `minimal` guest without them launches the re-signed
 debugserver from launchd and attaches.
 
 **launchd's jetsam guard.** With developer mode on, the host's CoreDevice (a

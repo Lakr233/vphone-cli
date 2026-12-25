@@ -1,8 +1,6 @@
-#include <ptrauth.h>
-
+#include "VCamGraphScan.h"
 #include "VCamHooks.h"
 #include "VCamImage.h"
-#include "VCamPrewarmScan.h"
 
 // MARK: - BWFigCaptureSession graph callback observation
 //
@@ -114,82 +112,33 @@ void vcc_install_session_init_capture(void) {
                       &vcc_sess_initWithFigSess_orig);
 }
 
-// MARK: - graph-build error suppressors
+// MARK: - clock check of the session graph
 //
-// captureSession_buildGraphWithConfiguration's per-source iteration bails
-// to OSStatus -12783 along three known paths on our synth source:
-//
-//   (1) -[FigCaptureCameraSourcePipeline requiresMasterClock] returns YES,
-//       and the post-iteration check (OR of all pipelines' returns) bails
-//       on a virtual source that has no real ISP/HW clock.
-//   (2) _cs_addObjectToStreamsAttributes returns -12783 when an inherited
-//       ivar slot is NULL (called from _FigVideoCaptureSourcesActivate-
-//       AndCreateDevices during session activation).
-//   (3) -[BWFigVideoCaptureStream initWithCaptureStream:…] sets *errOut
-//       = -12783 in its validation-failure path.
-//
-// (1) is neutralized by rewriting the function's prologue to `mov w0, #0; ret`.
-// The function's address is resolved from CMCapture's LC_SYMTAB by name —
-// no hardcoded VMA.
-//
-// (2)+(3) are neutralized by scanning CMCapture's __text for the specific
-// MOVN encodings the compiler used to prepare -12783 in w20 / w8, and
-// rewriting each to `MOVZ w?, #0`. -12783 is a capture-specific OSStatus
-// emitted only by the daemon; over-application is benign because the
-// daemon's only consumer in the VM is our synth.
+// captureSession_buildGraphWithConfiguration ends with -12783 when the session
+// has no master clock and a camera pipeline requires one. A virtual camera has
+// no clock hardware, so the check is taken out: its branch over the error is
+// always taken. Neither the function nor -[FigCaptureCameraSourcePipeline
+// requiresMasterClock], a direct method, has a name in the guest's shared
+// cache, so the branch is found by its code (Graph/VCamGraphScan.c).
 
-void vcc_install_csp_requires_master_clock_hook(void) {
+void vcc_install_clock_check_skip(void) {
   vcc_image_t img;
-  if (vcc_image_resolve(&img, "FigCaptureSourceServerStart") != 0) {
-    vcc_log(@"  graph-build patches: image resolve failed");
+  int rc = vcc_image_resolve(&img, "FigCaptureSourceServerStart");
+  if (rc != 0) {
+    vcc_log(@"clock check: MISSING, CMCapture not resolved (step %d)", rc);
     return;
   }
-
-  // (1) Resolve -[FigCaptureCameraSourcePipeline requiresMasterClock] via
-  // LC_SYMTAB. The function is called via direct C dispatch (not in the
-  // objc method table on observed builds, so swizzling won't work), so
-  // we rewrite its prologue in place. The PAC-signed address from the
-  // symtab is stripped before the write.
-  static const char *const kReqMCSyms[] = {
-      "_-[FigCaptureCameraSourcePipeline requiresMasterClock]",
-      "-[FigCaptureCameraSourcePipeline requiresMasterClock]",
-      NULL,
-  };
-  uintptr_t reqMC = 0;
-  for (unsigned i = 0; kReqMCSyms[i]; i++) {
-    reqMC = vcc_lookup_lc_symtab(&img, kReqMCSyms[i]);
-    if (reqMC) {
-      vcc_log(@"  requiresMasterClock @ 0x%lx (sym=%s)",
-              (unsigned long)reqMC, kReqMCSyms[i]);
-      break;
-    }
+  vcc_graph_text_t text = {img.text, (uintptr_t)img.text, img.text_words};
+  vcc_clock_check_t check;
+  rc = vcc_find_clock_check(&text, &check);
+  if (rc != 0) {
+    vcc_log(@"clock check: MISSING, %@", rc == -1 ? @"no such branch" : @"more than one branch fits");
+    return;
   }
-  if (reqMC) {
-    uintptr_t target = (uintptr_t)ptrauth_strip(
-        (void *)reqMC, ptrauth_key_function_pointer);
-    uint32_t insn0 = ((const uint32_t *)target)[0];
-    uint32_t insn1 = ((const uint32_t *)target)[1];
-    // Sanity anchor: the first or second prologue insn should be a PACIBSP
-    // variant (including ARMv8.9 FEAT_PAuth_LR PACIBSPPC / PACNBIBSPPC) on
-    // every arm64e build that signs return addresses. Refuse the patch if it
-    // isn't — we'd rather skip than rewrite an unrelated function.
-    if (!vcc_a64_is_pac_prologue(insn1) && !vcc_a64_is_pac_prologue(insn0)) {
-      vcc_log(@"  requiresMasterClock @ 0x%lx: insn0=0x%08x insn1=0x%08x not pacibsp; skip",
-              (unsigned long)target, insn0, insn1);
-    } else {
-      int ok1 = vcc_patch_word(target,     insn0, 0x52800000u);  // mov w0, #0
-      int ok2 = vcc_patch_word(target + 4, insn1, 0xd65f03c0u);  // ret
-      vcc_log(@"  requiresMasterClock prologue patch @ 0x%lx: %d/%d",
-              (unsigned long)target, ok1, ok2);
-    }
-  } else {
-    vcc_log(@"  requiresMasterClock symbol not in LC_SYMTAB; patch skipped");
-  }
-
-  // (2) `mov w20, #-12783` (MOVN encoding 0x12863dd4) -> `mov w20, #0`.
-  vcc_scan_and_patch(&img, 0x12863dd4u, 0x52800014u,
-                     "mov w20, #-12783 -> #0");
-  // (3) `mov w8, #-12783` (MOVN encoding 0x12863dc8) -> `mov w8, #0`.
-  vcc_scan_and_patch(&img, 0x12863dc8u, 0x52800008u,
-                     "mov w8, #-12783 -> #0");
+  int ok = vcc_patch_word(check.branch, check.original, check.replacement);
+  // Unslid addresses, as `ipsw dyld symaddr` prints them for this cache.
+  vcc_log(@"clock check: branch 0x%lx after requiresMasterClock 0x%lx: %@",
+          (unsigned long)(check.branch - (uintptr_t)img.slide),
+          (unsigned long)(check.requirement - (uintptr_t)img.slide),
+          ok ? @"always taken" : @"patch failed, kept");
 }

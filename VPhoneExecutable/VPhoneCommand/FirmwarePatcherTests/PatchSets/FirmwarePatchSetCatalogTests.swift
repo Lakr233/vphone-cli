@@ -18,28 +18,49 @@ import VPhonePatchKit
 
 @Suite("Bundled patch set catalogue")
 struct FirmwarePatchSetCatalogTests {
-    @Test func `iOS 27 point 3 converts its swap on every cloudOS and patches WirelessPerception only on cloudOS 26`() throws {
-        let cases: [(ios: String, cloudOS: String, swapEnd: Bool, wirelessPerception: Bool)] = [
-            ("27.3", "26.4", true, true),
-            ("27.3", "27.2", true, false),
-            ("27.3.1", "27.2", true, false),
-            ("27.4", "27.2", true, false),
-            ("27.2", "27.2", false, false),
-            ("27.2", "26.4", false, false),
-            ("27.0.1", "26.4", false, false),
-            ("26.5", "26.4", false, false),
-            ("26.0", "26.1", true, false),
-            ("18.6", "18.6", false, false),
+    /// The two swap sizes decide, not a release: every guest that `cfw install`
+    /// writes looks at them, and every restore image does.
+    @Test func `The swap size is looked at on every guest and release`() throws {
+        let swapEnd = FirmwareGuestDisplayPatchSet.swapEnd
+        let homeView = FirmwareGuestDisplayPatchSet.homeViewSwapEnd
+        let frameSize = FirmwareRestoreImagePatchSet.frameSize
+        let expected: [(preset: VPhonePatchPreset, enabled: String)] = [
+            (FirmwarePatchSetCatalog.standardPreset, swapEnd), (FirmwarePatchSetCatalog.experimentalPreset, swapEnd),
+            (FirmwarePatchSetCatalog.tvOSPreset, swapEnd), (FirmwarePatchSetCatalog.tvOS4KPreset, swapEnd),
+            (FirmwarePatchSetCatalog.homePodMiniPreset, swapEnd), (FirmwarePatchSetCatalog.visionOSPreset, swapEnd),
+            (FirmwarePatchSetCatalog.homeViewPreset, homeView),
+            (FirmwarePatchSetCatalog.minimalPreset, frameSize), (FirmwarePatchSetCatalog.watchOSPreset, frameSize),
+        ]
+        #expect(Set(expected.map(\.preset.identifier)) == Set(FirmwarePatchSetCatalog.builtInPresets.map(\.identifier)))
+        for (preset, enabled) in expected {
+            for (ios, cloudOS) in [("18.1", "18.1"), ("26.0", "26.1"), ("26.6.2", "26.4"), ("27.2", "27.2"), ("27.3.1", "26.4"), ("27.3.1", "27.2"), ("28.0", "28.0")] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(ios), cloudOS: VPhoneVersion(cloudOS),
+                )
+                #expect(plan.enabled.intersection([swapEnd, homeView, frameSize]) == [enabled], "\(preset.identifier) \(ios) on \(cloudOS)")
+            }
+        }
+    }
+
+    @Test func `iOS 27 point 3 patches WirelessPerception only on cloudOS 26`() throws {
+        let cases: [(ios: String, cloudOS: String, wirelessPerception: Bool)] = [
+            ("27.3", "26.4", true),
+            ("27.3", "27.2", false),
+            ("27.3.1", "27.2", false),
+            ("27.4", "27.2", false),
+            ("27.2", "27.2", false),
+            ("27.2", "26.4", false),
+            ("27.0.1", "26.4", false),
+            ("26.5", "26.4", false),
+            ("26.0", "26.1", false),
+            ("18.6", "18.6", false),
         ]
         for c in cases {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(c.ios), cloudOS: VPhoneVersion(c.cloudOS),
-            )
-            #expect(
-                plan.isEnabled(FirmwareGuestDisplayPatchSet.swapEnd) == c.swapEnd,
-                "swapend for iOS \(c.ios) on cloudOS \(c.cloudOS)",
             )
             #expect(
                 plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception) == c.wirelessPerception,
@@ -117,10 +138,13 @@ struct FirmwarePatchSetCatalogTests {
         #expect(!plan.isEnabled("dyld-boot-iomfb_force_kern"))
     }
 
+    /// These two were lowered on 27.1 only, so 27.2 and later kept X1 code that
+    /// the image itself shows. The image decides now, as for the other plug-ins.
     @Test(arguments: [FirmwareGuestSystemPatchSet.arm64eX1CIBarcode,
                       FirmwareGuestSystemPatchSet.arm64eX1HomePopAccessibility])
-    func `Standalone X1 lowering is scoped to the measured base and can be disabled`(identifier: String) throws {
-        for base in ["26.4", "27.0.1", "27.1", "27.1.1", "27.2", "28.0"] {
+    func `Standalone X1 lowering asks the image, not the release, and can be disabled`(identifier: String) throws {
+        #expect(FirmwareGuestSystemPatchSet.arm64eX1OptionalImages.contains { $0.identifier == identifier })
+        for base in ["26.4", "27.0.1", "27.1", "27.1.1", "27.2", "27.3.1", "28.0"] {
             for blocked in [false, true] {
                 var preset = FirmwarePatchSetCatalog.standardPreset
                 if blocked {
@@ -132,8 +156,7 @@ struct FirmwarePatchSetCatalogTests {
                     iOSBase: VPhoneVersion(base),
                     cloudOS: VPhoneVersion("26.4"),
                 )
-                let supported = base == "27.1" || base.hasPrefix("27.1.")
-                #expect(plan.isEnabled(identifier) == (supported && !blocked))
+                #expect(plan.isEnabled(identifier) == !blocked)
             }
         }
     }
@@ -322,7 +345,12 @@ struct FirmwarePatchSetCatalogTests {
                         [FirmwareBootChainPatchSet.manifest, FirmwareKernelBasePatchSet.manifest, FirmwareKernelCustomFirmwarePatchSet.manifest]
                             .flatMap { $0.patches.map(\.identifier) },
                     )
-                    let expected = if tvPresets.contains(preset.identifier) {
+                    let expected = if preset.identifier == VPhonePatchPreset.homeViewIdentifier {
+                        // HomeView converts its swap under an identifier of its own.
+                        plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd)
+                            && Set(plan.droppedBootEssentials).isSubset(of:
+                                FirmwarePatchSetCatalog.tvOSBlockedPatches.union([FirmwareGuestDisplayPatchSet.swapEnd]))
+                    } else if tvPresets.contains(preset.identifier) {
                         Set(plan.droppedBootEssentials).isSubset(of: FirmwarePatchSetCatalog.tvOSBlockedPatches)
                     } else if restoreImagePresets.contains(preset.identifier) {
                         Set(plan.droppedBootEssentials).isSubset(of: droppable)
@@ -679,8 +707,8 @@ struct FirmwarePatchSetCatalogTests {
             }.map(\.identifier))
             #expect(experimental.enabled.subtracting(standard.enabled) == applicableManual)
             #expect(standard.enabled.subtracting(experimental.enabled).isEmpty)
-            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsRootRows) == (base == "27.0"))
-            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsSoftwareUpdate) == (base == "27.0"))
+            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsRootRows))
+            #expect(experimental.isEnabled(FirmwareGuestSystemPatchSet.settingsSoftwareUpdate))
         }
     }
 
@@ -857,21 +885,21 @@ struct FirmwarePatchSetCatalogTests {
 
     @Test(arguments: [FirmwareGuestSystemPatchSet.glesUpperLeft, FirmwareGuestSystemPatchSet.metalVertexIDFormat,
                      FirmwareGuestSystemPatchSet.glesPrimitiveRestart, FirmwareGuestSystemPatchSet.glesPointDraw,
-                     FirmwareGuestSystemPatchSet.glesBlitOrientation])
-    func `Native GLES corrections follow the driver transport across userland versions`(patch: String) throws {
-        for base in ["26.4", "26.5", "26.6", "26.6.2", "26.7", "27.0.1", "27.1", "unknown"] {
-            for cloud in ["26.1", "26.4", "26.5", "unknown"] {
+                     FirmwareGuestSystemPatchSet.glesBlitOrientation, FirmwareGuestSystemPatchSet.paravirtGPUIndexOffset,
+                     FirmwareGuestSystemPatchSet.paravirtGPUPrimitiveRestart])
+    func `GPU driver corrections are left to the driver, not to a release`(patch: String) throws {
+        for base in ["26.4", "26.5", "26.6", "26.6.2", "26.7", "27.0.1", "27.1", "27.3.1", "unknown"] {
+            for cloud in ["26.1", "26.4", "26.5", "27.2", "28.0", "unknown"] {
                 let plan = try VPhonePatchPlan.resolve(
                     preset: FirmwarePatchSetCatalog.standardPreset,
                     patchSets: FirmwarePatchSetCatalog.bundled,
                     iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
                 )
-                let supported = cloud == "26.4"
-                #expect(plan.isEnabled(patch) == supported, "\(base)/\(cloud)")
+                #expect(plan.isEnabled(patch), "\(base)/\(cloud)")
                 let updated = FirmwareGuestPatchResolution.effectiveEnabled(
                     planEnabled: [], selectionEnabled: plan.enabled,
                 )
-                #expect(updated.contains(patch) == supported, "A guest update must include new patches absent from the boot plan")
+                #expect(updated.contains(patch), "A guest update must include new patches absent from the boot plan")
             }
         }
         let blocked = try VPhonePatchPlan.resolve(
@@ -885,22 +913,16 @@ struct FirmwarePatchSetCatalogTests {
         #expect(!FirmwareGuestPatchResolution.effectiveEnabled(
             planEnabled: [patch], selectionEnabled: blocked.enabled,
         ).contains(patch))
-        let unsupported = try VPhonePatchPlan.resolve(
-            preset: FirmwarePatchSetCatalog.standardPreset,
-            patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.1"), cloudOS: VPhoneVersion("26.5"),
-            allowed: [patch],
-        )
-        #expect(!unsupported.isEnabled(patch), "An explicit selection must not widen the version gate")
-        // Test the preset exclusions on the applicable pair so the version
-        // gate cannot hide an accidentally missing block-list entry.
         for preset in [FirmwarePatchSetCatalog.tvOSPreset, FirmwarePatchSetCatalog.tvOS4KPreset,
-                       FirmwarePatchSetCatalog.homePodMiniPreset, FirmwarePatchSetCatalog.homeViewPreset] {
-            let plan = try VPhonePatchPlan.resolve(
-                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion("26.6.2"), cloudOS: VPhoneVersion("26.4"),
-            )
-            #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+                       FirmwarePatchSetCatalog.homePodMiniPreset, FirmwarePatchSetCatalog.homeViewPreset,
+                       FirmwarePatchSetCatalog.visionOSPreset, FirmwarePatchSetCatalog.watchOSPreset] {
+            for (base, cloud) in [("26.6.2", "26.4"), ("27.3.1", "27.2")] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
+                )
+                #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+            }
         }
     }
 
@@ -1068,6 +1090,46 @@ struct FirmwarePatchSetCatalogTests {
                 FirmwarePatchSetCatalog.paravirtTask3Patch,
             ]) == ["kernel-exp-hv_vmm", FirmwarePatchSetCatalog.proMotionPatch, FirmwarePatchSetCatalog.paravirtTask3Patch],
         )
+    }
+
+    /// Records, presets and options outlive a patch that another one covers, or
+    /// that is gone. None of its names may make a plan fail.
+    @Test
+    func `A merged or withdrawn patch is still readable`() {
+        let declared = Set(FirmwarePatchSetCatalog.allDeclarations.map(\.identifier))
+        for (old, new) in FirmwarePatchSetCatalog.mergedPatches {
+            #expect(!declared.contains(old), "\(old) is still declared")
+            #expect(declared.contains(new), "\(old) maps to \(new), which nothing declares")
+        }
+        #expect(declared.isDisjoint(with: FirmwarePatchSetCatalog.withdrawnPatches))
+
+        let old = [
+            "kernel-boot-dounmount", "kernel-boot-bsd_init_auth", "kernel-boot-bsd_init_rootvp",
+            "kernel-boot-amfi_execve", "kernel-boot-post_validation_unsigned", "kernel-boot-syscallmask", "kernel-boot-kcall10",
+        ]
+        #expect(FirmwarePatchSetCatalog.currentIdentifiers(old) == [
+            "kernel-boot-bsd_init_rootvp", "kernel-boot-cred_label_update_execve", "kernel-boot-post_validation",
+            "kernel-boot-kcall10",
+        ])
+        // Leaving off one of two that wrote the same must not leave off the other.
+        #expect(FirmwarePatchSetCatalog.currentExcludedIdentifiers(old) == ["kernel-boot-bsd_init_rootvp", "kernel-boot-kcall10"])
+    }
+
+    @Test
+    func `A preset and options that name old patches resolve`() throws {
+        var allowing = FirmwarePatchSetCatalog.standardPreset
+        allowing.selection = .allow(["kernel-boot-dounmount", "kernel-boot-syscallmask", "kernel-boot-bsd_init_auth", "kernel-boot-kcall10"])
+        var blocking = FirmwarePatchSetCatalog.standardPreset
+        blocking.selection = .block(["kernel-boot-dounmount", "kernel-boot-syscallmask", "kernel-boot-bsd_init_auth", "kernel-boot-kcall10"])
+        for (preset, rootvp, kcall) in [(allowing, true, true), (blocking, true, false)] {
+            let pipeline = FirmwarePipeline(
+                vmDirectory: FileManager.default.temporaryDirectory, variant: .jb, verbose: false, preset: preset,
+                blockedPatches: ["kernel-boot-amfi_execve"], allowedPatches: ["kernel-boot-dounmount"],
+            )
+            let plan = try #require(try pipeline.resolvePlan(iOSBase: VPhoneVersion("27.0.1"), cloudOS: VPhoneVersion("26.4")))
+            #expect(plan.isEnabled("kernel-boot-bsd_init_rootvp") == rootvp)
+            #expect(plan.isEnabled("kernel-boot-kcall10") == kcall)
+        }
     }
 
     @Test

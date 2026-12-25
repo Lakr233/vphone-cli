@@ -1,5 +1,15 @@
 # C24 `patch_kcall10`
 
+## `sysent[439]` is checked since 3.4.6
+
+The table was found by shape and row 439 taken by its number. The patch now first
+compares rows whose shape XNU fixes: `exit` (1), `fork` (2), `read` and `write` (3, 4),
+`kas_info` itself (439: returns int, 3 arguments, 12 bytes) and that rows 438 and 440 are
+not of that shape, and that every `sy_call` is signed with the discriminator of
+`int (*)(struct proc *, void *, int *)` (`0xbcad`), from which the cave's own signature is
+derived as well. All nine kernels from cloudOS 26.1 to 27.2 agree, so the bytes are
+those of 3.4.4.
+
 ## Status (2026-03-06, PCC 26.1 re-analysis)
 
 - Treat all older `kcall10` notes in this repo as historical / untrusted unless they match the facts below.

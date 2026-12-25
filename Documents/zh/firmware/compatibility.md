@@ -91,6 +91,8 @@ iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS
 
 iOS 27.3.1 使用相同的结构，已在 3.4.6 上运行过。27.4 beta 应该可以正常显示，但尚未运行过。
 
+watchOS、tvOS、visionOS、HomePod 软件和 HomeView 的 27.3.1 也使用这个结构。`VPhone.bundle` 3.4.6 及更新版本会转换它们的帧，`minimal` 预设也包括在内。Apple Watch 虚拟机和使用 `minimal` 的虚拟机需要重新创建才会生效：更新客户机环境不会改动它们的系统文件。
+
 ### cloudOS 27.2 上的 iPhone19 机型
 
 如果客户机环境来自 `VPhone.bundle` 3.3.2 或更早版本，iPhone19 机型在 cloudOS 27.2 上会停在 Apple 标志，calaccessd 等系统服务反复崩溃。请用 3.3.3 或更新版本更新客户机环境；虚拟机的数据会保留。推荐的 cloudOS 26.4 beta 没有这个问题。

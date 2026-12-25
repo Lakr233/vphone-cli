@@ -35,8 +35,8 @@
 // them.
 //
 // Cave instruction words are inline, each verified by clang/as assembly and a
-// capstone round-trip (mirroring the fpfs and syscallmask caves); the two
-// position-dependent `b` words are built by `ARM64Encoder`.
+// capstone round-trip (like the fpfs cave); the two position-dependent
+// `b` words are built by `ARM64Encoder`.
 
 import Foundation
 import VPhonePatchKit

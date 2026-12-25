@@ -370,10 +370,12 @@ beside each file and puts it back when the patch is turned off. Nothing else
 in the files changes, and the key has no effect on a job that is not disabled.
 
 Two things did not work from inside the guest. The system volume is read-only
-there, so vphoned cannot edit the file. And `services.remove` unloads the
-three of the five that live in the user domain but is refused for
+there, so vphoned cannot edit the file. And `services.remove` unloaded the
+three of the five that live in the user domain but was refused for
 `com.apple.analyticsd` and `com.apple.OTATaskingAgent`, which are in the
-system domain ("remove failed: launchd status 3 (No such process)").
+system domain ("remove failed: launchd status 3 (No such process)"). Since
+icli 1.2.0 `services.remove` goes on to the system domain; it has not been
+tried on these two.
 
 Validated on 2026-10-13 with the patch, on iPad16,1 27.0.1 (24A446):
 

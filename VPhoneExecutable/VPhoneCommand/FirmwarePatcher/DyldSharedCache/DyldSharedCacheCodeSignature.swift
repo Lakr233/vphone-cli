@@ -29,8 +29,10 @@
 // Rewriting slot hashes changes the code directory's contents and therefore its
 // cdHash. That is only survivable because the CFW kernel patch
 // `patch_amfi_cdhash_in_trustcache` — `KernelCustomFirmwarePatchAmfiTrustcache` in this
-// repo — short-circuits AMFI's per-image trust-cache lookup to return 1. This
-// file must not be used on a firmware that does not carry that patch.
+// repo — short-circuits AMFI's per-image trust-cache lookup to return 1. The
+// restore image (`minimal`, `watchos`) has no such patch and needs none: its
+// trust cache is built from the merged image after every edit, so it lists the
+// new cdHash. This file must not be used on a firmware that has neither.
 //
 // Port of `scripts/patchers/cfw_dsc_codesign.py`, which stays the independent
 // reference for the slot hashes computed here.

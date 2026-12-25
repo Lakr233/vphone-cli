@@ -56,7 +56,9 @@ Key facts about the kernel:
 **Solution**: Search for functions with 3+ `TST xN, #-0x40000000000000; B.EQ; MOVK xN, #0xc8a2` triplets and 0 BL callers. Replace LAST TST with unconditional B to B.EQ target.
 **Upstream**: `patch(0x1052A28, B #0x44)` — in function at `0x105239C`.
 
-### patch_syscallmask_apply_to_proc — FIXED
+### patch_syscallmask_apply_to_proc — WITHDRAWN (3.4.6)
+
+**Withdrawn**: the retarget below never took effect either, and the patch at its place panics the guest. See `Research/KernelCustomFirmwarePatches/patch_syscallmask_apply_to_proc.md`.
 
 **Historical problem**: the earlier repo-side “fix” still matched the wrong place. Runtime verification later showed the old hit landed in `_profile_syscallmask_destroy` underflow handling, not the real syscallmask apply wrapper.
 **Current understanding**: faithful upstream C22 is a low-wrapper shellcode patch that mutates the effective Unix/Mach/KOBJ mask bytes to all `0xFF`, then continues into the normal setter. It is not a `NULL`-mask install and not an early-return patch.
