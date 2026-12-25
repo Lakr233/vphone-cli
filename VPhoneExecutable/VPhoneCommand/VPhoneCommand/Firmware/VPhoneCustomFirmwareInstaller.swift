@@ -2348,7 +2348,7 @@ struct VPhoneCustomFirmwareInstaller {
         // Whether the VM's plan (its guest half re-resolved from the current
         // selection) turned this guest patch on. A VM with no plan gets every
         // legacy patch, which is what it was restored with. New Settings-row
-        // preferences, motion sensors and version-gated GLES compatibility still
+        // preferences, motion sensors and the GLES drawable orientation still
         // require an explicit plan.
         func on(_ identifier: String) -> Bool {
             if preservedGLES.contains(identifier) { return priorGuest.contains(identifier) }
@@ -3126,46 +3126,65 @@ struct VPhoneCustomFirmwareInstaller {
                 print("  [!] \(id): unsupported binary layout; no writes: \(error)")
             }
         }
+        // The driver this install leaves in the guest, before any patch: the
+        // staged one, else the installed one.
+        let gpuBundleOn = on(gpuBundleID)
+        let gpuDriverData = Result {
+            if gpuBundleOn, let restore {
+                return try restore.readData(".pcc-gpu/\(VPhonePCCGPUDriver.name)/AppleParavirtGPUMetalIOGPUFamily")
+            }
+            let path = FirmwareGuestSystemPatchSet.paravirtGPUDriverPath
+            guard let file = try ["\(path).bak", path].first(where: { try system.exists($0) }) else {
+                throw PatcherError.patchSiteNotFound("this guest has no paravirtual GPU driver")
+            }
+            return try system.readData(file)
+        }
+        // Most of the repairs below make up for what that driver leaves out, so
+        // it decides whether they are needed.
+        let gpuDriverReader = gpuDriverData.flatMap { data in Result { try CustomFirmwareParavirtGPUDriver(data: data) } }
+        var closedGLES: [String: String] = [:]
+        for id in CustomFirmwareParavirtGPUDriver.patches.sorted() where on(id) {
+            try probeGLES(id) {
+                closedGLES[id] = try gpuDriverReader.get().closedGap(for: id)
+            }
+        }
+        func wanted(_ id: String) -> Bool {
+            on(id) && closedGLES[id] == nil && unavailableGLES[id] == nil
+        }
         if on(cacheKey) {
             try probeGLES(cacheKey) {
                 _ = try DyldSharedCacheMetalCacheReusePatcher.patch(
                     chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
             }
         }
-        if on(FirmwareGuestSystemPatchSet.metalVertexIDFormat) {
+        if wanted(FirmwareGuestSystemPatchSet.metalVertexIDFormat) {
             try probeGLES(FirmwareGuestSystemPatchSet.metalVertexIDFormat) {
                 _ = try DyldSharedCacheMetalVertexFormatPatcher.patch(
                     chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
             }
         }
-        if on(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
+        if wanted(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
                 _ = try DyldSharedCacheGLESPrimitiveRestartPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true,
+                    lowersFirst: on(FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining), log: nil)
             }
         }
-        if on(FirmwareGuestSystemPatchSet.glesPointDraw) {
+        if wanted(FirmwareGuestSystemPatchSet.glesPointDraw) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesPointDraw) {
                 _ = try DyldSharedCacheGLESPointDrawPatcher.patch(
                     chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
             }
         }
-        if on(FirmwareGuestSystemPatchSet.glesBlitOrientation) {
+        if wanted(FirmwareGuestSystemPatchSet.glesBlitOrientation) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesBlitOrientation) {
                 try DyldSharedCacheGLESBlitPatcher.patch(
                     chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
             }
         }
-        if on(compilerIdentity), on(gpuBundleID) {
+        if on(compilerIdentity), gpuBundleOn {
             try probeGLES(compilerIdentity) {
-                let driver: Data
-                if let restore {
-                    driver = try restore.readData(".pcc-gpu/\(VPhonePCCGPUDriver.name)/AppleParavirtGPUMetalIOGPUFamily")
-                } else {
-                    let path = FirmwareGuestSystemPatchSet.paravirtGPUDriverPath
-                    driver = try system.readData(system.exists("\(path).bak") ? "\(path).bak" : path)
-                }
-                _ = try CustomFirmwareParavirtGPUCompilerCache.resolve(in: driver)
+                _ = try CustomFirmwareParavirtGPUCompilerCache.resolve(in: gpuDriverData.get())
             }
         }
         if on(depthClip),
@@ -3187,8 +3206,14 @@ struct VPhoneCustomFirmwareInstaller {
         let policy = FirmwareGuestPatchResolution.glesUpdatePolicy(
             enabled: enabledGLES, previouslyApplied: priorGuest, unavailable: Set(unavailableGLES.keys),
             gpuInstalled: gpuInstalled)
-        skippedGLES = policy.skipped
+        // A repair the driver does not need is off, and is reverted if an
+        // earlier install applied it.
+        skippedGLES = policy.skipped.union(closedGLES.keys)
         preservedGLES = policy.preserved
+        for (id, fact) in closedGLES.sorted(by: { $0.key < $1.key }) where !preservedGLES.contains(id) {
+            print("  [*] Not needed: \(id) (\(fact))")
+            notApplicable.insert(id)
+        }
         missReasons.merge(FirmwareGuestPatchResolution.glesMissReasons(
             policy: policy, enabled: enabledGLES, unavailable: unavailableGLES,
         )) { first, _ in first }
@@ -4084,7 +4109,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
 
         // Select the renderer's viewport/scissor path instead of IOSurface
-        // attachment yInvert. The declaration gates the measured OS pair.
+        // attachment yInvert, which the GPU driver was read not to send.
         let glesOrientationPatch = FirmwareGuestSystemPatchSet.glesUpperLeft
         let glesOrientationMarker = String(FirmwareGuestSystemPatchSet.glesUpperLeftMarker.dropFirst())
         isolate([glesOrientationPatch]) {

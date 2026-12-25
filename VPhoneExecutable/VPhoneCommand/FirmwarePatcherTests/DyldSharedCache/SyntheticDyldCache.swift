@@ -17,6 +17,9 @@ struct SyntheticDyldCache {
         var strings: [String] = []
         /// Local symbols and the code each one names.
         var functions: [(symbol: String, code: Data)] = []
+        /// Declares a `__TEXT` segment whose `__text` starts at the first
+        /// function, so the header is followed by padding, as in Apple's images.
+        var hasTextSegment = false
     }
 
     /// SHARED_REGION_BASE_ARM64, where the real cache also starts.
@@ -96,12 +99,15 @@ struct SyntheticDyldCache {
             put32(0x0100_000C, at: offset + 4) // CPU_TYPE_ARM64
             put32(2, at: offset + 8) // CPU_SUBTYPE_ARM64E
             put32(6, at: offset + 12) // MH_DYLIB
-            put32(1, at: offset + 16)
-            put32(24 + nameSize, at: offset + 20)
-            put32(0xD, at: offset + 32) // LC_ID_DYLIB
-            put32(24 + nameSize, at: offset + 36)
-            put32(24, at: offset + 40)
-            put(path, at: offset + 56)
+            let segment = image.hasTextSegment ? Self.textSegment(at: Self.base + UInt64(offset)) : Data()
+            put32(image.hasTextSegment ? 2 : 1, at: offset + 16)
+            put32(segment.count + 24 + nameSize, at: offset + 20)
+            put(segment, at: offset + 32)
+            let identity = offset + 32 + segment.count
+            put32(0xD, at: identity) // LC_ID_DYLIB
+            put32(24 + nameSize, at: identity + 4)
+            put32(24, at: identity + 8)
+            put(path, at: identity + 24)
 
             entries += Self.little(UInt64(offset))
             entries += Self.little(UInt32(symbols.count))
@@ -119,6 +125,17 @@ struct SyntheticDyldCache {
         try (bytes + Self.signature(of: bytes)).write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture)"))
         try Self.symbolFile(symbols, entries: entries)
             .write(to: directory.appendingPathComponent("dyld_shared_cache_\(architecture).symbols"))
+    }
+
+    /// LC_SEGMENT_64 for `__TEXT` with the one section `__text`.
+    private static func textSegment(at address: UInt64) -> Data {
+        func name(_ text: String) -> Data { Data(text.utf8) + Data(count: 16 - text.utf8.count) }
+        let code = little(address + UInt64(codeOffset)) + little(UInt64(pageSize - codeOffset))
+        var command = little(UInt32(0x19)) + little(UInt32(152)) + name("__TEXT")
+        command += little(address) + little(UInt64(imageSize)) + little(UInt64(0)) + little(UInt64(imageSize))
+        command += little(UInt32(5)) + little(UInt32(5)) + little(UInt32(1)) + little(UInt32(0))
+        command += name("__text") + name("__TEXT") + code
+        return command + Data(count: 32) // offset, align, relocations, flags, reserved
     }
 
     // MARK: - The symbols file

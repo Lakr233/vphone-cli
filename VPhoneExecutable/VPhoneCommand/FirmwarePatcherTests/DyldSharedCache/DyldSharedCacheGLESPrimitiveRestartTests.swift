@@ -84,6 +84,75 @@ struct DyldSharedCacheGLESPrimitiveRestartTests {
         #expect(throws: (any Error).self) { try Patcher.findEntry(in: decode(wrongEntry)) }
     }
 
+    /// The installer probes the cache before it lowers arm64e.x1 instructions,
+    /// so the probe has to know both forms. Only the lowered one may be moved
+    /// into a trampoline.
+    @Test(arguments: [0xDAC1_A7FE, 0xDAC1_87FE] as [UInt32]) // pacibsppc, pacnbibsppc
+    func `an entry that signs with its address is found and moved only once lowered`(word: UInt32) throws {
+        var original = entryFixture()
+        original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
+        let probed = try Patcher.findEntry(in: decode(original))
+        #expect(probed.address == entry)
+        #expect(probed.existingCave == nil)
+        #expect(throws: PatcherError.self) { try Patcher.requireMovableEntry(probed, lowersFirst: false) }
+        try Patcher.requireMovableEntry(probed, lowersFirst: true)
+
+        let signing = try #require(decode(original).first)
+        original.replaceSubrange(0 ..< 4, with: try #require(try VPhoneArm64eX1Lowering.replacement(for: signing)))
+        let lowered = try Patcher.findEntry(in: decode(original))
+        #expect(original == entryFixture())
+        try Patcher.requireMovableEntry(lowered, lowersFirst: false)
+
+        // The rest of the entry is checked as before.
+        original.replaceSubrange(0 ..< 4, with: ARM64.encodeU32(word))
+        original.replaceSubrange(4 ..< 8, with: ARM64.nop)
+        #expect(throws: PatcherError.self) { try Patcher.findEntry(in: decode(original)) }
+    }
+
+    /// A dry run that accepts what the write refuses turns a missed patch into
+    /// a failed one, and an update stops at a failed one.
+    @Test func `a dry run refuses what the write would refuse`() throws {
+        let signing = ARM64.encodeU32(0xDAC1_A7FE) // pacibsppc
+        func cache(entry: Data) -> SyntheticDyldCache {
+            .init(images: [.init(installName: Patcher.imagePath, functions: [
+                (Patcher.symbolName, entry), (Patcher.stateSymbol, stateFixture()),
+            ], hasTextSegment: true)])
+        }
+        func patch(_ directory: URL, dryRun: Bool, lowersFirst: Bool) throws -> DyldSharedCacheGLESPrimitiveRestartPatch {
+            try Patcher.patch(chunksDirectory: directory, dryRun: dryRun, lowersFirst: lowersFirst, log: nil)
+        }
+        func refusal(_ directory: URL, dryRun: Bool, lowersFirst: Bool) -> String? {
+            do {
+                _ = try patch(directory, dryRun: dryRun, lowersFirst: lowersFirst)
+                return nil
+            } catch PatcherError.patchSiteNotFound(let reason) {
+                return reason
+            } catch {
+                Issue.record(error)
+                return nil
+            }
+        }
+        try cache(entry: signing + entryFixture().dropFirst(4)).withDirectory { directory in
+            // Nothing lowers the cache: on a Mac that runs arm64e.x1 itself, or
+            // with that patch off.
+            let probe = refusal(directory, dryRun: true, lowersFirst: false)
+            #expect(probe?.contains("signs with its own address") == true)
+            #expect(probe?.contains("lower") == false)
+            let beforeLowering = try patch(directory, dryRun: true, lowersFirst: true)
+            #expect(beforeLowering.sitesWritten == 0)
+            // The write looks at the instruction itself, whatever was expected.
+            #expect(refusal(directory, dryRun: false, lowersFirst: true) == probe)
+        }
+        try cache(entry: entryFixture()).withDirectory { directory in
+            let probe = try patch(directory, dryRun: true, lowersFirst: false)
+            #expect(probe.sitesWritten == 0)
+            let first = try patch(directory, dryRun: false, lowersFirst: false)
+            #expect(first.sitesWritten == 2)
+            let second = try patch(directory, dryRun: false, lowersFirst: false)
+            #expect(second.wasAlreadyPatched)
+        }
+    }
+
     @Test func `admits only unused padding or its complete previous trampoline`() throws {
         let fields = try Patcher.stateFields(in: decode(stateFixture()))
         let site = try Patcher.findEntry(in: decode(entryFixture()))

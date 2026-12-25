@@ -14,7 +14,8 @@ triangles become visible
 and occlude farther triangles in ES1/2/3. Depth-range, cache/reboot and
 native Metal controls pass. The iOS 27 port resolves shared selector stubs
 and split state addressing; the adjacent point, restart, ID-format and
-orientation repairs now admit iOS userlands by capability on cloudOS 26.4.
+orientation repairs admit iOS userlands by capability as well, and since
+2026-12-25 the GPU driver by [what it does](#the-driver-decides-2026-12-25).
 Both guests complete privileged environment updates with no pending patches.
 See [discovery, transaction boundaries and validation](../Guest/gles_depth_clip.md).
 
@@ -115,10 +116,53 @@ The compiler is signed with an explicit identifier before hashing its installed
 bytes. The receipt distinguishes skipped intent from preserved live patches.
 See [reveal, state transitions and validation](../Guest/gles_depth_clip.md).
 
+## The driver decides (2026-12-25)
+
+Seven patches make up for what `AppleParavirtGPUMetalIOGPUFamily` leaves out when
+it serialises Metal for the host: rows 30–34 and 41, and the heap index patch on
+the [graphics page](graphics.md#heap-index-buffers-reach-the-host-whole-2026-10-14).
+All were declared for cloudOS 26.4 only. The driver of cloudOS 27.2 (24B115) has
+the same gaps, so an iPhone on it ran without them and no install said so.
+
+The declarations have no version now. `CustomFirmwareParavirtGPUDriver` reads the
+driver that the install leaves in the guest (the staged one, or the installed one
+before its patches): relative method lists for the implementations, function
+starts for their ends, `__objc_stubs` for the messages they send. The installer
+asks it before any write.
+
+| Patch | The driver has the gap | The driver closes it |
+| --- | --- | --- |
+| `system-paravirt_gpu-cfw-heap_index_offset` | the four compact commands resolve | each direct `drawIndexedPrimitives:…` adds `parentResourceOffset` and none stores 16 bits |
+| `system-paravirt_gpu-cfw-primitive_restart` | command 0x91 resolves | `setPrimitiveRestartEnabled:index:` calls nothing |
+| `system-systemhook-cfw-gles_upper_left`, `dyld-cfw-gles_blit_orientation` | the one render pass `writeDescriptor` does not send `yInvert`, and the driver names it nowhere | it sends `yInvert` |
+| `dyld-cfw-gles_point_draw` | no implementation of `pipelineFlagsWithVertexVariant:fragmentVariant:`, or one that answers 0 | an implementation that answers something else |
+| `dyld-cfw-metal_vertex_id_format` | it serialises pipelines with Metal's `serializeRenderPipelineDescriptor:`, where the patch acts | not readable |
+| `dyld-cfw-gles_primitive_restart` | always: the driver has no command that carries a disabled restart | not readable |
+
+A closed gap is reported as not needed, with the fact, and a patch from an
+earlier install is reverted. Anything else is a miss with its reason. The cache
+patches still have to find their own sites as before.
+
+| Driver | Heap index sites | Restart | `writeDescriptor` | Usage flags |
+| --- | --- | --- | --- | --- |
+| 18.6 22G86 | resolve | `0x138c8` | `0xf348`, no `yInvert` | no implementation |
+| 18.7.2 22H43 | resolve | `0x138c8` | `0xf348`, no `yInvert` | no implementation |
+| 26.4 23E5207q | `0x1421c` `0x140b0` `0x143b4` `0x143c4` | `0x174b4` | `0x12d38`, no `yInvert` | no implementation |
+| 27.2 24B115 | `0x14a20` `0x148ac` `0x14bc4` `0x14bd4` | `0x17da4` | `0x134b8`, no `yInvert` | no implementation |
+
+All six repairs are needed on each of these four drivers.
+
+In an iPhone17,3 guest with iOS 27.3.1 on cloudOS 27.2, a reproducer that reads
+its pixels back drew 16 of 64 heap-indexed meshes and no indexed strip before
+the update, and was aborted in `glReadPixels`. After it all 64 are there, and
+strips with and without restart, points, vertex and instance IDs, and the
+orientation of a drawable and of a blit are right. Not run in a guest: iOS 18.
+
 ## Native GLES follow-up (2026-11-02)
 
-Rows 31–34 are selected by `standard` across iOS userland versions for the
-cloudOS 26.4 driver transport; opt-in cannot widen that driver boundary.
+Rows 31–34 are selected by `standard` across iOS userland versions. Until
+2026-12-25 they were tied to cloudOS 26.4; now
+[the installed GPU driver decides](#the-driver-decides-2026-12-25).
 Binary repairs are probed before writes. A newly unsupported vertex-ID
 repair also skips primitive expansion; an unsupported installed renderer
 repair preserves the installed GPU/compiler/renderer group.
@@ -188,7 +232,7 @@ or a changed previous program are refused before writing. Writes, re-attestation
 and readback use the existing DSC transaction; repeats write nothing and undo
 restores original bytes and page hashes without undoing other patches.
 
-The default iPhone preset selects it for cloudOS 26.4 without an iOS-userland
+The default iPhone preset selects it without an iOS-userland
 whitelist; non-iPhone presets exclude it. Discovery misses skip a new correction
 or preserve an installed GLES group coherently. Use the existing patch selection
 and environment-update flow to apply/revert, or
@@ -222,6 +266,18 @@ expansion, which retains vertex/instance IDs in a nonindexed draw. Other draws
 keep their normal path. All affected strips pay CPU copying cost. Dependencies
 are command suppression (row 30) and ID-format repair (row 32); removing only
 the unsupported command leaves Metal's maximum-index restart active.
+
+The installer checks this patch on the cache as it comes from the cryptex, and
+writes it after the X1 instructions of the cache are lowered. On iPhone19,4 the
+entry of `gldRenderVertexArray` is therefore `pacibsppc` in the check and
+`pacibsp` in the write. Until 2026-12-25 the check refused that entry
+("unfamiliar ABI/prologue") and the patch was left out. The finder now accepts
+an entry that signs with its address as well. Such an entry cannot be moved: the
+trampoline runs the displaced instruction at another address, where the
+signature does not match on return. The write refuses it, and so does the check
+when nothing lowers the cache before the write, that is with
+`dyld-cfw-arm64e_x1_cache` off or on a Mac that runs arm64e.x1 itself. The patch
+is then reported as missed and an update goes on.
 
 **Points, `dyld-cfw-gles_point_draw` (row 34).** Recover full next-symbol
 function bounds and context fields from `setRenderPipeline`. Replace three

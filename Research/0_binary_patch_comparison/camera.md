@@ -83,3 +83,16 @@ new library; `libcamfix.dylib` changes behaviour only. Frames for
 microphone's samples, instead of a timeline that begins at zero. An app that
 writes its own movie can finish it again. Details and validation:
 [`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#data-output-timestamps-on-the-host-clock-2026-12-25).
+
+## Camera hook: one proven site in CMCapture (2026-12-25)
+
+no new patch and no
+new library; `libvcamcaptured.dylib` changes behaviour only. It used to rewrite
+every `mov w20, #-12783` and `mov w8, #-12783` in CMCapture, 35 words on
+27.3.1, to get past one of them. It now changes one branch: the one that ends
+the session graph when a camera pipeline wants a master clock and the session has
+none. The branch is found by its code; none or two that fit is logged as MISSING
+and nothing is written. The synthetic device and stream override only methods
+that CMCapture's classes have, with the types they have there. Sites, reasons
+and tests:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#the-clock-check-and-the-property-overrides-2026-12-25).

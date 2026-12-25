@@ -112,7 +112,7 @@ __attribute__((constructor)) static void vcc_init(void) {
                        vcc_install_still_pipeline_observation();
                        vcc_install_pipelines_addStill_observation();
                        vcc_install_parsed_cfg_observation();
-                       vcc_install_csp_requires_master_clock_hook();
+                       vcc_install_clock_check_skip();
                        vcc_install_viewfinder_hooks();
                        if (access("/var/mobile/Library/Caches/vphone-vcam-debug", F_OK) == 0) {
                          vcc_install_session_init_capture();

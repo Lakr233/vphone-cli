@@ -889,6 +889,24 @@ test-vcam-prewarm:
 		Tests/VCamPrewarmScanTests.c VCamCaptured/Prewarm/VCamPrewarmScan.c
 	@$(OUT)/VCamPrewarmScanTests
 
+# Host proof harness for the scan that finds the clock check of the session graph.
+.PHONY: test-vcam-graph
+test-vcam-graph:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -O1 -fsanitize=address,undefined -Wall -Wextra -Werror -IVCamCaptured/Graph \
+		-o $(OUT)/VCamGraphScanTests \
+		Tests/VCamGraphScanTests.c VCamCaptured/Graph/VCamGraphScan.c
+	@$(OUT)/VCamGraphScanTests
+
+# Host proof harness for the overrides of the synthetic camera device and stream.
+.PHONY: test-vcam-overrides
+test-vcam-overrides:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -O1 -fobjc-arc -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Werror \
+		-IVCamCaptured -IVCamCaptured/Synthetic -o $(OUT)/VCamSyntheticOverridesTests \
+		Tests/VCamSyntheticOverridesTests.m VCamCaptured/Synthetic/VCamSyntheticOverrides.m -framework Foundation
+	@$(OUT)/VCamSyntheticOverridesTests
+
 # Host proof harness for the gate that runs cameracaptured's frame drive only
 # while a camera client exists.
 .PHONY: test-vcam-drive-gate
