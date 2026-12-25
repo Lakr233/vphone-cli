@@ -7,10 +7,10 @@ import VPhonePatchKit
 /// The iPhone firmware ships each E5 model compiled for its own Neural Engine
 /// only (`cr_td_model_v3_e5.mlmodelc.bundle/H18.bundle`), without the
 /// `model.mil` it was built from; the `H18.e5` records the `espressoc`
-/// invocation over that file. On the paravirtual Neural Engine, E5RT looks for
-/// the host's family (H14 and its variants on an M2), then compiles
-/// `<bundle>/model.mil`, which is absent. macOS ships the same models as MIL
-/// and compiles them per process, so the host has exactly what is missing.
+/// invocation over that file. A guest has no Neural Engine to run that binary, so
+/// E5RT compiles `<bundle>/model.mil`, which is absent. macOS ships the same
+/// models as MIL and compiles them per process, so the host has exactly what is
+/// missing.
 ///
 /// This adds the host's `model.mil` and the weight files it reads beside the
 /// hardware binaries, and nothing else. A model is accepted only when every
@@ -49,6 +49,21 @@ public enum CustomFirmwareTextRecognitionModels {
 
     // MARK: - Planning
 
+    /// The fact that makes the models and the cache patch unnecessary, or nil.
+    public static func notNeeded(system: VPhoneConfinedDirectory, hasNeuralEngine: Bool) throws -> String? {
+        if hasNeuralEngine {
+            return "the guest's device tree has a Neural Engine"
+        }
+        guard try system.isDirectory(guestFramework) else {
+            return "the guest has no TextRecognition"
+        }
+        return try e5Bundles(in: system.directory(guestFramework)).isEmpty ? "TextRecognition has no E5 models" : nil
+    }
+
+    static func e5Bundles(in framework: VPhoneConfinedDirectory) throws -> [String] {
+        try framework.entries().filter { try $0.hasSuffix(bundleSuffix) && framework.isDirectory($0) }
+    }
+
     /// Check the host's models against the guest's and read what to add.
     /// Nothing is written.
     public static func plan(
@@ -62,9 +77,7 @@ public enum CustomFirmwareTextRecognitionModels {
             throw PatcherError.fileNotFound("/\(guestFramework)")
         }
         let framework = try system.directory(guestFramework)
-        let bundles = try framework.entries().filter {
-            try $0.hasSuffix(bundleSuffix) && framework.isDirectory($0)
-        }
+        let bundles = try e5Bundles(in: framework)
         guard !bundles.isEmpty else {
             throw PatcherError.patchSiteNotFound("TextRecognition has no E5 models")
         }

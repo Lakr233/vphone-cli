@@ -511,6 +511,11 @@ struct VPhoneCustomFirmwareInstaller {
         } else {
             homePodDisplay = nil
         }
+        // The board tree the guest's own tree is made from; no patch adds an engine to it.
+        let hasNeuralEngine = {
+            guard let tree = try Self.firmwareOriginalsDeviceTreeStatic(in: bundleDirectory, guestDevice: device) else { return false }
+            return try DeviceTreePatcher.neuralEngineType(from: tree.directory.readData(tree.path)) != nil
+        }
 
         // Work on an APFS clone of Disk.img in the private folder, then rename
         // it over the original: nothing is attached from the caller's folder,
@@ -747,6 +752,7 @@ struct VPhoneCustomFirmwareInstaller {
                     owner: callerUID,
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
+                    hasNeuralEngine: hasNeuralEngine,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
@@ -775,6 +781,7 @@ struct VPhoneCustomFirmwareInstaller {
                     owner: nil,
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
+                    hasNeuralEngine: hasNeuralEngine,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
@@ -2291,6 +2298,7 @@ struct VPhoneCustomFirmwareInstaller {
         owner: uid_t?,
         otaUserland: VPhoneConfinedDirectory?,
         homePodDisplay: Data?,
+        hasNeuralEngine: () throws -> Bool,
         plan: VPhoneVirtualMachinePatchPlan?,
         priorGuest: Set<String>,
         notApplicable: inout Set<String>,
@@ -3058,7 +3066,12 @@ struct VPhoneCustomFirmwareInstaller {
         let textRecognition = FirmwareGuestSystemPatchSet.textRecognitionANE
         var textRecognitionModels = false
         isolate([textRecognition]) {
-            if plan?.isEnabled(textRecognition) == true {
+            if plan?.isEnabled(textRecognition) == true,
+               let fact = try CustomFirmwareTextRecognitionModels.notNeeded(system: system, hasNeuralEngine: hasNeuralEngine())
+            {
+                notApplicable.insert(textRecognition)
+                print("  [*] Not needed: \(textRecognition) (\(fact))")
+            } else if plan?.isEnabled(textRecognition) == true {
                 try installTextRecognitionModels(system: system)
                 textRecognitionModels = true
             } else if try CustomFirmwareTextRecognitionModels.uninstall(system: system) {
