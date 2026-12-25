@@ -7,15 +7,15 @@
 // `cfw-kit/lib/base_stages.sh` and `scripts/patch_{camera,hv_vmm}_userland.sh`
 // invoke these by hand-written argv, so the argv is the contract.
 //
-// Nothing here parses the patchers' output, so the bar for stdout is that an
+// The install reads one line of the output, a `FirmwareGuestPatchOutcome` that
+// says why a patch is not needed. For the rest the bar for stdout is that an
 // install log still reads like the Python's — which is why every command passes
 // `log: stdout` rather than letting the library default to stderr, and prints
 // nothing of its own on top. The library already emits the Python's lines,
 // including the trailing "… complete".
 //
 // Exit codes follow the Python exactly: every one of these verbs exits 0 on a
-// no-op as well as on a patch (a self-gating patcher that finds a pre-iOS-27
-// userland has done its job), and non-zero only when the patcher throws.
+// no-op as well as on a patch, and non-zero only when the patcher throws.
 
 import ArgumentParser
 import FirmwarePatcher
@@ -123,6 +123,11 @@ enum VPhoneCustomFirmwareDyldSharedCacheVerbs {
     /// so all eight verbs are pinned here.
     static let stdout: @Sendable (String) -> Void = { print($0) }
 
+    /// Tells the install that ran the verb why the patch is not in the guest.
+    static func report(_ outcome: FirmwareGuestPatchOutcome) {
+        if let line = outcome.notNeededLine { print(line) }
+    }
+
     /// `int(value, 0)`, which is how `cfw.py` reads `--target-size 0x560`.
     ///
     /// Base is taken from the prefix, so `0x560`, `0o2540`, `0b10101100000` and
@@ -228,7 +233,7 @@ struct VPhoneCustomFirmwarePatchHypervisorVirtualMachineDyldSharedCacheCommand: 
         contains it is one of the paravirt consumers that must keep seeing the
         truth — the graphics passthrough and compute/accel fast paths, which
         break if they think they are on bare metal. A site whose containing
-        dylib cannot be named is left alone rather than guessed at.
+        dylib cannot be named stops the patch before anything is written.
 
         Every page written is re-attested against the cache's code-signature
         slots, and so is every page found already mangled: a cache whose bytes
@@ -253,13 +258,14 @@ struct VPhoneCustomFirmwarePatchHypervisorVirtualMachineDyldSharedCacheCommand: 
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheHypervisorVirtualMachinePatcher.patch(
+        let result = try DyldSharedCacheHypervisorVirtualMachinePatcher.patch(
             chunksDirectory: chunksDirectory,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }
@@ -330,13 +336,14 @@ struct VPhoneCustomFirmwarePatchTextRecognitionANECommand: ParsableCommand {
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
         do {
-            try DyldSharedCacheTextRecognitionANEPatcher.patch(
+            let result = try DyldSharedCacheTextRecognitionANEPatcher.patch(
                 chunksDirectory: chunksDirectory,
                 dryRun: dryRun,
                 captureUndo: undo.captures,
                 onUndo: { captured.merge($0) },
                 log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
             )
+            VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.outcome)
         } catch {
             do {
                 try undo.persist(captured, dryRun: dryRun)
@@ -371,13 +378,14 @@ struct VPhoneCustomFirmwarePatchAFSCLZ4FallbackCommand: ParsableCommand {
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
         do {
-            try DyldSharedCacheAFSCLZ4FallbackPatcher.patch(
+            let result = try DyldSharedCacheAFSCLZ4FallbackPatcher.patch(
                 chunksDirectory: chunksDirectory,
                 dryRun: dryRun,
                 captureUndo: undo.captures,
                 onUndo: { captured.merge($0) },
                 log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
             )
+            VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.outcome)
         } catch {
             do {
                 try undo.persist(captured, dryRun: dryRun)
@@ -819,13 +827,14 @@ struct VPhoneCustomFirmwarePatchDyldSharedCacheMaxSlideCommand: ParsableCommand 
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheMaxSlidePatcher.patch(
+        let result = try DyldSharedCacheMaxSlidePatcher.patch(
             chunksDirectory: chunksDirectory,
             dryRun: dryRun,
             force: force,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }
@@ -848,11 +857,11 @@ struct VPhoneCustomFirmwarePatchLSDEmbeddedRegCommand: ParsableCommand {
         One instruction, found by the method's control-flow shape rather than by
         offset, and the page is re-attested afterwards.
 
-        Self-gating: a pre-iOS-27 userland has no such method, which is reported
-        and exits 0. A userland that has the method but not the shape is an
-        error — a LaunchServices rewrite has to stop the install rather than be
-        guessed at, because the silent alternative boots a guest in which no app
-        can register.
+        A userland that never asks for the entitlement does not need this, which
+        is reported and exits 0. One that asks for it without the method, or
+        without the shape, is an error — a LaunchServices rewrite has to stop the
+        install rather than be guessed at, because the silent alternative boots a
+        guest in which no app can register.
         """,
     )
 
@@ -869,13 +878,14 @@ struct VPhoneCustomFirmwarePatchLSDEmbeddedRegCommand: ParsableCommand {
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheLSDEmbeddedRegPatcher.patch(
+        let result = try DyldSharedCacheLSDEmbeddedRegPatcher.patch(
             chunksDirectory: chunksDirectory,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }
@@ -902,9 +912,9 @@ struct VPhoneCustomFirmwarePatchMISTrustAuthCommand: ParsableCommand {
         string that names it and confirmed by the failure code its prologue
         seeds; the page is re-attested afterwards.
 
-        Self-gating: a cache whose libmis lacks that string is reported and
-        exits 0, and a cache already carrying the patched shape is a no-op. A
-        cache with the string but not the prologue is an error — MIS has been
+        A cache without libmis is reported and exits 0, and a cache already
+        carrying the patched shape is a no-op. A libmis without the string, or
+        with the string but not the prologue, is an error — MIS has been
         rewritten, and guessing at it would be worse than stopping.
         """,
     )
@@ -922,13 +932,14 @@ struct VPhoneCustomFirmwarePatchMISTrustAuthCommand: ParsableCommand {
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheMISTrustAuthPatcher.patch(
+        let result = try DyldSharedCacheMISTrustAuthPatcher.patch(
             chunksDirectory: chunksDirectory,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }
@@ -951,9 +962,9 @@ struct VPhoneCustomFirmwarePatchXPCLWCRCommand: ParsableCommand {
         cross-checked against it, and the abort is dropped. The pages are
         re-attested.
 
-        Self-gating: the symbol is absent on pre-iOS-27 libxpc, which is
-        reported and exits 0, and a cache already carrying the patched shape is
-        a no-op. A cache with the symbol but neither shape is an error.
+        A libxpc without this assertion does not need the patch, which is
+        reported and exits 0, and a cache already carrying the patched shape is a
+        no-op. A libxpc that asserts it but has neither shape is an error.
         """,
     )
 
@@ -970,13 +981,14 @@ struct VPhoneCustomFirmwarePatchXPCLWCRCommand: ParsableCommand {
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheXPCLWCRPatcher.apply(
+        let result = try DyldSharedCacheXPCLWCRPatcher.apply(
             directory: chunksDirectory,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }
@@ -998,8 +1010,9 @@ struct VPhoneCustomFirmwarePatchLockdownModeCommand: ParsableCommand {
         Mode off, which is the truth here — and boot continues. The page is
         re-attested.
 
-        Self-gating: pre-iOS-27 userlands have no such symbol, which is reported
-        and exits 0, and a cache already patched is a no-op.
+        A userland that never reads the sysctl does not need this, which is
+        reported and exits 0, and a cache already patched is a no-op. One that
+        reads it from code this patch does not know is an error.
         """,
     )
 
@@ -1016,13 +1029,14 @@ struct VPhoneCustomFirmwarePatchLockdownModeCommand: ParsableCommand {
 
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
-        try DyldSharedCacheLockdownModePatcher.patch(
+        let result = try DyldSharedCacheLockdownModePatcher.patch(
             chunksDirectory: chunksDirectory,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },
             log: VPhoneCustomFirmwareDyldSharedCacheVerbs.stdout,
         )
+        VPhoneCustomFirmwareDyldSharedCacheVerbs.report(result.guestOutcome)
         try undo.persist(captured, dryRun: dryRun)
     }
 }

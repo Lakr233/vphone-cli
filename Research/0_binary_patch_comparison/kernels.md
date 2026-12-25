@@ -33,9 +33,56 @@ P_SUGID is set with an atomic `LDSET` as the kernel does.
 **Checked.** Offline on the research kernels of cloudOS 26.1, 26.2, 26.3, 26.4
 beta, 26.4, 26.5, 26.6, 26.7 and 27.2, on four release kernels and on the 27.2
 kernel with the 26.4 donor drivers: every value resolves, and the caves differ
-only in addresses and `p_flag`. This proves placement. The effect in a 27 guest
-has to be tested in the guest; the steps are in
+only in addresses and `p_flag`. In a guest, iPhone17,3 with iOS 27.3.1 (24C101) on
+the cloudOS 27.2 kernel, which failed all of it before: a 4755 file of root gives
+`mobile` euid 0 with the saved uid right, a 2755 file egid 0, 6755 both, 0755
+neither, and `sudo` asks for a password. 816 process starts in 20 seconds left no
+process behind and caused no panic. The steps are in
 [the patch note](../KernelCustomFirmwarePatches/patch_hook_cred_label_update_execve.md).
+
+**What the kernel does itself.** The stock `exec_handle_sugid` of these nine
+kernels never changes uid or gid, on a volume without nosuid either: the step is
+not built in, and the cave supplies it. After the label update it always copies
+the effective ids to the saved ones. For a set-gid file the caller's effective
+group is replaced in the group list, the others stay.
+
+## The FileProvider trampoline reads its offsets from the kernel (`kernel-boot-fpfs_scoped_open`, 2026-12-25)
+
+The trampoline walks thread -> read-only half -> `proc` -> `p_comm` to find the
+FileProvider daemons. All three offsets were written down for the 26.4 kernel.
+The first one is different on almost every release, so on the other 26 kernels
+the walk went through a wrong field:
+
+| cloudOS | thread -> read-only half | -> `proc` | `p_comm` |
+|---|---|---|---|
+| 26.1, 26.2, 26.3 | `+0x3E0` | `+0x18` | `+0x56C` |
+| 26.4 beta, 26.4 | `+0x3F0` | `+0x18` | `+0x56C` |
+| 26.5, 26.6, 26.7 | `+0x3F8` | `+0x18` | `+0x56C` |
+| 27.2 | `+0x400` | `+0x18` | `+0x55C` |
+
+`KernelProcessNameLayout.swift` reads them now:
+
+- **The process** the way `exec_handle_sugid` gets the running one: the thread's
+  field that `vfs_context_current` returns, and the field of it that is the
+  process whose P_SUGID is set.
+- **`p_comm`** from the log calls with `process %s[%d]` in their format. The
+  argument for `%s` is the result of `get_bsdtask_info` plus the offset. Two
+  functions at least must show it, all must agree and ask the same function. The
+  27.2 shared region code logs `[%d(%s)]` with pid and name of one process, and
+  that name has to be at the same offset.
+
+If one is missing or two disagree, nothing is written and the log names it. Three
+checks are new besides: the entry must be signed for the type of
+`mpo_vnode_check_open` (`0x1586`, which Clang derives from its prototype), it must
+still be the kernel's own (a neutered entry keeps its signature, and the
+trampoline would hand over to the allow stub), and a thread without a process is
+allowed instead of read. The trampoline has 22 words, 20 before.
+
+The gate is unchanged: a 27 base on a pre-27 kernel. On the 27.2 kernel every
+value resolves and the trampoline is right offline. To use it there, the sandbox
+patch has to leave `ops[267]` alone on that kernel as well, both under one
+condition, and a guest has to show that the first vnode opens after launchd do
+not panic.
 
 ## `standard` on a cloudOS 27.2 kernel (2026-11-16)
 
@@ -143,7 +190,8 @@ proc +0x18 -> p_comm +0x56C` to compare the process name against `"Resolver"` /
 after launchd starts took a kernel data abort. It is `applyIOS27LegacyKernel`
 now, and `ops[267]` is neutered wherever the trampoline is not installed, so
 the entry is never left half-handled. Retargeting those offsets to the 27
-kernel is the open follow-up; without the trampoline the ResolverService
+kernel is the open follow-up (they are read from the kernel since 2026-12-25, see
+above; the gate is unchanged); without the trampoline the ResolverService
 parent-walk balloon may return on a 27-kernel guest.
 
 **Validation.** On the 27.2 mix the kernel layers go from 23 base records with

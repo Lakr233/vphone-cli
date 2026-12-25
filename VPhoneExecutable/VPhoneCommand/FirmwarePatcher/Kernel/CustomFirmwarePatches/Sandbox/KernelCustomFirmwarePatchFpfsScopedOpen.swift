@@ -6,12 +6,18 @@
 // respring. KernelCustomFirmwarePatchSandboxExtended therefore leaves ops[267] un-neutered on 27, and
 // this patch retargets it to a trampoline that runs the real check only for the FileProvider
 // daemons (matched by p_comm) and returns allow for everyone else — preserving the bypass.
+//
+// The way from the running thread to its process and to p_comm differs between kernels and
+// is read from the kernel: KernelProcessNameLayout.
 
 import Foundation
 import VPhonePatchKit
 
 extension KernelCustomFirmwarePatcher {
     private static let vnodeCheckOpenIndex = 267
+    /// Clang's type discriminator for `int (kauth_cred_t, struct vnode *, struct label *, int)`,
+    /// the type of mpo_vnode_check_open: `ptrauth_type_discriminator` in <ptrauth.h>.
+    private static let vnodeCheckOpenDiscriminator: UInt16 = 0x1586
 
     @discardableResult
     func patchFpfsScopedVnodeOpen() -> Bool {
@@ -26,13 +32,32 @@ extension KernelCustomFirmwarePatcher {
         guard (entryRaw & (1 << 63)) != 0 else {
             log("  [-] ops[267] not the real hook (neutered?): 0x\(String(format: "%016X", entryRaw))"); return false
         }
+        // A neutered entry keeps its signature, and the trampoline would hand over to the allow stub.
+        guard entryRaw == buffer.original.loadLE(UInt64.self, at: entryOff) else {
+            log("  [-] ops[267] was changed by another patch: 0x\(String(format: "%016X", entryRaw))"); return false
+        }
+        // Key IA, no address diversity, and the type of vnode_check_open.
+        guard (entryRaw >> 48) & 0b111 == 0, UInt16(truncatingIfNeeded: entryRaw >> 32) == Self.vnodeCheckOpenDiscriminator else {
+            log("  [-] ops[267] is not signed as mpo_vnode_check_open: 0x\(String(format: "%016X", entryRaw))"); return false
+        }
         let realHookOff = decodeChainedPtr(entryRaw)
         guard realHookOff >= 0, codeRanges.contains(where: { realHookOff >= $0.start && realHookOff < $0.end }) else {
             log("  [-] ops[267] target not in code"); return false
         }
 
-        guard let caveOff = findCodeCave(size: 20 * 4) else { log("  [-] no code cave"); return false }
-        guard let caveBytes = buildScopedOpenCave(caveOff: caveOff, realHookOff: realHookOff) else { return false }
+        let layout: KernelProcessNameLayout
+        do {
+            layout = try readProcessNameLayout()
+        } catch {
+            log("  [-] \((error as? KernelLayoutError)?.missing ?? "\(error)")"); return false
+        }
+        log(String(format: "  [+] thread +0x%X -> +0x%X proc, p_comm +0x%X", layout.threadReadOnly, layout.threadProcess, layout.processName))
+
+        let cave = Self.scopedOpenCave(layout, realHookOff: realHookOff)
+        guard let caveOff = findCodeCave(size: cave.size) else { log("  [-] no code cave"); return false }
+        guard let caveBytes = cave.encoded(at: caveOff) else {
+            log("  [-] an offset or a branch of the trampoline is out of range"); return false
+        }
         guard let newEntry = encodeAuthRebaseTarget(origVal: entryRaw, targetFoff: caveOff) else { return false }
 
         emit(
@@ -50,49 +75,39 @@ extension KernelCustomFirmwarePatcher {
         return true
     }
 
-    /// vphone600 struct offsets recovered via the kernel gdb stub; cave bytes verified by
-    /// capstone round-trip. p_comm[0:8] little-endian: "Resolver" = ResolverService,
-    /// "fileprov" = fileproviderd.
-    private func buildScopedOpenCave(caveOff: Int, realHookOff: Int) -> Data? {
-        func movkX10(_ hw: [UInt16]) -> [UInt32] {
-            var out: [UInt32] = [0xD280_0000 | (UInt32(hw[0]) << 5) | 10] // movz x10, #hw0
-            for i in 1 ..< 4 {
-                out.append(0xF280_0000 | (UInt32(i) << 21) | (UInt32(hw[i]) << 5) | 10)
-            } // movk lsl #16*i
-            return out
-        }
-        var w: [UInt32] = [
-            0xD538_D088, // mrs x8, tpidr_el1
-            0xF941_F908, // ldr x8, [x8, #0x3F0]   ; uthread
-            0xF940_0D08, // ldr x8, [x8, #0x18]    ; proc
-            0x9115_B108, // add x8, x8, #0x56C     ; &p_comm
-            0xF940_0109, // ldr x9, [x8]           ; p_comm[0:8]
-        ]
-        w += movkX10([0x6552, 0x6F73, 0x766C, 0x7265]) // x10 = "Resolver"
-        w.append(0xEB0A_013F) // cmp x9, x10
-        let beqA = w.count; w.append(0)
-        w += movkX10([0x6966, 0x656C, 0x7270, 0x766F]) // x10 = "fileprov"
-        w.append(0xEB0A_013F) // cmp x9, x10
-        let beqB = w.count; w.append(0)
-        w.append(0xD280_0000) // mov x0, #0
-        w.append(0xD65F_03C0) // ret
-        let enforce = w.count; w.append(0) // b <realHook>
+    /// The first eight bytes of p_comm: ResolverService and fileproviderd.
+    private static let fileProviderNames = ["Resolver", "fileprov"]
 
-        func beq(from: Int) -> UInt32 {
-            let imm19 = UInt32(bitPattern: Int32(((enforce - from) * 4) >> 2)) & 0x7FFFF
-            return 0x5400_0000 | (imm19 << 5) // b.eq (cond EQ)
+    /// It only uses x8 ... x10, which carry no argument, and neither the stack nor a call.
+    private static func scopedOpenCave(_ layout: KernelProcessNameLayout, realHookOff: Int) -> KernelCodeCave {
+        func load(_ offset: Int) -> Data? {
+            UInt32(exactly: offset).flatMap { ARM64Encoder.encodeLdrXUnsignedOffset(rt: 8, rn: 8, offset: $0) }
         }
-        w[beqA] = beq(from: beqA)
-        w[beqB] = beq(from: beqB)
-        guard let bData = ARM64Encoder.encodeB(from: caveOff + enforce * 4, to: realHookOff) else { return nil }
-        w[enforce] = bData.withUnsafeBytes { $0.load(as: UInt32.self) }.littleEndian
-
-        guard w.count == 20 else { log("  [-] cave length drifted: \(w.count)"); return nil }
-        var data = Data(capacity: 80)
-        for x in w {
-            withUnsafeBytes(of: x.littleEndian) { data.append(contentsOf: $0) }
+        var cave = KernelCodeCave()
+        cave.add(ARM64.encodeU32(ARM64.btiCU32)) // the hook is reached by an indirect call
+        cave.add(ARM64Encoder.encodeMrsTPIDREL1(rt: 8))
+        cave.add(load(layout.threadReadOnly))
+        cave.add(load(layout.threadProcess))
+        // A thread without a process works for the kernel; current_proc() takes kernproc for it.
+        cave.add(to: "allow") { ARM64Encoder.encodeCompareBranch(nonzero: false, register: 8, from: $0, to: $1, width64: true) }
+        // p_comm is not aligned to eight, so its offset does not fit the load.
+        cave.add(UInt32(exactly: layout.processName).flatMap { ARM64Encoder.encodeAddImm12(rd: 8, rn: 8, imm12: $0) })
+        cave.add(ARM64Encoder.encodeLdrXUnsignedOffset(rt: 9, rn: 8, offset: 0))
+        for name in fileProviderNames {
+            let value = Data(name.utf8).loadLE(UInt64.self, at: 0)
+            for shift: UInt32 in [0, 16, 32, 48] {
+                let lane = UInt16(truncatingIfNeeded: value >> UInt64(shift))
+                cave.add(shift == 0 ? ARM64Encoder.encodeMovzX(rd: 10, imm16: lane) : ARM64Encoder.encodeMovkX(rd: 10, imm16: lane, shift: shift))
+            }
+            cave.add(ARM64Encoder.encodeCmpX(rn: 9, rm: 10))
+            cave.add(to: "enforce") { ARM64Encoder.encodeBCond(from: $0, to: $1, condition: .eq) }
         }
-        return data
+        cave.mark("allow")
+        cave.add(ARM64.movX0_0)
+        cave.add(ARM64.ret)
+        cave.mark("enforce")
+        cave.add(to: realHookOff) { ARM64Encoder.encodeB(from: $0, to: $1) }
+        return cave
     }
 
     private func encodeAuthRebaseTarget(origVal: UInt64, targetFoff: Int) -> Data? {

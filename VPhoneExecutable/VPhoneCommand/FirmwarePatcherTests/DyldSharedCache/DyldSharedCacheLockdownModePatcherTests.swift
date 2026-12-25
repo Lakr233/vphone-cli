@@ -348,7 +348,7 @@ struct DyldSharedCacheLockdownModeParityTests {
         let second = try DyldSharedCacheLockdownModePatcher.patch(chunksDirectory: clone, log: nil)
         #expect(second.verdict == .alreadyPatched)
         #expect(second.sitesWritten == 0)
-        #expect(second.sitesFound == 1)
+        #expect(second.guestOutcome == .alreadyInPlace)
         #expect(second.gateVMA == first.gateVMA)
         #expect(second.record == nil)
 
@@ -375,7 +375,7 @@ struct DyldSharedCacheLockdownModeParityTests {
             log: nil,
         )
         #expect(outcome.sitesWritten == 0)
-        #expect(outcome.sitesFound == 1)
+        #expect(outcome.guestOutcome == .applied)
         #expect(outcome.gateVMA == FrozenReference.gateVMA)
 
         let changed = try DirectoryComparison.changedNames(in: clone, against: pristine)

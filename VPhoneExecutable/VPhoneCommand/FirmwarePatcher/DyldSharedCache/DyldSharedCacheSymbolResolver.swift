@@ -109,6 +109,16 @@ public final class DyldSharedCacheSymbolResolver {
         imageAddresses.keys.sorted()
     }
 
+    /// That `imagePath` is not in this cache, as a fact, or nil when it is
+    /// there. A cache that lists no image at all proves nothing.
+    func absenceFact(ofImage imagePath: String) throws -> String? {
+        guard !imageAddresses.isEmpty else {
+            throw PatcherError.invalidFormat("the shared cache lists no images")
+        }
+        return imageAddresses[imagePath] == nil
+            ? "\((imagePath as NSString).lastPathComponent) is not in this shared cache" : nil
+    }
+
     /// The mach header address of `imagePath`.
     public func headerAddress(ofImage imagePath: String) throws -> UInt64 {
         guard let address = imageAddresses[imagePath] else {

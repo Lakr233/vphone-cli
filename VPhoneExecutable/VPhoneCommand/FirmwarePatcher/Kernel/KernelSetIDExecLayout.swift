@@ -106,7 +106,13 @@ extension KernelCustomFirmwarePatcherBase {
         )
     }
 
-    private func only<Value: Hashable>(_ values: some Sequence<Value>, _ name: String) throws -> Value {
+    /// Where a thread has its process, the way exec_handle_sugid gets the running one.
+    func readCurrentProcess() throws -> (context: Int, threadReadOnly: Int, threadProcess: Int) {
+        let (function, threadReadOnly, threadProcess) = try currentContext(from: processFlags(in: setIDHandler()).process)
+        return (function, threadReadOnly, threadProcess)
+    }
+
+    func only<Value: Hashable>(_ values: some Sequence<Value>, _ name: String) throws -> Value {
         let values = Set(values)
         guard let value = values.first, values.count == 1 else {
             throw KernelLayoutError(values.isEmpty ? "\(name): not found" : "\(name): \(values.count) candidates, not one")

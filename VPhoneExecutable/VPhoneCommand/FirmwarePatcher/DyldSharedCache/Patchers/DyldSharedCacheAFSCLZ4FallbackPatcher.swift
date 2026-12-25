@@ -64,6 +64,7 @@ public struct DyldSharedCacheAFSCLZ4FallbackPatch: Sendable {
     public let wasAlreadyPatched: Bool
     public let sitesWritten: Int
     public let reattestation: DyldSharedCacheReattestation?
+    public let outcome: FirmwareGuestPatchOutcome
 }
 
 public enum DyldSharedCacheAFSCLZ4FallbackPatcher {
@@ -117,14 +118,14 @@ public enum DyldSharedCacheAFSCLZ4FallbackPatcher {
         dryRun: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheAFSCLZ4FallbackPatch {
-        guard resolver.imagePaths.contains(imagePath) else {
-            log?("  [-] AppleFSCompression is not in this cache; nothing to patch")
+        if let absent = try resolver.absenceFact(ofImage: imagePath) {
             return DyldSharedCacheAFSCLZ4FallbackPatch(
                 checkZeroGateVMA: nil,
                 multiChunkGateVMA: nil,
                 wasAlreadyPatched: false,
                 sitesWritten: 0,
                 reattestation: nil,
+                outcome: .notNeeded(absent),
             )
         }
 
@@ -189,6 +190,7 @@ public enum DyldSharedCacheAFSCLZ4FallbackPatcher {
             wasAlreadyPatched: site.alreadyPatched,
             sitesWritten: dryRun || site.alreadyPatched ? 0 : 2,
             reattestation: reattestation,
+            outcome: site.alreadyPatched ? .alreadyInPlace : .applied,
         )
     }
 
