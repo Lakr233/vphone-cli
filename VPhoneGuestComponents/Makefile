@@ -712,6 +712,13 @@ $(HOMEVIEW): HomeView/libvphonehomeview.m
 		-o $@ $< -framework Network -framework Foundation -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
 
+.PHONY: test-homeview-network
+test-homeview-network:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -O1 -fobjc-arc -Wall -Wextra -Werror \
+		-o $(OUT)/HomeViewNetworkTests Tests/HomeViewNetworkTests.m -framework Network -framework Foundation
+	@$(OUT)/HomeViewNetworkTests
+
 $(TVSETUPFOCUS): $(TVSETUPFOCUS_SOURCES) $(TVSETUPFOCUS_INPUTS)
 	@mkdir -p $(STAGE)/tvsetupfocus
 	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.2 -Os -fobjc-arc \
