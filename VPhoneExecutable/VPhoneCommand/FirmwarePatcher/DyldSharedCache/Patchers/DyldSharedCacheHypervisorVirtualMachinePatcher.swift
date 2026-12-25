@@ -91,6 +91,11 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
     /// The OID's own name, as userland spells it.
     public static let sysctlOIDName = "hv_vmm_present"
 
+    static let sysctl = sysctlNamespace + sysctlOIDName
+
+    /// The same name after the mangle.
+    static let mangledSysctl = String(decoding: mangledNeedle.dropLast(), as: UTF8.self)
+
     /// `"kern.hv_vmm_present\0"` — the pristine cstring, NUL included, because a
     /// match has to cover the terminator to be the whole literal.
     public static let needle = Data((sysctlNamespace + sysctlOIDName + "\0").utf8)
@@ -166,19 +171,15 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
     /// Set form, for the per-site membership test.
     public static let dontPatchSet = Set(dontPatchInstallNames)
 
-    /// What a site with no resolvable install name is called in the result map,
-    /// matching the reference's `"<unknown dylib>"`.
-    public static let unknownDylibLabel = "<unknown dylib>"
-
     // MARK: - Result
 
     /// What one DSC run did, site by site and in total.
     ///
     /// `mangledCountByInstallName` is the reference's return value: every dylib
     /// the scan reached, mapped to how many of its cstring sites this run
-    /// mangled. A blacklisted, unclassified or already-mangled dylib appears
-    /// with a count of zero, which is how the caller can tell "seen and left
-    /// alone" from "never seen".
+    /// mangled. A blacklisted or already-mangled dylib appears with a count of
+    /// zero, which is how the caller can tell "seen and left alone" from "never
+    /// seen".
     public struct Result: Sendable {
         /// Occurrences of the pristine cstring found in executable mappings.
         public let pristineSiteCount: Int
@@ -190,10 +191,6 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
         public let mangled: Int
         /// Sites left pristine because their dylib is blacklisted.
         public let skippedInBlacklist: Int
-        /// Sites whose containing dylib could not be named, so were not touched.
-        public let skippedUnclassified: Int
-        /// Sites refused: unreadable, or bytes that are neither form.
-        public let refused: Int
         /// Already-mangled sites queued only so their page hash is brought back
         /// into sync.
         public let reattestOnly: Int
@@ -202,6 +199,15 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
         public let blacklistDrift: Int
         /// The re-attestation pass, or `nil` when there were no pages to cover.
         public let reattestation: DyldSharedCacheReattestation?
+
+        /// What the counts say about the patch as a whole.
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            if mangled > 0 { return .applied }
+            if reattestOnly > 0 { return .alreadyInPlace }
+            return .notNeeded(pristineSiteCount + blacklistDrift == 0
+                ? "nothing in this shared cache reads \(sysctl)"
+                : "only images that must keep the real answer read \(sysctl)")
+        }
 
         /// True when nothing was left in a state the guest would fault on: every
         /// page this run touched carries a slot hash that matches its bytes.
@@ -215,8 +221,6 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
             mangledCountByInstallName: [:],
             mangled: 0,
             skippedInBlacklist: 0,
-            skippedUnclassified: 0,
-            refused: 0,
             reattestOnly: 0,
             blacklistDrift: 0,
             reattestation: nil,
@@ -278,10 +282,11 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
         let alreadyMangledSites = try chunks.findStringVMAs(mangledNeedle).sorted()
 
         guard !pristineSites.isEmpty || !alreadyMangledSites.isEmpty else {
-            log?(
-                "  [-] cstring not present in any executable mapping; nothing to "
-                    + "do (either patched already or absent)",
-            )
+            guard try !chunks.holds(sysctl), try !chunks.holds(mangledSysctl) else {
+                throw PatcherError.patchSiteNotFound(
+                    "hv_vmm: \(sysctl) is in this shared cache, but not as a C string of an image",
+                )
+            }
             return .empty
         }
         log?(
@@ -296,8 +301,6 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
         var mangledCountByInstallName: [String: Int] = [:]
         var mangled = 0
         var skippedInBlacklist = 0
-        var skippedUnclassified = 0
-        var refused = 0
         // Stand-ins for the writes, used on a dry run where `DyldSharedCacheChunkSet` has no
         // record because nothing was written. On a live run the record is the
         // authority and these are not consulted.
@@ -305,24 +308,19 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
         // Pages that need re-hashing although this run wrote nothing to them.
         var reattestOnlySpans: [DyldSharedCacheWriteSpan] = []
 
-        for vma in pristineSites {
-            let installName = classify(vma, in: chunks)
-            let label = installName ?? unknownDylibLabel
-
-            guard let installName else {
-                // An unnamed dylib is not in the blacklist, so it would normally
-                // be patched. Refuse it instead: a site nobody can audit is not
-                // a site worth flipping.
-                log?("      [.] SKIP (no install name resolvable)  string@0x\(hex(vma))")
-                skippedUnclassified += 1
-                note(label, in: &mangledCountByInstallName)
-                continue
+        // A site in no named image cannot be held against the blacklist, so it is
+        // neither safe to flip nor safe to leave. Refuse before the first write.
+        let sites = try pristineSites.map { vma in
+            guard let installName = classify(vma, in: chunks) else {
+                throw PatcherError.patchSiteNotFound("hv_vmm: the string at 0x\(hex(vma)) belongs to no image")
             }
-
-            if dontPatchSet.contains(installName) {
+            return (vma: vma, label: installName)
+        }
+        for (vma, label) in sites {
+            if dontPatchSet.contains(label) {
                 log?(
                     "      [.] SKIP (blacklisted — stays unpatched, will hit "
-                        + "ENOENT): \(installName)  string@0x\(hex(vma))",
+                        + "ENOENT): \(label)  string@0x\(hex(vma))",
                 )
                 skippedInBlacklist += 1
                 note(label, in: &mangledCountByInstallName)
@@ -330,32 +328,8 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
             }
 
             // The bytes have to still look like the cstring we matched.
-            let current: Data
-            do {
-                current = try chunks.bytesAtVMA(vma, length: needle.count)
-            } catch {
-                log?("      [-] read failed at 0x\(hex(vma)): \(error)")
-                refused += 1
-                continue
-            }
-
-            if current[current.startIndex + mangleOffset] == mangledByte {
-                // Mangled by an earlier run. Nothing to write; the second pass
-                // below picks the page up through `alreadyMangledSites`.
-                log?(
-                    "      [.] already mangled at byte \(mangleOffset): \(label)  "
-                        + "string@0x\(hex(vma))",
-                )
-                note(label, in: &mangledCountByInstallName)
-                continue
-            }
-            guard current == needle else {
-                log?(
-                    "      [-] unexpected bytes at 0x\(hex(vma)) (\(current.hex)); "
-                        + "refusing  (\(label))",
-                )
-                refused += 1
-                continue
+            guard try chunks.bytesAtVMA(vma, length: needle.count) == needle else {
+                throw PatcherError.patchSiteNotFound("hv_vmm: the string at 0x\(hex(vma)) in \(label) changed under the scan")
             }
 
             let writeVMA = vma &+ UInt64(mangleOffset)
@@ -447,8 +421,7 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
 
         log?(
             "  [+] DSC patch complete: \(mangled) cstring(s) mangled, "
-                + "\(skippedInBlacklist) in-blacklist (left unpatched), "
-                + "\(skippedUnclassified) unclassified, \(refused) refused/error",
+                + "\(skippedInBlacklist) in-blacklist (left unpatched)",
         )
         return Result(
             pristineSiteCount: pristineSites.count,
@@ -456,8 +429,6 @@ public enum DyldSharedCacheHypervisorVirtualMachinePatcher {
             mangledCountByInstallName: mangledCountByInstallName,
             mangled: mangled,
             skippedInBlacklist: skippedInBlacklist,
-            skippedUnclassified: skippedUnclassified,
-            refused: refused,
             reattestOnly: reattestOnly,
             blacklistDrift: blacklistDrift,
             reattestation: reattestation,

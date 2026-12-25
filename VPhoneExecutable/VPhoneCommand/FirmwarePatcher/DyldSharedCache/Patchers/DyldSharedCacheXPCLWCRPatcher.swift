@@ -66,6 +66,11 @@ public enum DyldSharedCacheXPCLWCRPatcher {
     /// tried first and both are tried at all.
     public static let symbolCandidates = ["__xpc_token_satisfies_lwcr", symbol]
 
+    /// What libxpc reports when the matcher's two answers disagree. Without
+    /// this assertion there is no abort to remove, whatever the function is
+    /// called or looks like.
+    static let assertion = "matched == (match_result.error_code == AICMR_MATCH)"
+
     /// How far into the function to disassemble before giving up.
     ///
     /// The real function is 48 instructions and ends in `retab`; the walk stops
@@ -84,9 +89,8 @@ public enum DyldSharedCacheXPCLWCRPatcher {
             case patched
             /// The cache already carries this patch; nothing was written.
             case alreadyPatched
-            /// No `_xpc_token_satisfies_lwcr` in this cache — a pre-iOS-27
-            /// userland, where there is no LWCR path to break.
-            case symbolAbsent
+            /// This userland cannot abort here, by this fact.
+            case notNeeded(String)
         }
 
         public let status: Status
@@ -96,6 +100,14 @@ public enum DyldSharedCacheXPCLWCRPatcher {
         public let resolvedName: String?
         /// One record per site this run changed. Empty for the two no-op statuses.
         public let records: [PatchRecord]
+
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            switch status {
+            case .patched: .applied
+            case .alreadyPatched: .alreadyInPlace
+            case let .notNeeded(fact): .notNeeded(fact)
+            }
+        }
 
         /// Sites written — the number the Python prints, and the number the
         /// parity test compares.
@@ -108,10 +120,9 @@ public enum DyldSharedCacheXPCLWCRPatcher {
 
     /// Apply the patch to the cache under `directory`.
     ///
-    /// Mirrors `patch_xpc_lwcr(chunks_dir, dry_run=)`: a cache without the
-    /// symbol is a no-op rather than a failure, a cache that already carries
-    /// the patch is a no-op too, and a cache that has the symbol but not the
-    /// idiom is an error.
+    /// A cache that already carries the patch is a no-op, and so is one whose
+    /// libxpc has no such assertion. One that has the assertion but not the
+    /// symbol, or not the idiom, is an error.
     @discardableResult
     public static func apply(
         directory: URL,
@@ -145,9 +156,7 @@ public enum DyldSharedCacheXPCLWCRPatcher {
         log?("  [.] \(chunks.directory.path) — \(chunks.chunkURLs.count) chunk(s), "
             + "\(chunks.mappings.count) mapping(s)")
 
-        // Self-gating: the LWCR path only exists on iOS 27+ libxpc, so on an
-        // older userland the symbol is simply absent and there is nothing to
-        // patch. A *missing* `.symbols` file is a different answer and throws.
+        // A *missing* `.symbols` file throws: it is no proof of anything.
         var functionVMA: UInt64?
         var resolvedName: String?
         for candidate in symbolCandidates {
@@ -158,13 +167,12 @@ public enum DyldSharedCacheXPCLWCRPatcher {
             }
         }
         guard let functionVMA, let resolvedName else {
-            log?("      [=] \(symbol) not present (pre-iOS-27 userland); nothing to patch")
-            return Outcome(
-                status: .symbolAbsent,
-                functionVMA: nil,
-                resolvedName: nil,
-                records: [],
-            )
+            guard try !chunks.holds(assertion) else {
+                throw PatcherError.patchSiteNotFound(
+                    "\(symbol) is absent, but this libxpc still asserts `\(assertion)`",
+                )
+            }
+            return withoutAssertion(functionVMA: nil, resolvedName: nil)
         }
         log?("  [.] \(resolvedName) @ 0x\(hex(functionVMA))")
 
@@ -186,6 +194,9 @@ public enum DyldSharedCacheXPCLWCRPatcher {
                     resolvedName: resolvedName,
                     records: [],
                 )
+            }
+            guard try chunks.holds(assertion) else {
+                return withoutAssertion(functionVMA: functionVMA, resolvedName: resolvedName)
             }
             throw PatcherError.patchSiteNotFound(
                 "\(symbol): LWCR consistency idiom (cset wC,ne; eor wE,w0,wC; tbz wE,#0) "
@@ -253,6 +264,13 @@ public enum DyldSharedCacheXPCLWCRPatcher {
             functionVMA: functionVMA,
             resolvedName: resolvedName,
             records: records,
+        )
+    }
+
+    private static func withoutAssertion(functionVMA: UInt64?, resolvedName: String?) -> Outcome {
+        Outcome(
+            status: .notNeeded("libxpc does not assert `\(assertion)`"),
+            functionVMA: functionVMA, resolvedName: resolvedName, records: [],
         )
     }
 
