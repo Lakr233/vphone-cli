@@ -354,6 +354,7 @@ private enum VsockWriteTests {
         downloadFlushesHeadBeforeStarting32KiBChunkReads()
         downloadBoundarySizesReassembleWithoutDescriptorLeaks()
         downloadFailuresAndInvalidPathsCleanUp()
+        uploadClipboardIsolatesFilesAndCleansUpOnError()
         print("vsock write limiter and file transfer tests passed")
     }
 
@@ -645,5 +646,79 @@ private enum VsockWriteTests {
         precondition((try? GuestFileTransfer.path(from: "/v1/files/content")) == nil)
         precondition((try? GuestFileTransfer.path(from: "/v1/files/content?path=rel/a")) == nil)
         precondition((try? GuestFileTransfer.path(from: "/v1/files/content?path=/tmp/a%00b")) == nil)
+    }
+
+    // MARK: - GuestFileUpload
+
+    private static func uploadClipboardIsolatesFilesAndCleansUpOnError() {
+        withTempDirectory { dir in
+            let fileIO = NonBlockingFileIO()
+            let payloadA = deterministicBytes(count: 1024, seed: 11)
+            let payloadB = deterministicBytes(count: 2048, seed: 29)
+            let destA = dir.appendingPathComponent("vphoned-clipboard-image-\(UUID().uuidString)").path
+            let destB = dir.appendingPathComponent("vphoned-clipboard-image-\(UUID().uuidString)").path
+            var seenA: [UInt8]?
+            var seenB: [UInt8]?
+
+            let channelA = RecordingHTTPChannel()
+            let channelB = RecordingHTTPChannel()
+            let uploadA = try! GuestFileUpload(
+                destination: destA,
+                fileIO: fileIO,
+                channel: channelA,
+                mode: 0o600,
+                removeAfterCommit: true,
+                onCommit: { path in seenA = Array(try Data(contentsOf: URL(fileURLWithPath: path))) },
+            )
+            let uploadB = try! GuestFileUpload(
+                destination: destB,
+                fileIO: fileIO,
+                channel: channelB,
+                mode: 0o600,
+                removeAfterCommit: true,
+                onCommit: { path in seenB = Array(try Data(contentsOf: URL(fileURLWithPath: path))) },
+            )
+            // Interleave appends and finishes as concurrent requests would.
+            uploadA.append(ByteBuffer(bytes: Array(payloadA.prefix(400))), channel: channelA)
+            uploadB.append(ByteBuffer(bytes: payloadB), channel: channelB)
+            uploadA.append(ByteBuffer(bytes: Array(payloadA.dropFirst(400))), channel: channelA)
+            uploadB.finish(channel: channelB)
+            uploadA.finish(channel: channelA)
+
+            precondition(seenA == payloadA, "upload A saw wrong bytes")
+            precondition(seenB == payloadB, "upload B saw wrong bytes")
+            precondition(!FileManager.default.fileExists(atPath: destA), "upload A destination leaked")
+            precondition(!FileManager.default.fileExists(atPath: destB), "upload B destination leaked")
+
+            // When onCommit throws, removeAfterCommit still deletes the staged destination file.
+            let destFail = dir.appendingPathComponent("vphoned-clipboard-image-\(UUID().uuidString)").path
+            let channelFail = RecordingHTTPChannel()
+            let uploadFail = try! GuestFileUpload(
+                destination: destFail,
+                fileIO: fileIO,
+                channel: channelFail,
+                mode: 0o600,
+                removeAfterCommit: true,
+                onCommit: { _ in throw GuestAPIError.operationFailed("bad image") },
+            )
+            uploadFail.append(ByteBuffer(bytes: [1, 2, 3, 4]), channel: channelFail)
+            uploadFail.finish(channel: channelFail)
+            guard case .errorReply(status: 500, _)? = channelFail.events.last else {
+                preconditionFailure("expected 500 error reply when onCommit throws")
+            }
+            precondition(!FileManager.default.fileExists(atPath: destFail), "failed clipboard upload leaked file")
+
+            // Normal file upload (removeAfterCommit == false) keeps its destination file.
+            let destKeep = dir.appendingPathComponent("kept.bin").path
+            let channelKeep = RecordingHTTPChannel()
+            let uploadKeep = try! GuestFileUpload(destination: destKeep, fileIO: fileIO, channel: channelKeep, mode: 0o644)
+            uploadKeep.append(ByteBuffer(bytes: [9, 8, 7]), channel: channelKeep)
+            uploadKeep.finish(channel: channelKeep)
+            precondition((try? Array(Data(contentsOf: URL(fileURLWithPath: destKeep)))) == [9, 8, 7])
+            try! FileManager.default.removeItem(atPath: destKeep)
+
+            let leftovers = try! FileManager.default.contentsOfDirectory(atPath: dir.path)
+            precondition(leftovers.isEmpty, "unexpected leftover files: \(leftovers)")
+        }
     }
 }

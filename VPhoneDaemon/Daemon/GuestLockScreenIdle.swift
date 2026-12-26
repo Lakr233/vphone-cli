@@ -201,7 +201,7 @@ enum GuestLockScreenIdle {
     private static func setAutoLockSecondsOnQueue(_ seconds: Int) throws -> [String: Any] {
         let target = seconds == 0 ? never : seconds
         try commitThroughProfiled(target)
-        let deadline = DispatchTime.now() + .seconds(3)
+        let deadline = DispatchTime.now() + .seconds(10)
         while autoLockSeconds() != target {
             guard DispatchTime.now() < deadline else {
                 throw IcliError.failed("profiled did not apply the Auto-Lock change")

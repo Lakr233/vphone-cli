@@ -91,7 +91,7 @@ extension GuestAPI {
     }
 
     private static func setupAssistantStatus() throws -> [String: Any] {
-        let processes = try listProcesses(filter: "Setup")["processes"] as? [[String: Any]] ?? []
+        let processes = try listProcesses(filter: nil)["processes"] as? [[String: Any]] ?? []
         let pid = processes.first { $0["executable"] as? String == "/Applications/Setup.app/Setup" }?["pid"]
         let state = setupAssistantState
         if !state.pending {
@@ -104,7 +104,7 @@ extension GuestAPI {
             "setup_done": state.setupDone,
             "setup_version": state.version.map { $0 as Any } ?? NSNull(),
             "current_version": state.currentVersion.map { $0 as Any } ?? NSNull(),
-            "data_migration_done": dataMigrationDone().map { $0 as Any } ?? NSNull(),
+            "data_migration_done": dataMigrationDone(processes: processes).map { $0 as Any } ?? NSNull(),
         ]
     }
 
@@ -120,7 +120,7 @@ extension GuestAPI {
 
     /// Whether DataMigrator finished migrating for the running build; nil when
     /// that cannot be told. See `GuestFirstBootSettle.dataMigrationDone`.
-    static func dataMigrationDone() -> Bool? {
+    static func dataMigrationDone(processes: [[String: Any]]? = nil) -> Bool? {
         func value(_ key: String) -> Any? {
             CFPreferencesCopyValue(
                 key as CFString, GuestFirstBootSettle.migrationDomain as CFString,
@@ -132,13 +132,13 @@ extension GuestAPI {
             build: systemBuildVersion,
             lastSystemVersion: value(GuestFirstBootSettle.migrationLastSystemVersionKey) as? String,
             lastResultsBuild: results?["buildVersion"] as? String,
-            migratorRunning: dataMigratorRunning(),
+            migratorRunning: dataMigratorRunning(in: processes),
         )
     }
 
     /// The process name is cut to `com.apple.datami`; the path is not.
-    private static func dataMigratorRunning() -> Bool {
-        let processes = (try? listProcesses(filter: "com.apple.datami"))?["processes"] as? [[String: Any]] ?? []
+    private static func dataMigratorRunning(in prefetched: [[String: Any]]? = nil) -> Bool {
+        let processes = prefetched ?? ((try? listProcesses(filter: "com.apple.datami"))?["processes"] as? [[String: Any]] ?? [])
         return processes.contains { ($0["executable"] as? String)?.hasSuffix(GuestFirstBootSettle.dataMigratorSuffix) == true }
     }
 

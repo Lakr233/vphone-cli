@@ -1,3 +1,4 @@
+import CoreFoundation
 import CoreLocation
 import CryptoKit
 import Darwin
@@ -344,10 +345,24 @@ enum GuestAPI {
     }
 
     static func integer(_ params: [String: Any], _ key: String) throws -> Int {
-        guard let value = params[key] as? NSNumber else {
+        guard let value = params[key] as? NSNumber,
+              CFGetTypeID(value) != CFBooleanGetTypeID()
+        else {
             throw GuestAPIError.invalidRequest("\(key) must be an integer")
         }
-        return value.intValue
+        if !CFNumberIsFloatType(value) {
+            var raw: Int64 = 0
+            if CFNumberGetValue(value, .sInt64Type, &raw), let exact = Int(exactly: raw) {
+                return exact
+            }
+        }
+        let double = value.doubleValue
+        guard double.isFinite, double == double.rounded(),
+              let exact = Int(exactly: double)
+        else {
+            throw GuestAPIError.invalidRequest("\(key) must be an integer")
+        }
+        return exact
     }
 
     static func number(_ params: [String: Any], _ key: String, default fallback: Double = .nan) -> Double {

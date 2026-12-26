@@ -39,18 +39,19 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
             }
             let requestPath = request.uri.split(separator: "?", maxSplits: 1).first
             if request.method == .PUT, requestPath == "/v1/files/content" || requestPath == "/v1/clipboard/image" {
+                let isClipboard = requestPath == "/v1/clipboard/image"
                 do {
                     upload = try GuestFileUpload(
-                        destination: requestPath == "/v1/clipboard/image"
-                            ? "/var/root/Library/Caches/vphoned-clipboard-image"
+                        destination: isClipboard
+                            ? "/var/root/Library/Caches/vphoned-clipboard-image-\(UUID().uuidString)"
                             : GuestFileTransfer.path(from: request.uri),
                         fileIO: fileIO,
                         channel: context.channel,
-                        mode: Self.uploadMode(from: request.uri),
-                        onCommit: requestPath == "/v1/clipboard/image"
+                        mode: isClipboard ? 0o600 : Self.uploadMode(from: request.uri),
+                        removeAfterCommit: isClipboard,
+                        onCommit: isClipboard
                             ? { path in
                                 _ = try setClipboardImage(Data(contentsOf: URL(fileURLWithPath: path)))
-                                unlink(path)
                             } : nil,
                     )
                 } catch { uploadError = error }

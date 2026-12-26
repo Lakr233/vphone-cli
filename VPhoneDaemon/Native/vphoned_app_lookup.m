@@ -2,17 +2,19 @@
 
 #import <dlfcn.h>
 #import <errno.h>
+#import <limits.h>
 #import <objc/message.h>
 #import <stdlib.h>
 #import <string.h>
-#import <sys/sysctl.h>
 
 // One application at a time. icli describes every installed application on
 // each call, about 100 ms of CPU time in a guest, and one apps.launch needed
 // that three times.
 
-// libSystem exports it; the SDK ships no libproc.h.
+// libSystem exports proc_pidpath and proc_listpids; the SDK ships no libproc.h.
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+typedef int (*vp_proc_listpids_fn)(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize);
+enum { VP_PROC_ALL_PIDS = 1 };
 // Already linked through IcliKit; returns IcliLaunchResult.
 extern int icli_launch_app(const char *bundle_id, char **reason);
 
@@ -85,24 +87,51 @@ static NSString *running_app(pid_t pid, bool pathless) {
     }
 }
 
+static pid_t *vp_copy_all_pids(size_t *count_out) {
+    static vp_proc_listpids_fn listpids;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        listpids = (vp_proc_listpids_fn)dlsym(RTLD_DEFAULT, "proc_listpids");
+    });
+    if (!listpids) return NULL;
+    // proc_listpids walks allproc without sysctl's transit wait.
+    int bytes = listpids(VP_PROC_ALL_PIDS, 0, NULL, 0);
+    if (bytes <= 0) return NULL;
+    size_t capacity = (size_t)bytes / sizeof(pid_t) + 64;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        if (capacity > (size_t)INT_MAX / sizeof(pid_t)) return NULL;
+        int bufferSize = (int)(capacity * sizeof(pid_t));
+        pid_t *pids = calloc(capacity, sizeof(pid_t));
+        if (!pids) return NULL;
+        int filled = listpids(VP_PROC_ALL_PIDS, 0, pids, bufferSize);
+        if (filled < 0) {
+            free(pids);
+            return NULL;
+        }
+        if (filled >= bufferSize && attempt < 3) {
+            free(pids);
+            capacity *= 2;
+            continue;
+        }
+        size_t usable = (size_t)filled > (size_t)bufferSize ? (size_t)bufferSize : (size_t)filled;
+        *count_out = usable / sizeof(pid_t);
+        return pids;
+    }
+    return NULL;
+}
+
 NSArray<NSDictionary<NSString *, id> *> *vp_app_processes(NSString *executable) {
     if (![NSClassFromString(@"RBSProcessHandle") respondsToSelector:NSSelectorFromString(@"handleForIdentifier:error:")]
         && !dlopen("/System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices", RTLD_NOW)) return nil;
     if (![NSClassFromString(@"RBSProcessHandle") respondsToSelector:NSSelectorFromString(@"handleForIdentifier:error:")]) return nil;
-    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
-    size_t length = 0;
-    if (sysctl(mib, 3, NULL, &length, NULL, 0) != 0) return nil;
-    length += 64 * sizeof(struct kinfo_proc);
-    struct kinfo_proc *processes = calloc(1, length);
-    if (!processes || sysctl(mib, 3, processes, &length, NULL, 0) != 0) {
-        free(processes);
-        return nil;
-    }
+    size_t count = 0;
+    pid_t *pids = vp_copy_all_pids(&count);
+    if (!pids) return nil;
     char wanted[PATH_MAX] = {0};
     if (executable.length && !realpath(executable.fileSystemRepresentation, wanted)) wanted[0] = 0;
     NSMutableArray *rows = [NSMutableArray array];
-    for (size_t i = 0; i < length / sizeof(struct kinfo_proc); i++) @autoreleasepool {
-        pid_t pid = processes[i].kp_proc.p_pid;
+    for (size_t i = 0; i < count; i++) @autoreleasepool {
+        pid_t pid = pids[i];
         char path[4096] = {0};
         if (pid <= 0) continue;
         bool pathless = proc_pidpath(pid, path, sizeof(path)) <= 0;
@@ -113,7 +142,7 @@ NSArray<NSDictionary<NSString *, id> *> *vp_app_processes(NSString *executable) 
         NSString *bundleID = running_app(pid, pathless);
         if (bundleID || match) [rows addObject:@{@"bundle_id": bundleID ?: @"", @"pid": @(pid), @"runs_executable": @(match)}];
     }
-    free(processes);
+    free(pids);
     return rows;
 }
 
