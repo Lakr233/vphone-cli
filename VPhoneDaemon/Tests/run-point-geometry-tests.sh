@@ -3,20 +3,30 @@ set -euo pipefail
 
 daemon="${0:a:h:h}"
 root="${daemon:h}"
-icli="$root/.build/XcodeBundle/SourcePackages/checkouts/icli"
+# Local bundle builds share SwiftPM checkouts across worktrees.
+checkouts=(
+    "$root"/.build/{XcodeBundle,XcodeDaemon}/SourcePackages/checkouts/icli
+    "$HOME/Library/Caches/vphone-cli/source-packages/checkouts/icli"
+)
 input="$daemon/Daemon/GuestAPI+Input.swift"
 host="$root/VPhoneExecutable/VPhoneVirtualization/UI/GuestCommunication/VPhoneGuestControlSystem.swift"
 while (( $# )); do
     case "$1" in
-        --icli) icli=$2; shift 2 ;;
+        --icli) checkouts=("$2"); shift 2 ;;
         --input-source) input=$2; shift 2 ;;
         --host-source) host=$2; shift 2 ;;
         *) print -u2 "Unknown option: $1"; exit 2 ;;
     esac
 done
-icli=${icli:A}
-pin=$(jq -r '.pins[] | select(.identity == "icli") | .state.revision' "$daemon/VPhoneDaemon.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
-[[ $(git -C "$icli" rev-parse HEAD) == "$pin" ]] || { print -u2 'Icli checkout does not match the consumer pin'; exit 1; }
+pin=$(jq -er '.pins[] | select(.identity == "icli") | .state.revision' "$daemon/VPhoneDaemon.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+icli=""
+for checkout in "${checkouts[@]}"; do
+    if [[ -e "$checkout/.git" ]] && [[ $(git -C "$checkout" rev-parse HEAD) == "$pin" ]]; then
+        icli=${checkout:A}
+        break
+    fi
+done
+[[ -n "$icli" ]] || { print -u2 "Icli checkout missing or does not match the consumer pin $pin. Pass --icli <checkout>."; exit 1; }
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/vphone-point-geometry-tests.XXXXXX")"
 trap 'rm -rf "$temporary"' EXIT
 print -r -- "module IcliPrivate { header \"$icli/Sources/IcliPrivate/include/IcliInterfaceGeometry.h\" export * }" > "$temporary/module.modulemap"
