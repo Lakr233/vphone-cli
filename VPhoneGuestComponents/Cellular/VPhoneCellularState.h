@@ -22,8 +22,12 @@ typedef struct {
 #define VP_CELLULAR_DOMAIN CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost
 #define VP_CELLULAR_STATE_KEY CFSTR("VPhoneCellularServices")
 #define VP_CELLULAR_NAMES CFSTR("VPhoneCellularCarriers")
+#define VP_CELLULAR_SUBSCRIBER_KEY CFSTR("VPhoneCellularSubscriber")
 #define VP_CELLULAR_DEFAULT_CARRIER_1 @"Carrier"
 #define VP_CELLULAR_DEFAULT_CARRIER_2 @"Carrier 2"
+#define VP_CELLULAR_DEFAULT_PHONE_MCC @"302"
+#define VP_CELLULAR_DEFAULT_PHONE_MNC @"720"
+#define VP_CELLULAR_DEFAULT_PHONE_ISO @"ca"
 
 static inline uint8_t VPCellularRadio(VPCellularState s, unsigned index) {
     return index < 2 && !(s.disabled & (1 << index)) ? s.radio[index] : 0;
@@ -184,13 +188,136 @@ static inline NSString *VPCellularValidatedCarrier(id value, NSString *fallback)
     return name;
 }
 
-static inline NSArray<NSString *> *VPCellularReadCarriers(void) {
+// CFPreferences with an explicit mobile user is not readable from inside a
+// sandboxed app, though the same preference file is world-readable. Fall back
+// to that file so apps see the same simulated subscriber as Settings and the
+// status bar.
+static inline id VPCellularReadStoredPreference(CFStringRef key) {
     CFPreferencesSynchronize(VP_CELLULAR_DOMAIN);
-    id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_NAMES, VP_CELLULAR_DOMAIN));
+    id stored = CFBridgingRelease(CFPreferencesCopyValue(key, VP_CELLULAR_DOMAIN));
+    if (stored) return stored;
+    NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:@"/private/var/mobile/Library/Preferences/com.apple.backboardd.plist"];
+    return [plist isKindOfClass:NSDictionary.class] ? plist[(__bridge NSString *)key] : nil;
+}
+
+static inline NSArray<NSString *> *VPCellularReadCarriers(void) {
+    id stored = VPCellularReadStoredPreference(VP_CELLULAR_NAMES);
     NSArray *pair = [stored isKindOfClass:NSArray.class] && [(NSArray *)stored count] == 2 ? (NSArray *)stored : nil;
     NSString *carrier1 = VPCellularValidatedCarrier(pair ? pair[0] : nil, VP_CELLULAR_DEFAULT_CARRIER_1);
     NSString *carrier2 = VPCellularValidatedCarrier(pair ? pair[1] : nil, VP_CELLULAR_DEFAULT_CARRIER_2);
     return @[carrier1, carrier2];
+}
+
+static inline NSString *VPCellularValidatedText(id value, NSUInteger maxLength, NSString *fallback) {
+    if (![value isKindOfClass:NSString.class]) return fallback;
+    NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!text.length || text.length > maxLength) return fallback;
+    static NSCharacterSet *disallowed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSCharacterSet.controlCharacterSet mutableCopy];
+        [set formUnionWithCharacterSet:NSCharacterSet.newlineCharacterSet];
+        disallowed = [set copy];
+    });
+    if ([text rangeOfCharacterFromSet:disallowed].location != NSNotFound) return fallback;
+    return text;
+}
+
+static inline NSString *VPCellularValidatedPhoneNumber(id value) {
+    if (![value isKindOfClass:NSString.class]) return @"";
+    NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!text.length || text.length > 32) return @"";
+    NSMutableCharacterSet *allowed = [NSMutableCharacterSet decimalDigitCharacterSet];
+    [allowed addCharactersInString:@"+() -"];
+    if ([text rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) return @"";
+    NSUInteger digits = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c >= '0' && c <= '9') digits++;
+        else if (c > 0x7f) return @"";
+    }
+    return digits >= 7 ? text : @"";
+}
+
+static inline NSString *VPCellularValidatedDigits(id value, NSUInteger minLength, NSUInteger maxLength, NSString *fallback) {
+    if (![value isKindOfClass:NSString.class]) return fallback;
+    NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (text.length < minLength || text.length > maxLength) return fallback;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < '0' || c > '9') return fallback;
+    }
+    return text;
+}
+
+static inline NSString *VPCellularValidatedISO(id value, NSString *fallback) {
+    if (![value isKindOfClass:NSString.class]) return fallback;
+    NSString *text = [(NSString *)value lowercaseString];
+    if (text.length != 2) return fallback;
+    for (NSUInteger i = 0; i < 2; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < 'a' || c > 'z') return fallback;
+    }
+    return text;
+}
+
+// The phone number is a cosmetic subscriber profile, separate from the radio
+// state. Stored in the same mobile preferences domain under one dictionary.
+// Empty phoneNumber keeps the original no-number behavior.
+static inline NSDictionary *VPCellularReadSubscriberProfile(void) {
+    id stored = VPCellularReadStoredPreference(VP_CELLULAR_SUBSCRIBER_KEY);
+    NSDictionary *d = [stored isKindOfClass:NSDictionary.class] ? (NSDictionary *)stored : @{};
+    NSArray<NSString *> *carriers = VPCellularReadCarriers();
+    unsigned line = [d[@"line"] isKindOfClass:NSNumber.class] ? [d[@"line"] unsignedIntValue] : 1;
+    if (line < 1 || line > 2) line = 1;
+    NSString *phone = VPCellularValidatedPhoneNumber(d[@"phoneNumber"]);
+    NSString *label = VPCellularValidatedText(d[@"label"], 32, @"mobile");
+    NSString *carrier = VPCellularValidatedCarrier(d[@"carrierName"], carriers[line - 1]);
+    NSString *mcc = VPCellularValidatedDigits(d[@"mcc"], 3, 3, VP_CELLULAR_DEFAULT_PHONE_MCC);
+    NSString *mnc = VPCellularValidatedDigits(d[@"mnc"], 2, 3, VP_CELLULAR_DEFAULT_PHONE_MNC);
+    NSString *iso = VPCellularValidatedISO(d[@"isoCountryCode"], VP_CELLULAR_DEFAULT_PHONE_ISO);
+    BOOL allowsVOIP = [d[@"allowsVOIP"] isKindOfClass:NSNumber.class] ? [d[@"allowsVOIP"] boolValue] : YES;
+    return @{@"phoneNumber": phone, @"label": label, @"carrierName": carrier,
+             @"mcc": mcc, @"mnc": mnc, @"isoCountryCode": iso,
+             @"allowsVOIP": @(allowsVOIP), @"line": @(line)};
+}
+
+static inline bool VPCellularProfileMatchesState(NSDictionary *profile, VPCellularState state) {
+    if (!state.enabled || ![profile[@"phoneNumber"] length]) return false;
+    unsigned line = [profile[@"line"] unsignedIntValue];
+    return line >= 1 && line <= 2 && VPCellularRadio(state, line - 1) != 0;
+}
+
+static inline id VPCellularCreatePhoneNumberInfo(NSDictionary *profile) {
+    Class cls = NSClassFromString(@"CTPhoneNumberInfo");
+    if (!cls || ![profile[@"phoneNumber"] length]) return nil;
+    id info = [[cls alloc] init];
+    @try {
+        [info setValue:profile[@"phoneNumber"] forKey:@"number"];
+        [info setValue:profile[@"phoneNumber"] forKey:@"displayPhoneNumber"];
+        [info setValue:profile[@"label"] forKey:@"label"];
+        [info setValue:@YES forKey:@"isPresent"];
+        [info setValue:@YES forKey:@"isEditable"];
+    } @catch (__unused NSException *e) {
+        return nil;
+    }
+    return info;
+}
+
+static inline id VPCellularCreateCarrier(NSDictionary *profile) {
+    Class cls = NSClassFromString(@"CTCarrier");
+    if (!cls || ![profile[@"phoneNumber"] length]) return nil;
+    id carrier = [[cls alloc] init];
+    @try {
+        [carrier setValue:profile[@"carrierName"] forKey:@"carrierName"];
+        [carrier setValue:profile[@"mcc"] forKey:@"mobileCountryCode"];
+        [carrier setValue:profile[@"mnc"] forKey:@"mobileNetworkCode"];
+        [carrier setValue:profile[@"isoCountryCode"] forKey:@"isoCountryCode"];
+        [carrier setValue:profile[@"allowsVOIP"] forKey:@"allowsVOIP"];
+    } @catch (__unused NSException *e) {
+        return nil;
+    }
+    return carrier;
 }
 
 #define VP_CELLULAR_REQUEST "com.vphone.cellular.settings.request"
