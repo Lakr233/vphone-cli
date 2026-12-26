@@ -79,6 +79,8 @@ enum LogicTests {
         elementRequests()
         accessibilityRequests()
         do { try textRecognitionReason() } catch { expect(false, "text recognition reason threw \(error)") }
+        signalTargetValidation()
+        do { try filesAppRootLookup() } catch { expect(false, "files app root lookup threw \(error)") }
         print("\(checks) checks, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
@@ -2453,5 +2455,97 @@ enum LogicTests {
         let range = call(["x": 1, "y": 2, "observe": true, "observe_delay_ms": 5001])
         expectEqual(range.error["code"] as? String ?? "", "invalid_param", "observe_delay_ms 5001 is invalid_param")
         expectEqual(range.error["message"] as? String ?? "", "observe_delay_ms must be an integer from 0 to 5000")
+    }
+
+    static func signalTargetValidation() {
+        let own: pid_t = 500
+        let invalid: [Any?] = [
+            nil, -1, 0, 1, Int(own),
+            Int(Int32.max) + 1, 4_294_967_297, Int.max, Int.min,
+            1e20, Double.nan, Double.infinity, 4242.5,
+            true, false, "4242",
+        ]
+        for candidate in invalid {
+            do {
+                _ = try GuestPaging.signalTarget(candidate, selfPID: own)
+                expect(false, "accepted unsafe pid \(String(describing: candidate))")
+            } catch let error as GuestAPIError {
+                expectEqual(error.code, "invalid_param", "pid \(String(describing: candidate)) error code")
+            } catch {
+                expect(false, "unexpected error for pid \(String(describing: candidate)): \(error)")
+            }
+        }
+        do {
+            expectEqual(try GuestPaging.signalTarget(2, selfPID: own), 2)
+            expectEqual(try GuestPaging.signalTarget(Int(Int32.max), selfPID: own), Int32.max)
+            expectEqual(try GuestPaging.signalTarget(NSNumber(value: 1234), selfPID: own), 1234)
+        } catch {
+            expect(false, "rejected valid pid: \(error)")
+        }
+    }
+
+    static func filesAppRootLookup() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("vphone-files-app-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        func expectCode(_ path: String, code: String, contains fragment: String, line: Int = #line) {
+            do {
+                _ = try GuestAPI.filesAppRoot(in: path)
+                expect(false, "expected error \(code) for \(path)", line: line)
+            } catch let error as GuestAPIError {
+                expectEqual(error.code, code, "error code for \(path)", line: line)
+                expect(error.description.contains(fragment), "expected '\(fragment)' in '\(error.description)'", line: line)
+            } catch {
+                expect(false, "unexpected error for \(path): \(error)", line: line)
+            }
+        }
+
+        // Missing or empty AppGroup directory reports not_found.
+        expectCode(root.appendingPathComponent("missing").path, code: "not_found", contains: "Files app storage not found")
+        let empty = root.appendingPathComponent("empty")
+        try fm.createDirectory(at: empty, withIntermediateDirectories: true)
+        expectCode(empty.path, code: "not_found", contains: "Files app storage not found")
+
+        // Stray non-directory entry (ENOTDIR) and unrelated container still report not_found.
+        try Data("x".utf8).write(to: empty.appendingPathComponent(".DS_Store"))
+        let other = empty.appendingPathComponent("UUID-OTHER")
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        let otherPlist = try PropertyListSerialization.data(
+            fromPropertyList: ["MCMMetadataIdentifier": "group.com.example.other"], format: .binary, options: 0,
+        )
+        try otherPlist.write(to: other.appendingPathComponent(GuestAPI.containerMetadataFilename))
+        expectCode(empty.path, code: "not_found", contains: "Files app storage not found")
+
+        // Unreadable metadata plist or directory reports permission (not not_found).
+        if geteuid() != 0 {
+            let denied = root.appendingPathComponent("denied")
+            let container = denied.appendingPathComponent("UUID-DENIED")
+            try fm.createDirectory(at: container, withIntermediateDirectories: true)
+            let meta = container.appendingPathComponent(GuestAPI.containerMetadataFilename)
+            try otherPlist.write(to: meta)
+            expectEqual(chmod(meta.path, 0), 0)
+            defer { _ = chmod(meta.path, 0o644) }
+            expectCode(denied.path, code: "permission", contains: "MobileContainerManager")
+
+            let deniedDir = root.appendingPathComponent("denied-dir")
+            try fm.createDirectory(at: deniedDir, withIntermediateDirectories: true)
+            expectEqual(chmod(deniedDir.path, 0), 0)
+            defer { _ = chmod(deniedDir.path, 0o755) }
+            expectCode(deniedDir.path, code: "permission", contains: "MobileContainerManager")
+        }
+
+        // Valid LocalStorage container resolves to File Provider Storage.
+        let target = empty.appendingPathComponent("UUID-FILES")
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        let filesPlist = try PropertyListSerialization.data(
+            fromPropertyList: ["MCMMetadataIdentifier": GuestAPI.filesAppGroup], format: .binary, options: 0,
+        )
+        try filesPlist.write(to: target.appendingPathComponent(GuestAPI.containerMetadataFilename))
+        expectEqual(
+            try GuestAPI.filesAppRoot(in: empty.path),
+            target.appendingPathComponent("File Provider Storage").path,
+        )
     }
 }

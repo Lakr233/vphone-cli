@@ -24,6 +24,25 @@ enum GuestPaging {
         return Int(double)
     }
 
+    /// Validates a `pid` argument for `kill(2)` without trapping on integers
+    /// wider than `pid_t`, booleans, fractional numbers, init (PID 1), or the
+    /// daemon's own PID.
+    static func signalTarget(_ value: Any?, selfPID: pid_t = getpid()) throws -> pid_t {
+        guard let value else {
+            throw GuestAPIError.invalidRequest("pid must be an integer")
+        }
+        guard let parsed = try strictInt(value, name: "pid", range: 2 ... Int(Int32.max)),
+              let target = pid_t(exactly: parsed),
+              target != selfPID
+        else {
+            throw GuestAPIError.invalidRequest(
+                "pid \(received(value)) cannot be signalled",
+                hint: "pid must be between 2 and \(Int32.max) and not vphoned's own process",
+            )
+        }
+        return target
+    }
+
     /// `result[paged.key]` sorted per `paged.order`, then the first `limit` entries from `cursor`;
     /// sets `truncated`, `total` and, when more remain, `next_cursor`. An existing `count` becomes
     /// the page size.

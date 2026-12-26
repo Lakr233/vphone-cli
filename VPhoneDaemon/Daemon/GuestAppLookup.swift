@@ -10,7 +10,7 @@ import VphonedNative
 enum GuestAppLookup {
     /// `bundle_id` and `pid` of every app RunningBoard reports as running.
     static func running() throws -> [[String: Any]] {
-        try vp_app_processes(nil) ?? (runningApps()["apps"] as? [[String: Any]] ?? [])
+        try vp_app_processes(nil) ?? (runningAppProcesses()["apps"] as? [[String: Any]] ?? [])
     }
 
     static func pid(of bundleID: String) throws -> Int? {

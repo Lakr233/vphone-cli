@@ -30,10 +30,10 @@ enum ProcessMethod: String, GuestMethod {
         case .processesOutputRelease:
             MethodSpec(.required("output_id", .string, "output_id from a truncated processes.spawn reply"),
                        summary: "Delete the spooled output of a processes.spawn call to free guest disk.", result: [.required("released", .boolean)])
-        case .posterInspect: MethodSpec(.required("pid", .integer, "Process id to inspect", min: 2), summary: "Report whether the poster scene inspection helper is available for a process; currently never inspects.", result: [.required("available", .boolean), .required("pid", .integer), .required("reason", .string)])
+        case .posterInspect: MethodSpec(.required("pid", .integer, "Process id to inspect", min: 2, max: Double(Int32.max)), summary: "Report whether the poster scene inspection helper is available for a process; currently never inspects.", result: [.required("available", .boolean), .required("pid", .integer), .required("reason", .string)])
         case .processesList: MethodSpec(.optional("filter", .string, "Keep only processes whose name contains this text, ignoring case"), summary: "List guest processes with pid, parent, uid, CPU, memory, jetsam band and app bundle id.", result: [.required("count", .integer), .required("processes", .array)], paged: MethodSpec.Paged(key: "processes", order: .keys(["pid"])))
         case .processesKill:
-            MethodSpec(.required("pid", .integer, "Process id to signal; 1 and the daemon itself are refused", min: 2),
+            MethodSpec(.required("pid", .integer, "Process id to signal; 1 and the daemon itself are refused", min: 2, max: Double(Int32.max)),
                        .optional("signal", .string, "Signal name, with or without the SIG prefix", values: ["HUP", "INT", "QUIT", "KILL", "TERM", "STOP", "CONT", "USR1", "USR2"], default: "TERM"),
                        summary: "Send a signal to a guest process by pid; defaults to SIGTERM.",
                        force: .always("send SIG<signal> to <pid>") { p in
