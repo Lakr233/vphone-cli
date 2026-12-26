@@ -179,6 +179,16 @@ CGImageRef           vphone_hv_session_copy_cgimage(vphone_hv_session_t *s);
 /* Renders the current frame if dirty, GPU-blits it into an isolated 64-byte row-aligned BGRA IOSurface,
  * waits for GPU completion, and returns a +1 retained IOSurfaceRef (caller calls CFRelease), or NULL. */
 IOSurfaceRef         vphone_hv_session_copy_iosurface(vphone_hv_session_t *s);
+/* Optional event-driven frame notification fired synchronously on PGDisplay's internal serial
+ * queue (com.vphone.pg.display) outside internal display locks. Allows headless embedders to
+ * wake a consumer thread and pull frames via copy_iosurface() only when a new frame arrives.
+ * Callers must not invoke vphone_hv_session_destroy() from inside cb (which would deadlock on
+ * the display queue) and should avoid blocking cb for long periods. Passing cb == NULL
+ * unregisters the callback and drains any in-flight invocation before returning (unless called
+ * from inside cb itself), making subsequent teardown of ctx safe. Preserved across live warm
+ * snapshot saves. */
+typedef void (*vphone_hv_frame_cb)(uint64_t frame_count, uint32_t width, uint32_t height, void *ctx);
+void                 vphone_hv_session_set_frame_callback(vphone_hv_session_t *s, vphone_hv_frame_cb cb, void *ctx);
 void                 vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h);
 uint64_t             vphone_hv_session_get_frame_count(vphone_hv_session_t *s);
 void                 vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down);

@@ -177,9 +177,11 @@ bool vphone_usb_quiesced_disabled(const struct vphone_usb *usb);
 
 int vphone_pg_save_state(struct vphone_pg_bridge *pg, const char *pg_path, const char *iosfc_path);
 void vphone_pg_extract_ui_state(struct vphone_pg_bridge *pg, void **out_metal_layer,
-                                void **out_mode_cb, bool *out_ui_visible);
+                                void **out_mode_cb, bool *out_ui_visible,
+                                void **out_frame_cb, void **out_frame_cb_ctx);
 void vphone_pg_apply_ui_state(struct vphone_pg_bridge *pg, void *metal_layer,
-                              void *mode_cb, bool ui_visible);
+                              void *mode_cb, bool ui_visible,
+                              void *frame_cb, void *frame_cb_ctx);
 void *vphone_hv_copy_current_iosurface_host_device(void);
 void vphone_hv_pg_lock(void);
 void vphone_hv_pg_unlock(void);

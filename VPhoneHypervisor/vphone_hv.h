@@ -113,6 +113,8 @@ CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg);
 IOSurfaceRef vphone_pg_copy_iosurface(vphone_pg_bridge_t *pg);
 vphone_pg_bridge_t *vphone_pg_retain(vphone_pg_bridge_t *pg);
 void vphone_pg_release(vphone_pg_bridge_t *pg);
+typedef void (*vphone_pg_frame_cb_t)(uint64_t frame_count, uint32_t width, uint32_t height, void *ctx);
+void vphone_pg_set_frame_callback(vphone_pg_bridge_t *pg, vphone_pg_frame_cb_t cb, void *ctx);
 void     vphone_pg_get_display_size(const vphone_pg_bridge_t *pg, uint32_t *out_w, uint32_t *out_h);
 void     vphone_pg_get_stats(const vphone_pg_bridge_t *pg, uint64_t *gfx_r, uint64_t *gfx_w,
                              uint64_t *iosfc_r, uint64_t *iosfc_w, uint64_t *spi48, uint64_t *spi49);

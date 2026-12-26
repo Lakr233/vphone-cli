@@ -49,6 +49,8 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
 - (void)reset;
 @end
 
+const void *const k_vphone_pg_display_queue_key = &k_vphone_pg_display_queue_key;
+
 @implementation VPhonePGBridgeObj
 
 - (instancetype)init {
@@ -288,6 +290,8 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
         obj->_mtlDevice = mtl; obj->_cmdQueue = cq; obj->_width = width; obj->_height = height;
         obj->_spiCb = spi_cb; obj->_spiCtx = spi_ctx;
         obj->_displayQueue = dispatch_queue_create("com.vphone.pg.display", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_set_specific(obj->_displayQueue, k_vphone_pg_display_queue_key,
+                                    (void *)k_vphone_pg_display_queue_key, NULL);
         __weak VPhonePGBridgeObj *weakObj = obj;
 
         Class ioDescCls = NSClassFromString(@"PGIOSurfaceHostDeviceDescriptor");
@@ -390,6 +394,9 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
                 VPhonePGBridgeObj *s = pg_live(weakObj);
                 if (!s) return;
                 bool show = false;
+                vphone_pg_frame_cb_t cb = NULL;
+                void *cb_ctx = NULL;
+                uint32_t fw = 0U, fh = 0U;
                 pthread_mutex_lock(&s->_frameLock);
                 if (s->_metalLayer && atomic_load_explicit(&s->_uiVisible, memory_order_acquire)) {
                     s->_frameDirty = ![s renderCurrentFrameLocked];
@@ -398,13 +405,19 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
                     /* Headless or hidden window: defer GPU encode until screenshot or UI show. */
                     s->_frameDirty = true;
                 }
+                cb = s->_frameCb;
+                cb_ctx = s->_frameCbCtx;
+                fw = s->_width ? s->_width : 1488U;
+                fh = s->_height ? s->_height : 2266U;
                 pthread_mutex_unlock(&s->_frameLock);
                 if (show) [s presentExistingFrame];
-                if (atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed) == 0ULL) {
+                uint64_t prev_fc = atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed);
+                if (prev_fc == 0ULL) {
                     uint64_t zero = 0ULL;
                     atomic_compare_exchange_strong_explicit(&s->_firstFrameTicks, &zero, mach_absolute_time(),
                                                             memory_order_release, memory_order_relaxed);
                 }
+                if (cb) cb(prev_fc + 1ULL, fw, fh, cb_ctx);
             }
         };
 
@@ -448,6 +461,8 @@ void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
         [obj releaseExportPoolLocked];
         obj->_metalLayer = nil;
         obj->_modeChangeBlock = nil;
+        obj->_frameCb = NULL;
+        obj->_frameCbCtx = NULL;
         obj->_frameDirty = false;
         pthread_mutex_unlock(&obj->_frameLock);
         if (dispRef) CFRelease(dispRef);
