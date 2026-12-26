@@ -559,6 +559,14 @@ void vphone_hv_session_send_button(vphone_hv_session_t *s, uint32_t pin, bool do
     if (s && vphone_hv_g_pl061 && pin <= 7U) vphone_pl061_set_pin(vphone_hv_g_pl061, (uint8_t)pin, down);
 }
 
+int vphone_hv_session_snapshot_save_with_ram_cb(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, vphone_hv_snap_ram_cb ram_cb, void *ram_cb_ctx, char *err_buf, size_t err_cap) {
+    if (!s || !snap_dir || !ram_cb) {
+        vphone_hv_set_err(err_buf, err_cap, "invalid arguments: session, snap_dir, and ram_cb are required");
+        return -1;
+    }
+    return vphone_hv_snapshot_save_impl_with_ram_cb(snap_dir, overwrite, keep_paused_for_exit, true, ram_cb, ram_cb_ctx, err_buf, err_cap);
+}
+
 int vphone_hv_session_snapshot_save_ex(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap) {
     if (!s || !snap_dir) return -1;
     return vphone_hv_snapshot_save_impl_ex(snap_dir, overwrite, keep_paused_for_exit, skip_ram_dump, err_buf, err_cap);

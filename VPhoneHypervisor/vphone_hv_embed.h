@@ -112,6 +112,15 @@ int                  vphone_hv_session_snapshot_save(vphone_hv_session_t *s, con
 /* Extended warm snapshot save: when skip_ram_dump is true, writes platform state without ram.base
  * so an external_ram_ptr embedder can snapshot or COW-clone guest RAM directly. */
 int                  vphone_hv_session_snapshot_save_ex(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap);
+/* Callback invoked while AP vCPUs, SEP, PCI VirtIO workers, and USB are all quiesced so an
+ * external_ram_ptr / external_ram_entry embedder can export or diff guest RAM without concurrent
+ * DMA. Always sets VPHONE_SNAP_FLAG_EXTERNAL_RAM in ap.bin (so vphone-hv skips reading ram.base
+ * on restore). Artifacts staged in staging_dir for atomic publish alongside ap.bin must be
+ * regular files named "ram.<ext>" (other than ram.base, e.g. ram.diff / ram.zst / ram.meta) so
+ * subsequent overwrite=true saves recognize the snapshot directory. ram_cb must be non-NULL;
+ * returning non-zero aborts the snapshot save cleanly without touching snap_dir. */
+typedef int (*vphone_hv_snap_ram_cb)(const void *ram_ptr, uint64_t ram_size, const char *staging_dir, void *ctx);
+int                  vphone_hv_session_snapshot_save_with_ram_cb(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, vphone_hv_snap_ram_cb ram_cb, void *ram_cb_ctx, char *err_buf, size_t err_cap);
 
 /* errno of the last session whose remote disk could not write everything back, or 0. Valid after
  * vphone_hv_session_destroy; a value means writes the guest saw succeed are missing on the server. */

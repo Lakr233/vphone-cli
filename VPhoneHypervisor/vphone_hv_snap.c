@@ -81,6 +81,8 @@ static bool snap_is_allowed_entry(const char *name) {
     for (size_t i = 0; i < sizeof(k_allowed) / sizeof(k_allowed[0]); i++) {
         if (strcmp(name, k_allowed[i]) == 0) return true;
     }
+    /* Allow embedder-staged external RAM artifacts (e.g. ram.diff, ram.zst, ram.meta) */
+    if (strncmp(name, "ram.", 4) == 0 && name[4] != '\0') return true;
     return false;
 }
 

@@ -429,7 +429,9 @@ bool vphone_hv_try_handoff_and_rewrite_pc(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t v
 void vphone_hv_populate_platform_cfg(void);
 
 int  vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap);
+typedef int (*vphone_hv_snap_ram_cb_t)(const void *ram_ptr, uint64_t ram_size, const char *staging_dir, void *ctx);
 int  vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap);
+int  vphone_hv_snapshot_save_impl_with_ram_cb(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, vphone_hv_snap_ram_cb_t ram_cb, void *ram_cb_ctx, char *err_buf, size_t err_cap);
 int  vphone_hv_snapshot_validate_blk_size(const char *snap_dir, uint64_t blk_bytes, char *err_buf, size_t err_cap);
 int  vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *vctx);
 int  vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id);
