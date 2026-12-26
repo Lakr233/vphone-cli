@@ -162,10 +162,8 @@ static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
     [jpg writeToFile:@VPHONE_VCAM_DIRECTORY "/delivered.jpg" atomically:YES];
   }
   static uint64_t shapeKey = 0;
-  int zoomKey = (int)lround(zoom * 100.0);
   uint64_t key = ((uint64_t)fmt << 32) ^ ((uint64_t)(angle & 0x3ff) << 20) ^
                  ((uint64_t)(turns & 3) << 16) ^ ((uint64_t)mirror << 15) ^
-                 ((uint64_t)(zoomKey & 0x3ff) << 25) ^
                  ((uint64_t)w << 40) ^ (uint64_t)h;
   if (sb && key != shapeKey) {
     shapeKey = key;

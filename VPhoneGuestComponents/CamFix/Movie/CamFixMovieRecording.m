@@ -106,23 +106,19 @@ static void cfx_recorder_stop_audio(CfxMovieRecorder *r);
 static void cfx_recorder_tick(CfxMovieRecorder *r) {
   if (r.stopping) return;
   uint32_t w = 0, h = 0;
-  // Keep the movie at the host frame's dimensions while cropping for the
-  // current digital zoom. BGRA buffers avoid the 420v conversion path at
-  // non-native sizes; AVAssetWriter encodes them to H.264.
+  // Render at the SHM frame's even dimensions and use the 420v pixel-buffer
+  // path: AVAssetWriter encodes 420v H.264 directly and avoids carrying
+  // 32-bit BGRA frames through the adaptor (including at 1.0x).
   uint32_t pw = 0, ph = 0;
   double zoom = 1.0;
   if (cfx_shm_frame_size(r.cam, &pw, &ph)) {
+    pw &= ~1u;
+    ph &= ~1u;
     zoom = cfx_device_zoom_for_camera(r.cam);
-    if (zoom < 1.0) zoom = 1.0;
   }
   CMSampleBufferRef sb =
-      cfx_build_oriented_cmsb(r.cam, VCC_FMT_BGRA, pw, ph, 0, zoom, 0, NO, &w, &h);
+      cfx_build_oriented_cmsb(r.cam, VCC_FMT_420V, pw, ph, 0, zoom, 0, NO, &w, &h);
   if (!sb) return;
-  static double loggedZoom = -1.0;
-  if (fabs(zoom - loggedZoom) > 1e-3) {
-    loggedZoom = zoom;
-    cfxlog(@"[movie] frame %ux%u BGRA zoom=%.2f", w, h, zoom);
-  }
   CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
   if (!pb) {
     CFRelease(sb);
@@ -179,7 +175,7 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
                                    sourcePixelBufferAttributes:@{
                                      (NSString *)kCVPixelBufferPixelFormatTypeKey:
-                                         @(kCVPixelFormatType_32BGRA),
+                                         @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
                                      (NSString *)kCVPixelBufferWidthKey: @(w),
                                      (NSString *)kCVPixelBufferHeightKey: @(h),
                                    }];
@@ -196,7 +192,7 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
     r.writer = writer;
     r.input = input;
     r.startNs = cfx_now_ns();
-    cfxlog(@"[movie] writing %ux%u H.264 (BGRA source, zoom=%.2f)%@ to %@", w, h, zoom,
+    cfxlog(@"[movie] writing %ux%u H.264 (420v source, zoom=%.2f)%@ to %@", w, h, zoom,
            r.audioInput ? @" + AAC" : @"", r.url.path);
   }
   CMTime t = CMTimeMake((int64_t)((cfx_now_ns() - r.startNs) / 1000000ull), 1000);

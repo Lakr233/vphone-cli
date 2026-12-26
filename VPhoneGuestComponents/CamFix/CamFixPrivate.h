@@ -57,7 +57,8 @@ CFX_HIDDEN void cfx_stamp_exif(CMSampleBufferRef sb, double meanLuma);
 
 // MARK: - device zoom (Device/CamFixZoom.m)
 
-// Current virtual-camera zoom (>= 1) for a camera index; 1 for an invalid one.
+// Current virtual-camera zoom (0.5...25.0) for a camera index; 1 for an
+// invalid one.
 CFX_HIDDEN double cfx_device_zoom_for_camera(int cam);
 // Re-read the device's zoom after AVFoundation changed it internally.
 CFX_HIDDEN void cfx_zoom_note_device(id device);
