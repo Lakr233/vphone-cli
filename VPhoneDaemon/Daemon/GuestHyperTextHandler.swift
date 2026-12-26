@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import IcliKit
 import NIOCore
@@ -14,22 +15,78 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
     /// uploads do not race each other's read-back verification.
     private static let clipboardImageLock = NSLock()
 
+    /// Reports whether the peer has closed the receiving side of `fd`
+    /// (`SS_CANTSENDMORE`), distinguishing a full disconnect (e.g.
+    /// `VSOCK_OP_SHUT(RCV|SEND)`, `VSOCK_OP_RST`, or `AF_UNIX` `close()`)
+    /// from a write-only half-close (`SHUT_WR` / `VSOCK_OP_SHUT(SEND)`)
+    /// where the peer is still waiting for the HTTP response.
+    static func socketWriteEOF(_ fd: Int32) -> Bool {
+        guard fd >= 0 else { return true }
+        let kq = Darwin.kqueue()
+        guard kq >= 0 else { return false }
+        defer { Darwin.close(kq) }
+        var change = kevent(
+            ident: UInt(fd),
+            filter: Int16(EVFILT_WRITE),
+            flags: UInt16(EV_ADD | EV_ONESHOT),
+            fflags: 0,
+            data: 0,
+            udata: nil,
+        )
+        var event = kevent()
+        var timeout = timespec(tv_sec: 0, tv_nsec: 0)
+        let count = kevent(kq, &change, 1, &event, 1, &timeout)
+        guard count > 0 else { return false }
+        return (event.flags & UInt16(EV_EOF | EV_ERROR)) != 0
+    }
+
     private let hub: APIEventHub
     private let fileIO: NonBlockingFileIO
+    private let isPeerWriteClosed: @Sendable () -> Bool
+    private let peerPollInterval: TimeAmount
+    private var currentContext: ChannelHandlerContext?
     private var head: HTTPRequestHead?
     private var body = Data()
     private var exceededLimit = false
     private var upload: GuestFileUpload?
     private var uploadError: (any Error)?
+    private var requestInFlight = false
+    private var acceptingRequests = true
+    private var waitingForPeerClose = false
+    private var inputClosed = false
+    private var peerClosePoll: Scheduled<Void>?
+    private var queuedParts: [HTTPServerRequestPart] = []
+    private var queuedHead = 0
+    private var queuedBytes = 0
+    private var isDrainingQueue = false
     private let maximumJSONBody = 1 << 20
+    private let maximumQueuedBytes = 8 << 20
 
-    init(hub: APIEventHub, fileIO: NonBlockingFileIO) {
+    init(
+        hub: APIEventHub,
+        fileIO: NonBlockingFileIO,
+        isPeerWriteClosed: @escaping @Sendable () -> Bool = { true },
+        peerPollInterval: TimeAmount = .milliseconds(100),
+    ) {
         self.hub = hub
         self.fileIO = fileIO
+        self.isPeerWriteClosed = isPeerWriteClosed
+        self.peerPollInterval = peerPollInterval
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        switch unwrapInboundIn(data) {
+        currentContext = context
+        let part = unwrapInboundIn(data)
+        guard acceptingRequests else { return }
+        if requestInFlight || queuedHead < queuedParts.count {
+            enqueuePart(part, context: context)
+            return
+        }
+        process(part, context: context)
+    }
+
+    private func process(_ part: HTTPServerRequestPart, context: ChannelHandlerContext) {
+        switch part {
         case let .head(request):
             head = request
             body.removeAll(keepingCapacity: true)
@@ -39,7 +96,10 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
             // Refuse before an upload stages any file in the guest.
             if let refusal = Self.refusal(for: request) {
                 head = nil
-                Self.send(refusal, on: context.channel)
+                acceptingRequests = false
+                waitingForPeerClose = true
+                dropQueuedParts()
+                Self.send(refusal, on: context.channel, keepAlive: false)
                 return
             }
             let requestPath = request.uri.split(separator: "?", maxSplits: 1).first
@@ -90,65 +150,86 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
             let currentUploadError = uploadError
             uploadError = nil
 
+            requestInFlight = true
+            let channel = context.channel
+            let finish: @Sendable (APIReply, String, Bool) -> Void = { [weak self] reply, contentType, requestedKeepAlive in
+                let handler = self
+                let deliver: @Sendable () -> Void = {
+                    let keepAlive: Bool
+                    if let handler {
+                        keepAlive = requestedKeepAlive && (!handler.inputClosed || handler.hasQueuedCompleteRequest)
+                        if !keepAlive {
+                            handler.waitingForPeerClose = true
+                        }
+                    } else {
+                        keepAlive = false
+                    }
+                    Self.send(reply, on: channel, contentType: contentType, keepAlive: keepAlive) {
+                        handler?.finishCurrentRequest(keepAlive: keepAlive)
+                    }
+                }
+                if channel.eventLoop.inEventLoop {
+                    deliver()
+                } else {
+                    channel.eventLoop.execute(deliver)
+                }
+            }
+
             let path = head.uri.split(separator: "?", maxSplits: 1).first.map(String.init) ?? head.uri
             if path == "/v1/files/content" || path == "/v1/clipboard/image" {
                 if head.method == .PUT {
+                    acceptingRequests = false
+                    waitingForPeerClose = true
+                    dropQueuedParts()
                     if let currentUploadError {
-                        Self.send(APIWire.error(String(describing: currentUploadError)), on: context.channel)
+                        finish(APIWire.error(String(describing: currentUploadError)), "application/json; charset=utf-8", false)
+                    } else if let currentUpload {
+                        currentUpload.finish(channel: channel)
                     } else {
-                        currentUpload?.finish(channel: context.channel)
+                        finish(APIWire.error("Upload could not be started", status: 500), "application/json; charset=utf-8", false)
                     }
                 } else if head.method == .GET, path == "/v1/clipboard/image" {
                     do {
                         guard let image = try Self.clipboardImageLock.withLock({ try clipboardImagePNG() }) else {
-                            Self.send(
-                                APIWire.error("Clipboard has no image", status: 404),
-                                on: context.channel,
-                                keepAlive: head.isKeepAlive,
-                            )
+                            finish(APIWire.error("Clipboard has no image", status: 404), "application/json; charset=utf-8", head.isKeepAlive)
                             return
                         }
-                        Self.send(
-                            APIReply(status: 200, data: image),
-                            on: context.channel,
-                            contentType: "image/png",
-                            keepAlive: head.isKeepAlive,
-                        )
+                        finish(APIReply(status: 200, data: image), "image/png", head.isKeepAlive)
                     } catch {
-                        Self.send(
-                            APIWire.error(String(describing: error)),
-                            on: context.channel,
-                            keepAlive: head.isKeepAlive,
-                        )
+                        finish(APIWire.error(String(describing: error)), "application/json; charset=utf-8", head.isKeepAlive)
                     }
                 } else if head.method == .GET {
+                    acceptingRequests = false
+                    waitingForPeerClose = true
+                    dropQueuedParts()
                     do {
                         try GuestFileTransfer.download(
                             path: GuestFileTransfer.path(from: head.uri),
                             fileIO: fileIO,
-                            channel: context.channel,
+                            channel: channel,
                         )
                     } catch {
-                        Self.send(APIWire.error(String(describing: error)), on: context.channel)
+                        finish(APIWire.error(String(describing: error)), "application/json; charset=utf-8", false)
                     }
                 } else {
-                    Self.send(
-                        APIWire.error("Method not allowed", status: 405),
-                        on: context.channel,
-                        keepAlive: head.isKeepAlive,
-                    )
+                    finish(APIWire.error("Method not allowed", status: 405), "application/json; charset=utf-8", head.isKeepAlive)
                 }
                 return
             }
             if wasExceeded {
-                Self.send(APIWire.error("JSON body exceeds 1 MiB", status: 413), on: context.channel)
+                finish(APIWire.error("JSON body exceeds 1 MiB", status: 413), "application/json; charset=utf-8", false)
                 return
             }
-            handle(head, body: requestBody, channel: context.channel)
+            handle(head, body: requestBody, channel: channel, finish: finish)
         }
     }
 
-    private func handle(_ head: HTTPRequestHead, body: Data, channel: Channel) {
+    private func handle(
+        _ head: HTTPRequestHead,
+        body: Data,
+        channel: Channel,
+        finish: @escaping @Sendable (APIReply, String, Bool) -> Void,
+    ) {
         let keepAlive = head.isKeepAlive
         let path = head.uri.split(separator: "?", maxSplits: 1).first.map(String.init) ?? head.uri
         if head.method == .GET, path == "/v1/health" {
@@ -168,18 +249,18 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                         "message": "A health check is still running or its waiting-request limit was reached",
                     ]])
                 }
-                Self.send(reply, on: channel, keepAlive: keepAlive)
+                finish(reply, "application/json; charset=utf-8", keepAlive)
             }
             return
         }
         if path.hasPrefix("/v1/ports/"), GuestPortForwardHandler.port(from: head.uri) == nil {
-            Self.send(APIWire.error("Port must be a decimal number from 1 to 65535"), on: channel, keepAlive: keepAlive)
+            finish(APIWire.error("Port must be a decimal number from 1 to 65535"), "application/json; charset=utf-8", keepAlive)
             return
         }
         if path == "/v1/events" || path == "/v1/shell" || path.hasPrefix("/v1/ports/")
             || path == GuestPortForwardHandler.bluetoothHCIPath
         {
-            Self.send(APIWire.error("WebSocket upgrade required", status: 426), on: channel)
+            finish(APIWire.error("WebSocket upgrade required", status: 426), "application/json; charset=utf-8", false)
             return
         }
 
@@ -208,12 +289,114 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                 channel: channel,
                 request: request,
                 hub: hub,
-                keepAlive: keepAlive && !closesAfterReply,
+                onReply: { reply in
+                    finish(reply, "application/json; charset=utf-8", keepAlive && !closesAfterReply)
+                },
             )
             GuestAPI.queue.async { job.run() }
         } catch {
-            Self.send(APIWire.error(String(describing: error)), on: channel, keepAlive: keepAlive)
+            finish(APIWire.error(String(describing: error)), "application/json; charset=utf-8", keepAlive)
         }
+    }
+
+    // MARK: - Pipelined Queue & Half-Close
+
+    private static func partSize(_ part: HTTPServerRequestPart) -> Int {
+        switch part {
+        case let .body(buffer):
+            buffer.readableBytes
+        case .head, .end:
+            256
+        }
+    }
+
+    private var hasQueuedCompleteRequest: Bool {
+        guard queuedHead < queuedParts.count else { return false }
+        for index in queuedHead ..< queuedParts.count {
+            if case .end = queuedParts[index] {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func enqueuePart(_ part: HTTPServerRequestPart, context: ChannelHandlerContext) {
+        let size = Self.partSize(part)
+        if size > maximumQueuedBytes - queuedBytes {
+            closeNow(context: context)
+            return
+        }
+        queuedParts.append(part)
+        queuedBytes += size
+    }
+
+    private func dequeuePart() -> HTTPServerRequestPart {
+        let part = queuedParts[queuedHead]
+        queuedBytes = max(0, queuedBytes - Self.partSize(part))
+        queuedHead += 1
+        if queuedHead == queuedParts.count {
+            queuedParts.removeAll(keepingCapacity: true)
+            queuedHead = 0
+            queuedBytes = 0
+        } else if queuedHead >= 64, queuedHead * 2 >= queuedParts.count {
+            queuedParts.removeFirst(queuedHead)
+            queuedHead = 0
+        }
+        return part
+    }
+
+    private func dropQueuedParts() {
+        queuedParts.removeAll(keepingCapacity: false)
+        queuedHead = 0
+        queuedBytes = 0
+    }
+
+    private func finishCurrentRequest(keepAlive: Bool) {
+        requestInFlight = false
+        guard keepAlive, acceptingRequests, let context = currentContext, context.channel.isActive else {
+            acceptingRequests = false
+            dropQueuedParts()
+            if inputClosed, let context = currentContext, context.channel.isActive {
+                schedulePeerClosePoll(context: context)
+            }
+            return
+        }
+        drainQueuedParts(context: context)
+    }
+
+    private func drainQueuedParts(context: ChannelHandlerContext) {
+        guard !isDrainingQueue else { return }
+        isDrainingQueue = true
+        defer { isDrainingQueue = false }
+        while !requestInFlight, acceptingRequests, queuedHead < queuedParts.count, context.channel.isActive {
+            let part = dequeuePart()
+            process(part, context: context)
+        }
+        if !requestInFlight, inputClosed, !hasQueuedCompleteRequest, context.channel.isActive {
+            closeNow(context: context)
+        }
+    }
+
+    private func schedulePeerClosePoll(context: ChannelHandlerContext) {
+        guard peerClosePoll == nil, context.channel.isActive else { return }
+        peerClosePoll = context.eventLoop.scheduleTask(in: peerPollInterval) { [weak self] in
+            guard let self else { return }
+            self.peerClosePoll = nil
+            guard let ctx = self.currentContext, ctx.channel.isActive else { return }
+            if self.isPeerWriteClosed() {
+                self.closeNow(context: ctx)
+                return
+            }
+            self.schedulePeerClosePoll(context: ctx)
+        }
+    }
+
+    private func closeNow(context: ChannelHandlerContext) {
+        peerClosePoll?.cancel()
+        peerClosePoll = nil
+        acceptingRequests = false
+        dropQueuedParts()
+        context.close(mode: .all, promise: nil)
     }
 
     // MARK: - Request Admission
@@ -338,8 +521,10 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
         on channel: Channel,
         contentType: String = "application/json; charset=utf-8",
         keepAlive: Bool = false,
+        completion: (@Sendable () -> Void)? = nil,
     ) {
         let write: @Sendable () -> Void = {
+            defer { completion?() }
             guard channel.isActive else { return }
             var headers = HTTPHeaders()
             headers.add(name: "Content-Type", value: contentType)
@@ -368,13 +553,53 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
         }
     }
 
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        currentContext = context
+        guard let channelEvent = event as? ChannelEvent, channelEvent == .inputClosed else {
+            context.fireUserInboundEventTriggered(event)
+            return
+        }
+        inputClosed = true
+        // If the peer's receiving side is already closed (full disconnect,
+        // e.g. VSOCK_OP_SHUT(RCV|SEND) or OP_RST), close immediately so any
+        // in-flight request sees !channel.isActive and cancels promptly.
+        if isPeerWriteClosed() {
+            closeNow(context: context)
+            return
+        }
+        // Write-only half-close (SHUT_WR): if no complete request is running,
+        // queued, or waiting for the peer to finish reading a Connection: close
+        // reply (e.g. an idle connection or truncated request body), close now.
+        // Otherwise keep the write side open so pending replies drain cleanly.
+        if !requestInFlight && !hasQueuedCompleteRequest && !waitingForPeerClose {
+            closeNow(context: context)
+            return
+        }
+        schedulePeerClosePoll(context: context)
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
+        resetState()
+        context.fireChannelInactive()
+    }
+
+    func handlerRemoved(context _: ChannelHandlerContext) {
+        resetState()
+    }
+
+    private func resetState() {
+        peerClosePoll?.cancel()
+        peerClosePoll = nil
+        currentContext = nil
+        acceptingRequests = false
+        requestInFlight = false
+        waitingForPeerClose = false
         head = nil
         body.removeAll()
         exceededLimit = false
         upload = nil
         uploadError = nil
-        context.fireChannelInactive()
+        dropQueuedParts()
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
@@ -388,20 +613,30 @@ private final class HTTPJob: @unchecked Sendable {
     let channel: Channel
     let request: APIRequest
     let hub: APIEventHub
-    let keepAlive: Bool
+    let onReply: @Sendable (APIReply) -> Void
 
-    init(channel: Channel, request: APIRequest, hub: APIEventHub, keepAlive: Bool) {
+    init(
+        channel: Channel,
+        request: APIRequest,
+        hub: APIEventHub,
+        onReply: @escaping @Sendable (APIReply) -> Void,
+    ) {
         self.channel = channel
         self.request = request
         self.hub = hub
-        self.keepAlive = keepAlive
+        self.onReply = onReply
     }
 
     func run() {
-        let reply = APIWire.execute(request)
+        let channel = self.channel
+        guard channel.isActive else { return }
+        let reply = GuestRequestContext.withCancellation({ !channel.isActive }) {
+            APIWire.execute(request)
+        }
+        guard channel.isActive else { return }
         if reply.status == 200 {
             hub.broadcast(name: "operation.completed", data: ["method": request.method])
         }
-        GuestHyperTextHandler.send(reply, on: channel, keepAlive: keepAlive)
+        onReply(reply)
     }
 }

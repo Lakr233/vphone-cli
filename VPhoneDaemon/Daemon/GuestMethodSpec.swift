@@ -16,6 +16,8 @@ enum GuestAPIError: Error, CustomStringConvertible {
     /// The request would repeat work the guest has already done. The code is
     /// sent as the error code so a client can tell it apart from a failure.
     case alreadyDone(code: String, message: String)
+    /// Another call holds the required exclusive resource past the wait budget.
+    case busy(String, hint: String? = nil)
     /// The guest's Location Services switch is off, so locationd gives no
     /// client a location. `location.services {enabled:true}` turns it on.
     case locationServicesOff
@@ -23,7 +25,8 @@ enum GuestAPIError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case let .invalidRequest(message, _), let .operationFailed(message, _), let .notFound(message, _),
-             let .unavailable(message, _), let .permission(message, _), let .forceRequired(message, _): message
+             let .unavailable(message, _), let .permission(message, _), let .forceRequired(message, _),
+             let .busy(message, _): message
         case let .unsupportedMethod(method, _):
             "Unknown method: \(method.count > 64 ? String(method.prefix(64)) + "…" : method)"
         case let .alreadyDone(_, message): message
@@ -40,6 +43,7 @@ enum GuestAPIError: Error, CustomStringConvertible {
         case .permission: "permission"
         case .forceRequired: "force_required"
         case .operationFailed: "invalid_operation"
+        case .busy: "busy"
         case let .alreadyDone(code, _): code
         case .locationServicesOff: "location_services_off"
         }
@@ -49,7 +53,8 @@ enum GuestAPIError: Error, CustomStringConvertible {
     var hint: String? {
         switch self {
         case let .invalidRequest(_, hint), let .unsupportedMethod(_, hint), let .operationFailed(_, hint),
-             let .notFound(_, hint), let .unavailable(_, hint), let .permission(_, hint), let .forceRequired(_, hint): hint
+             let .notFound(_, hint), let .unavailable(_, hint), let .permission(_, hint),
+             let .forceRequired(_, hint), let .busy(_, hint): hint
         case .alreadyDone, .locationServicesOff: nil
         }
     }
@@ -429,5 +434,94 @@ enum GuestLegacyNames {
             }
         }
         return params
+    }
+}
+
+// MARK: - Request Cancellation and Exclusive Turns
+
+/// Carries the active client's disconnect predicate on the current worker thread
+/// so long-running polls, typing loops, and lock waiters can abort once the
+/// caller is gone.
+enum GuestRequestContext {
+    private static let key = "vphoned.request.cancelled"
+
+    private final class Box: @unchecked Sendable {
+        let isCancelled: @Sendable () -> Bool
+        init(_ isCancelled: @escaping @Sendable () -> Bool) {
+            self.isCancelled = isCancelled
+        }
+    }
+
+    static var isCancelled: Bool {
+        (Thread.current.threadDictionary[key] as? Box)?.isCancelled() ?? false
+    }
+
+    static func withCancellation<Result>(
+        _ isCancelled: @escaping @Sendable () -> Bool,
+        _ body: () throws -> Result
+    ) rethrows -> Result {
+        let dictionary = Thread.current.threadDictionary
+        let previous = dictionary[key]
+        dictionary[key] = Box(isCancelled)
+        defer {
+            if let previous {
+                dictionary[key] = previous
+            } else {
+                dictionary.removeObject(forKey: key)
+            }
+        }
+        return try body()
+    }
+}
+
+/// Serializes operations that must not interleave (such as typing, gestures,
+/// and passcode entry) with a bounded wait and early exit if the waiting client
+/// disconnects.
+final class GuestTurn: @unchecked Sendable {
+    private let lock = NSLock()
+
+    func acquire(
+        timeout: TimeInterval = 30,
+        gone: () -> Bool = { GuestRequestContext.isCancelled },
+        busyMessage: String,
+        goneMessage: String,
+    ) throws {
+        if gone() {
+            throw GuestAPIError.operationFailed(goneMessage)
+        }
+        let endUptime = ProcessInfo.processInfo.systemUptime + max(timeout, 0)
+        while true {
+            let remaining = endUptime - ProcessInfo.processInfo.systemUptime
+            let step = min(max(remaining, 0), 0.05)
+            if lock.lock(before: Date(timeIntervalSinceNow: step)) {
+                break
+            }
+            if gone() {
+                throw GuestAPIError.operationFailed(goneMessage)
+            }
+            if ProcessInfo.processInfo.systemUptime >= endUptime {
+                throw GuestAPIError.busy(busyMessage)
+            }
+        }
+        if gone() {
+            lock.unlock()
+            throw GuestAPIError.operationFailed(goneMessage)
+        }
+    }
+
+    func release() {
+        lock.unlock()
+    }
+
+    func run<Result>(
+        timeout: TimeInterval = 30,
+        gone: () -> Bool = { GuestRequestContext.isCancelled },
+        busyMessage: String,
+        goneMessage: String,
+        _ body: () throws -> Result,
+    ) throws -> Result {
+        try acquire(timeout: timeout, gone: gone, busyMessage: busyMessage, goneMessage: goneMessage)
+        defer { release() }
+        return try body()
     }
 }

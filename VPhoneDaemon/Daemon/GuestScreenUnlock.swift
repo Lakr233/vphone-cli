@@ -27,8 +27,6 @@ import VphonedNative
 ///
 /// See Research/Guest/screen_unlock.md.
 enum GuestScreenUnlock {
-    /// Two unlocks at once would press Home and type over each other.
-    private static let exclusive = NSLock()
     private static let pollInterval = 0.1
     /// How long SpringBoard takes to raise the passcode pad after Home.
     private static let padDelay = 1.0
@@ -37,8 +35,8 @@ enum GuestScreenUnlock {
         guard timeout.isFinite, (1 ... 60).contains(timeout) else {
             throw GuestAPIError.invalidRequest("timeout_ms must be 1000–60000")
         }
-        exclusive.lock()
-        defer { exclusive.unlock() }
+        try GuestAPI.acquireInputTurn(timeout: timeout)
+        defer { GuestAPI.releaseInputTurn() }
 
         let deadline = DispatchTime.now() + timeout
         let before = startingState(until: deadline)
@@ -56,6 +54,9 @@ enum GuestScreenUnlock {
         }
 
         guard wait(until: deadline, for: { !$0.screenOff }) else {
+            if GuestRequestContext.isCancelled {
+                throw GuestAPIError.operationFailed("screen.unlock stopped because the client disconnected")
+            }
             throw GuestAPIError.operationFailed("the display did not turn on within \(Int(timeout)) s")
         }
 
@@ -145,6 +146,9 @@ enum GuestScreenUnlock {
         // No passcode: a Home press dismisses the Lock Screen. It is repeated
         // in case the first one landed while the display was still coming up.
         while state().locked {
+            if GuestRequestContext.isCancelled {
+                throw GuestAPIError.operationFailed("screen.unlock stopped because the client disconnected")
+            }
             guard DispatchTime.now() < deadline else {
                 throw GuestAPIError.operationFailed("the Lock Screen did not dismiss in time")
             }
@@ -159,20 +163,46 @@ enum GuestScreenUnlock {
     /// alphanumeric one waits for Return.
     private static func enter(_ passcode: String, deadline: DispatchTime) throws {
         Thread.sleep(forTimeInterval: padDelay)
+        if GuestRequestContext.isCancelled {
+            throw GuestAPIError.operationFailed("screen.unlock stopped because the client disconnected")
+        }
         guard state().locked else { return }
         let digits = passcode.unicodeScalars.map { ("0" ... "9").contains($0) ? Int($0.value) - 0x30 : -1 }
         if digits.allSatisfy({ $0 >= 0 }) {
             for digit in digits {
+                if GuestRequestContext.isCancelled {
+                    throw GuestAPIError.operationFailed("screen.unlock stopped because the client disconnected")
+                }
+                guard DispatchTime.now() < deadline else {
+                    throw GuestAPIError.operationFailed("the Lock Screen did not dismiss in time")
+                }
                 // Keyboard page: 1…9 are 0x1E…0x26, 0 is 0x27.
                 _ = try hidPress(page: 0x07, usage: digit == 0 ? 0x27 : 0x1D + digit)
                 Thread.sleep(forTimeInterval: 0.06)
             }
         } else {
-            _ = try typeText(passcode, delayMS: 60)
+            var stopReason: String?
+            _ = try typeText(passcode, delayMS: 60) {
+                if GuestRequestContext.isCancelled {
+                    stopReason = "screen.unlock stopped because the client disconnected"
+                    return true
+                }
+                if DispatchTime.now() >= deadline {
+                    stopReason = "the Lock Screen did not dismiss in time"
+                    return true
+                }
+                return false
+            }
+            if let stopReason {
+                throw GuestAPIError.operationFailed(stopReason)
+            }
         }
         let submitted = min(DispatchTime.now() + 1, deadline)
         if wait(until: submitted, for: { !$0.locked }) {
             return
+        }
+        if GuestRequestContext.isCancelled {
+            throw GuestAPIError.operationFailed("screen.unlock stopped because the client disconnected")
         }
         _ = try pressKey("return")
     }
@@ -224,7 +254,7 @@ enum GuestScreenUnlock {
             if now.locked || now.screenOff {
                 return now
             }
-            if DispatchTime.now() >= deadline {
+            if GuestRequestContext.isCancelled || DispatchTime.now() >= deadline {
                 return now
             }
             if springBoardStarted() {
@@ -253,7 +283,7 @@ enum GuestScreenUnlock {
             if condition(state()) {
                 return true
             }
-            guard DispatchTime.now() < deadline else { return false }
+            guard !GuestRequestContext.isCancelled, DispatchTime.now() < deadline else { return false }
             Thread.sleep(forTimeInterval: pollInterval)
         }
     }

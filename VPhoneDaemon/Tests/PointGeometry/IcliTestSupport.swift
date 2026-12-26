@@ -70,7 +70,7 @@ public func touchSequence(_ events: [TouchEvent], normalized: Bool) throws -> [S
 private func unscoped() -> [String: Any] { precondition(!icli_interface_geometry_current(nil)); return [:] }
 public func pressButton(_ name: String) throws -> [String: Any] { unscoped() }
 public func pressKey(_ name: String) throws -> [String: Any] { unscoped() }
-public func typeText(_ text: String, delayMS: Double) throws -> [String: Any] { unscoped() }
+public func typeText(_ text: String, delayMS: Double = 30, stopped: () -> Bool = { false }) throws -> [String: Any] { unscoped() }
 public func pasteText(_ text: String) throws -> [String: Any] { unscoped() }
 func requirePointInput() throws {}
 /// The app's accessibility query: like icli's, it calls an element visible by the geometry in use.

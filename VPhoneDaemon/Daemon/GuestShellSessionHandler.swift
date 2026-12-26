@@ -64,13 +64,19 @@ final class GuestShellSessionHandler: ChannelInboundHandler, @unchecked Sendable
         var rows: Int32
     }
 
-    /// Whether the reader thread saw a failed write and should stop. A class
-    /// so the event loop can report it without the reader sharing a variable.
+    /// Whether the reader thread saw a failed or timed-out write and should stop.
     private final class Delivery: @unchecked Sendable {
-        var active = true
+        private let lock = NSLock()
+        private var isActive = true
+
+        var active: Bool {
+            get { lock.withLock { isActive } }
+            set { lock.withLock { isActive = newValue } }
+        }
     }
 
     private let request: Request
+    private let forwardTimeout: TimeInterval
     private let terminalWrites = DispatchQueue(label: "vphoned.session.terminal", qos: .userInitiated)
     /// Guards the terminal and the session's pid for as long as either is
     /// used: a descriptor and a pid are both reused once released, and a
@@ -81,8 +87,9 @@ final class GuestShellSessionHandler: ChannelInboundHandler, @unchecked Sendable
     private var ended = false
     private var closing = false
 
-    init(request: Request) {
+    init(request: Request, forwardTimeout: TimeInterval = 30) {
         self.request = request
+        self.forwardTimeout = forwardTimeout
     }
 
     // MARK: - Requests
@@ -228,9 +235,16 @@ final class GuestShellSessionHandler: ChannelInboundHandler, @unchecked Sendable
                     delivered.signal()
                 }
         }
-        // The wait is what applies the backpressure; the timeout only keeps a
-        // wedged event loop from holding this thread for good.
-        _ = delivered.wait(timeout: .now() + 30)
+        // The wait is what applies the backpressure; if the write stalls past
+        // the deadline, drop the client so this session does not keep queuing
+        // terminal output or hold an interactive slot forever.
+        if delivered.wait(timeout: .now() + forwardTimeout) == .timedOut {
+            delivery.active = false
+            channel.eventLoop.execute {
+                channel.close(promise: nil)
+            }
+            return false
+        }
         return delivery.active
     }
 

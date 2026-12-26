@@ -8,21 +8,23 @@ extension GuestAPI {
     // MARK: - Restore
 
     static func restoreSystemApps(_ ids: [String], respring restart: Bool) throws -> [String: Any] {
-        let results = ids.map(restoreSystemApp)
-        let changed = results.filter { $0["restored"] as? Bool == true }.count
-        let failed = results.filter { $0["status"] as? String == "failed" }.count
-        var result: [String: Any] = [
-            "results": results,
-            "restored": changed,
-            "failed": failed,
-            "respring": restart && changed > 0 ? respringResult() : NSNull(),
-        ]
-        guard failed == 0 else {
-            result["error"] = "restore_incomplete"
-            result["message"] = "\(failed) of \(ids.count) apps were not restored; see results"
-            throw IcliError.commandFailed(result)
+        try systemAppsLock.withLock {
+            let results = ids.map(restoreSystemApp)
+            let changed = results.filter { $0["restored"] as? Bool == true }.count
+            let failed = results.filter { $0["status"] as? String == "failed" }.count
+            var result: [String: Any] = [
+                "results": results,
+                "restored": changed,
+                "failed": failed,
+                "respring": restart && changed > 0 ? respringResult() : NSNull(),
+            ]
+            guard failed == 0 else {
+                result["error"] = "restore_incomplete"
+                result["message"] = "\(failed) of \(ids.count) apps were not restored; see results"
+                throw IcliError.commandFailed(result)
+            }
+            return result
         }
-        return result
     }
 
     /// Moves the backup container back to its original UUID path and
@@ -116,10 +118,7 @@ extension GuestAPI {
             throw GuestAPIError.operationFailed("Could not move \(source) back: \(String(cString: strerror(code)))")
         }
         let files = FileManager.default
-        let staging = destination + ".partial"
-        if pathExists(staging) {
-            try files.removeItem(atPath: staging)
-        }
+        let staging = destination + ".partial-" + UUID().uuidString
         if let failure = preservingCopy(source, to: staging) {
             try? files.removeItem(atPath: staging)
             throw GuestAPIError.operationFailed("Could not copy \(source) back across volumes: \(failure)")
