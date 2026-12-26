@@ -11,9 +11,11 @@
 // creating a secure indicator light manager for hardware the VM does not have
 // ("Failed to create SILManager"), SpringBoard raises on its camera indicator
 // layer, and the guest reboots in a loop. This answers MGGetProductType alone,
-// with the iPhone's type, in the processes SystemHook loads it into. The
-// product-id, MGIsDeviceOfType and every other MobileGestalt answer stay the
-// VM's.
+// with the iPhone's type, in the processes SystemHook loads it into: apps,
+// SpringBoard and backboardd. The product-id, MGIsDeviceOfType and every other
+// MobileGestalt answer stay the VM's, and with them the secure indicator stays
+// off: backboardd and SpringBoard measured stable with this type, also with the
+// camera running.
 //
 // The type is the iPhone's, read from VPhoneProductTypeConfig.h's file, which
 // cfw install writes from MobileGestalt's own table. Without the file nothing

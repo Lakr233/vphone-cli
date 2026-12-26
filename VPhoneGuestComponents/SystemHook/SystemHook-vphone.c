@@ -335,6 +335,9 @@ __attribute__((constructor)) static void vpLogProcess(void) {
         return;
     }
     if (vpIsMotionDaemon(path)) {
+        // Before anything in backboardd asks MobileGestalt; see
+        // ProductType/libvphoneproducttype.c.
+        vpLoadLibrary("product-type", VP_PRODUCT_TYPE);
         vpLoadLibrary("gyroscope-hook", VP_GYROSCOPE_HOOK);
         vpLoadLibrary("accelerometer-hook", VP_ACCELEROMETER_HOOK);
         vpLoadLibrary("hinge-hook", VP_HINGE_HOOK);
@@ -360,6 +363,7 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     int isSpringBoard = vpIsSpringBoard(path);
     int isPreferences = vpIsPreferences(path);
     if (isSpringBoard) {
+        vpLoadLibrary("product-type", VP_PRODUCT_TYPE);
         vpLoadLibrary("haptics-fix", VP_HAPTICS_FIX);
         vpLoadLibrary("cellular-status", VP_CELLULAR_HOOK);
         vpLoadLibrary("accelerometer-hook", VP_ACCELEROMETER_HOOK);
@@ -385,8 +389,9 @@ __attribute__((constructor)) static void vpLogProcess(void) {
         vpLoadLibrary("memory-warning", VP_MEMORY_WARNING);
     if (vpIsAppPath(path) && vpAttitudeAllowsProcess(path))
         vpLoadLibrary("attitude-hook", VP_ATTITUDE_HOOK);
-    // Apps lay themselves out by the product type; system UI services, which
-    // attitude simulation leaves out too, keep the VM's.
+    // Apps lay themselves out by the product type, as SpringBoard and
+    // backboardd above do; the other system UI services, which attitude
+    // simulation leaves out too, keep the VM's.
     if (vpIsAppPath(path) && vpAttitudeAllowsProcess(path))
         vpLoadLibrary("product-type", VP_PRODUCT_TYPE);
     if (vpIsAppPath(path) && strstr(path, "/Bundle/Application/") && !strstr(path, ".appex/"))

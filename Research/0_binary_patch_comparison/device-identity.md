@@ -7,8 +7,8 @@
 `system-apps-cfw-product_type` in Guest System, for iPhone guests that do not
 fold, installs `/usr/lib/libvphoneproducttype.dylib` and
 `/usr/lib/libvphoneproducttype.plist`. SystemHook loads the dylib into apps
-outside system UI services, where it detours `MGGetProductType` with
-MISFixDetour to answer the plist's type. No system executable, kernel or DSC
+outside system UI services and into SpringBoard and backboardd, where it
+detours `MGGetProductType` with MISFixDetour to answer the plist's type. No system executable, kernel or DSC
 byte changes, and the device tree keeps the VM's product-id.
 
 `cfw install` reads the iPhone's product-id from the board tree in
@@ -21,7 +21,7 @@ is refused, and the patch is recorded as failed.
 
 | Guest | Board product-id | Type in the table | Before | After |
 | --- | --- | --- | --- | --- |
-| iPhone17,3, iOS 26.6.2 23G90 | D47AP `1c2775a0…` (record 55) | `0x32bfe8d5` | `0xe474c033`, the VM's (record 485) | `0x32bfe8d5` in apps |
+| iPhone17,3, iOS 26.6.2 23G90 | D47AP `1c2775a0…` (record 55) | `0x32bfe8d5` | `0xe474c033`, the VM's (record 485) | `0x32bfe8d5` in apps, SpringBoard and backboardd |
 
 Presenting D47AP's product-id in the device tree instead, as the Duo does,
 boot-looped the guest on backboardd's secure indicator. Evidence:

@@ -81,9 +81,9 @@ shared cache (the table `preboot-exp-visionos_virtual_product` reads). The
 product-id, `MGIsDeviceOfType`, the virtual flag and every other answer stay the
 VM's.
 
-SystemHook loads the dylib into the apps attitude simulation serves: `.app`
-executables outside `/System/Library/` that are not SpringBoard. backboardd and
-SpringBoard keep the VM's type, so the secure indicator stays off.
+SystemHook loads the dylib into the apps attitude simulation serves (`.app`
+executables outside `/System/Library/` that are not SpringBoard), and into
+SpringBoard and backboardd; see the next section for the last two.
 
 Checked on the 26.6.2 guest, first with the dylib, its plist and the new
 SystemHook copied into `/usr/lib`, then after `cfw update-environment` from a
@@ -103,8 +103,27 @@ bundle with this patch had written them (`apps are told product type
   report. App Store showed "Cannot Connect" both with the plist and with it
   moved away.
 
+## SpringBoard and backboardd (2026-12-25)
+
+Whether they could take the type depended on whether the secure indicator path
+follows `MGGetProductType`. One boot with a SystemHook that also loads the
+dylib into both:
+
+- `libmisfix.log` has `detour: MGGetProductType … in libMobileGestalt.dylib`
+  and `product type: MGGetProductType answers 0x32bfe8d5` for SpringBoard and
+  backboardd, at the same address as in the apps of that boot.
+- No crash report and no `critical process crashes` over the boot, also with
+  Camera open and its capture session started.
+- The home screen and Control Center looked the same as with the VM's type.
+
+So the indicator path follows the product-id or another MobileGestalt answer,
+which stay the VM's, and both processes take the iPhone's type.
+
+Camera rotated its onboarding sheets and zoom labels a quarter turn in that boot
+and also after rebooting with the hook out of SpringBoard and backboardd:
+the accelerometer provider holds a 90° pose (`display.rotation` reports the
+interface at 0° and the accelerometer at 90°), which Camera follows.
+
 ## Open
 
-- SpringBoard and backboardd: whether the secure indicator path follows
-  `MGGetProductType` decides whether they can take the type too.
 - iPad guests keep the VM's product-id as well and were not checked.

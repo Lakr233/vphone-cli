@@ -1194,14 +1194,15 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "iPhone product type for apps",
                 summary: """
                 Installs libvphoneproducttype.dylib, loaded by SystemHook into apps outside system UI \
-                services such as SpringBoard, and answers MobileGestalt's MGGetProductType there with \
+                services and into SpringBoard and backboardd, and answers MobileGestalt's MGGetProductType there with \
                 the type its product table gives the iPhone's own product-id, from the board's device \
                 tree. The guest's tree keeps the VM's product-id, whose type the UI frameworks do not \
                 know, so apps took their smallest layouts: the Phone keypad had 67-point keys with no \
                 gaps. Presenting the iPhone's product-id in the tree instead turns on its hardware \
-                paths, and backboardd aborts on the secure indicator the VM does not have. The \
-                product-id, MGIsDeviceOfType and every other answer stay the VM's. iPhone guests that \
-                do not fold; removing the library reverts it on app relaunch.
+                paths, and backboardd aborts on the secure indicator the VM does not have; that path \
+                does not follow MGGetProductType. The product-id, MGIsDeviceOfType and every other \
+                answer stay the VM's. iPhone guests that do not fold; removing the library reverts it \
+                on app relaunch, and for SpringBoard and backboardd after a reboot.
                 """,
                 target: .guestFile(path: "/usr/lib/libvphoneproducttype.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),

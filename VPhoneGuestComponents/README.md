@@ -155,8 +155,8 @@ per-session relative altitude. On iOS 27.2 with PV3, phyphox received
 updates from all three panels at launch and during recording. See
 `Research/Guest/virtual_attitude.md` for the manual checks.
 `system-apps-cfw-product_type` installs `libvphoneproducttype.dylib`, loaded by
-SystemHook into the same apps as the attitude hook, and
-`/usr/lib/libvphoneproducttype.plist` beside it. In those apps it detours
+SystemHook into the same apps as the attitude hook and into SpringBoard and
+backboardd, and `/usr/lib/libvphoneproducttype.plist` beside it. There it detours
 MobileGestalt's `MGGetProductType` with MISFixDetour to answer the type
 `cfw install` read from MobileGestalt's own product table for the iPhone's
 product-id. The guest's device tree keeps the VM's product-id, whose type the UI
