@@ -482,10 +482,12 @@ again:
     }
     pthread_mutex_unlock(&e->lock);
 
+    bool submitted = !TAILQ_EMPTY(&ops);
     while ((op = TAILQ_FIRST(&ops))) {
         TAILQ_REMOVE(&ops, op, link);
         e->be->submit(e->be, op);
     }
+    if (submitted && e->be->kick) e->be->kick(e->be);
     finish_reqs(e, &flushed, 0);
     if (admit) {
         blkio_admit_run(e);

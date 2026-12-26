@@ -74,7 +74,7 @@ static void sync_cb(vphone_blkio_req_t *req, int status) {
     pthread_mutex_unlock(&s->lock);
 }
 
-static struct sync *start(vphone_blkio_t *e, uint8_t op, uint8_t flags, uint64_t off, void *buf, uint64_t len) {
+static struct sync *start_no_kick(vphone_blkio_t *e, uint8_t op, uint8_t flags, uint64_t off, void *buf, uint64_t len) {
     struct sync *s = calloc(1, sizeof(*s));
     pthread_mutex_init(&s->lock, NULL);
     pthread_cond_init(&s->cond, NULL);
@@ -82,6 +82,11 @@ static struct sync *start(vphone_blkio_t *e, uint8_t op, uint8_t flags, uint64_t
     s->req = (vphone_blkio_req_t){ .op = op, .flags = flags, .offset = off, .length = len, .iov = &s->iov,
                                    .iovcnt = buf ? 1U : 0U, .done = sync_cb, .user = s };
     vphone_blkio_submit(e, &s->req);
+    return s;
+}
+
+static struct sync *start(vphone_blkio_t *e, uint8_t op, uint8_t flags, uint64_t off, void *buf, uint64_t len) {
+    struct sync *s = start_no_kick(e, op, flags, off, buf, len);
     vphone_blkio_kick(e);
     return s;
 }
@@ -1932,6 +1937,61 @@ static void test_trace_and_injection(void) {
     CHECK(vphone_blktrace_summarize(trace) == 0, "summary");
 }
 
+static void test_kick_batches_requests(void) {
+    fake_store_t st;
+    fake_store_init(&st, 16U << 20);
+    pattern(st.vol, 0, 16U << 20, 77U);
+    memcpy(st.stable, st.vol, 16U << 20);
+    fake_server_t *s = fake_server_start(&st, tmp_path("batch.sock"), FAKE_FLAGS_ALL, 0U);
+    vphone_blkio_options_t o = { .nbd_connections = 1U, .no_memory_cache = true };
+    vphone_blkio_t *e = open_engine(s->url, &o);
+
+    /* 32 non-adjacent 4 KiB reads submitted before a single kick must leave in one writev(). */
+    enum { N = 32 };
+    static uint8_t rbufs[N][4096], wbufs[8][4096];
+    struct sync *rs[N], *ws[8];
+    atomic_store(&s->recv_calls, 0U);
+    atomic_store(&s->max_recv_bytes, 0U);
+    for (uint32_t i = 0; i < N; i++) {
+        uint64_t off = (uint64_t)i * 2ULL * BLKIO_CHUNK_SIZE; /* Separate 64 KiB chunks so read_op_locked keeps N ops */
+        rs[i] = start_no_kick(e, VPHONE_BLKIO_READ, 0U, off, rbufs[i], sizeof(rbufs[i]));
+    }
+    CHECK(atomic_load(&s->recv_calls) == 0U, "requests sent before kick");
+    vphone_blkio_kick(e);
+    for (uint32_t i = 0; i < N; i++) {
+        uint64_t off = (uint64_t)i * 2ULL * BLKIO_CHUNK_SIZE;
+        CHECK(finish(rs[i]) == 0, "read %u", i);
+        CHECK(has_pattern(rbufs[i], off, sizeof(rbufs[i]), 77U), "read %u data", i);
+    }
+    uint32_t rcalls = atomic_load(&s->recv_calls), max_b = atomic_load(&s->max_recv_bytes);
+    CHECK(max_b >= 16U * 28U && rcalls <= 4U, "expected coalesced recvs for %uB, got %u calls (max %uB)",
+          N * 28U, rcalls, max_b);
+
+    /* Non-adjacent writes + flush submitted together also coalesce on the sender thread. */
+    atomic_store(&s->recv_calls, 0U);
+    atomic_store(&s->max_recv_bytes, 0U);
+    for (uint32_t i = 0; i < 8U; i++) {
+        uint64_t off = ((uint64_t)i * 2ULL + 1ULL) * BLKIO_CHUNK_SIZE;
+        pattern(wbufs[i], off, sizeof(wbufs[i]), 91U + i);
+        ws[i] = start_no_kick(e, VPHONE_BLKIO_WRITE, 0U, off, wbufs[i], sizeof(wbufs[i]));
+    }
+    struct sync *fl = start_no_kick(e, VPHONE_BLKIO_FLUSH, 0U, 0ULL, NULL, 0U);
+    vphone_blkio_kick(e);
+    for (uint32_t i = 0; i < 8U; i++) CHECK(finish(ws[i]) == 0, "write %u", i);
+    CHECK(finish(fl) == 0, "flush");
+    for (uint32_t i = 0; i < 8U; i++) {
+        uint64_t off = ((uint64_t)i * 2ULL + 1ULL) * BLKIO_CHUNK_SIZE;
+        CHECK(has_pattern(st.stable + off, off, sizeof(wbufs[i]), 91U + i), "stable write %u", i);
+    }
+    CHECK(atomic_load(&s->max_recv_bytes) >= 6U * (28U + 4096U), "writes were not coalesced (max %uB)",
+          atomic_load(&s->max_recv_bytes));
+
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    fake_server_stop(s);
+    (void)unlink(tmp_path("batch.sock"));
+    fake_store_free(&st);
+}
+
 static void test_options(void) {
     vphone_blkio_options_t o = { 0 };
     CHECK(vphone_blkio_parse_option(&o, "--disk", "x") == 0, "--disk is not ours");
@@ -2032,7 +2092,7 @@ static const struct { const char *name; void (*fn)(void); } k_tests[] = {
     T(storage_cache_after_failure), T(storage_error_timeout), T(storage_error_recovers), T(storage_refuses_trims),
     T(storage_error_at_close), T(storage_stall_moves_on), T(storage_stall_timeout), T(storage_slow_servers), T(stall_one_endpoint),
     T(storage_flush_cover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
-    T(read_ahead), T(boot_set), T(trace_and_injection), T(qemu_nbd),
+    T(read_ahead), T(boot_set), T(trace_and_injection), T(kick_batches_requests), T(qemu_nbd),
 };
 
 int main(int argc, char **argv) {

@@ -59,6 +59,8 @@ typedef struct blkio_backend blkio_backend_t;
 struct blkio_backend {
     /* Never blocks for long. An operation of an old session completes with BLKIO_RETRY. */
     void     (*submit)(blkio_backend_t *be, blkio_op_t *op);
+    /* Flushes operations queued by submit(). May be NULL. */
+    void     (*kick)(blkio_backend_t *be);
     void     (*start)(blkio_backend_t *be, const blkio_events_t *ev);
     /* The engine is closing: an endless outage must end in failed() from now on. */
     void     (*closing)(blkio_backend_t *be);

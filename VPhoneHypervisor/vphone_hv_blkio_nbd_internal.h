@@ -28,6 +28,9 @@ enum {
 #define NBD_MAX_CONNS      8U
 #define NBD_MAX_EPS        4U
 #define NBD_SLOTS          256U
+#define NBD_TX_BATCH       64U
+#define NBD_TX_MAX_IOV     128U
+#define NBD_TX_COAL_BYTES  (512U * 1024U)
 #define NBD_RX_BUF         (256U * 1024U)
 #define NBD_NAME_MAX       1024U
 #define NBD_SOCKBUF        (4 * 1024 * 1024)
@@ -50,28 +53,35 @@ struct nbd_info {
 struct nbd_slot {
     blkio_op_t *op;
     uint32_t    serial;
-    bool        sent; /* Every byte of the request was handed to the kernel */
+    bool        sending; /* Part of the active writev() batch */
+    bool        sent;    /* Every byte of the request was handed to the kernel */
+};
+
+struct nbd_tx_item {
+    uint16_t slot;
+    size_t   end_off;
 };
 
 struct nbd;
 struct nbd_conn {
-    struct nbd     *n;
-    int             fd, wake[2];
-    pthread_t       rx, tx;
-    pthread_cond_t  cond;
-    struct nbd_slot slots[NBD_SLOTS];
-    uint16_t        free_slots[NBD_SLOTS];
-    uint32_t        nfree, serial;
-    blkio_op_list_t queue[2]; /* [0]: requests without payload, [1]: writes */
-    blkio_op_t     *cur;      /* Being sent */
-    uint32_t        cur_slot;
-    uint8_t         hdr[28];
-    size_t          cur_sent;
-    bool            tx_busy, tx_stalled;
-    uint32_t        outstanding;
-    uint64_t        busy_since, last_reply;
-    uint8_t        *rxbuf;
-    uint32_t        rx_head, rx_tail;
+    struct nbd         *n;
+    int                 fd, wake[2];
+    pthread_t           rx, tx;
+    pthread_cond_t      cond;
+    struct nbd_slot     slots[NBD_SLOTS];
+    uint16_t            free_slots[NBD_SLOTS];
+    uint32_t            nfree, serial;
+    blkio_op_list_t     queue[2]; /* [0]: requests without payload, [1]: writes */
+    uint8_t             tx_hdrs[NBD_TX_BATCH][28];
+    struct iovec        tx_iov[NBD_TX_MAX_IOV];
+    struct nbd_tx_item  tx_items[NBD_TX_BATCH];
+    uint32_t            tx_nitems, tx_done_items, tx_niov, tx_iov_idx, rx_waiting;
+    size_t              tx_sent, tx_total;
+    bool                tx_busy, tx_stalled;
+    uint32_t            outstanding;
+    uint64_t            busy_since, last_reply;
+    uint8_t            *rxbuf;
+    uint32_t            rx_head, rx_tail;
 };
 
 struct nbd {
@@ -89,7 +99,7 @@ struct nbd {
     int             fault_err;
     uint32_t        fault_sessions, stalls, trim_refusals;
     uint16_t        need_flags;
-    uint32_t        want_conns;
+    uint32_t        want_conns, kick_mask;
     struct nbd_ep   eps[NBD_MAX_EPS];
     uint32_t        neps, cur_ep;
     struct nbd_conn conns[NBD_MAX_CONNS];
