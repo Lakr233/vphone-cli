@@ -70,6 +70,7 @@ public enum FirmwareGuestSystemPatchSet {
     public static let foldDisplay = "system-springboard-cfw-fold_display"
     public static let memoryWarning = "system-apps-cfw-memory_warning"
     public static let attitude = "system-apps-cfw-attitude"
+    public static let productType = "system-apps-cfw-product_type"
     public static let cellular = "system-apps-cfw-cellular"
     public static let followUpGroups = "system-preferences-cfw-followup_groups"
     public static let signInSheets = "system-apps-cfw-signin_sheets"
@@ -1189,6 +1190,24 @@ public enum FirmwareGuestSystemPatchSet {
             ),
 
             VPhonePatchDeclaration(
+                identifier: productType,
+                title: "iPhone product type for apps",
+                summary: """
+                Installs libvphoneproducttype.dylib, loaded by SystemHook into apps outside system UI \
+                services such as SpringBoard, and answers MobileGestalt's MGGetProductType there with \
+                the type its product table gives the iPhone's own product-id, from the board's device \
+                tree. The guest's tree keeps the VM's product-id, whose type the UI frameworks do not \
+                know, so apps took their smallest layouts: the Phone keypad had 67-point keys with no \
+                gaps. Presenting the iPhone's product-id in the tree instead turns on its hardware \
+                paths, and backboardd aborts on the secure indicator the VM does not have. The \
+                product-id, MGIsDeviceOfType and every other answer stay the VM's. iPhone guests that \
+                do not fold; removing the library reverts it on app relaunch.
+                """,
+                target: .guestFile(path: "/usr/lib/libvphoneproducttype.dylib"),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
+            ),
+
+            VPhonePatchDeclaration(
                 identifier: attitude,
                 title: "Device attitude simulation",
                 summary: "Installs libvphoneattitude.dylib, loaded by SystemHook into apps outside system UI services such as SpringBoard. Supplies a stationary Core Motion pose configured through vphoned, with polling and callback updates in all four attitude reference frames. The motion panels control linear acceleration, angular velocity and the reference magnetic field for raw and fused samples. Disabling motion simulation restores native motion. CMAltimeter supplies barometric pressure and relative altitude from the first sample of each simulated subscription. Removing the library reverts the hook on app relaunch.",
@@ -1524,6 +1543,9 @@ public enum FirmwareGuestSystemPatchSet {
     /// iPad VM patched before `fw patch` copied the board's node.
     public static let homePodTopCap = "system-homepod-exp-top_cap"
     public static let homePodDisplayPath = "/usr/share/vphone/HomePodDisplay.plist"
+    /// The type libvphoneproducttype answers MGGetProductType with, beside the
+    /// dylib so a sandboxed app can read it.
+    public static let productTypeConfigPath = "/usr/lib/libvphoneproducttype.plist"
     public static let homePodSetupBypass = "system-homepod-exp-setup_bypass"
     public static let homePodSetupPath = "/usr/share/vphone/HomePodSetup.plist"
     public static let homePodAirPlayVM = "system-homepod-exp-airplay_vm"

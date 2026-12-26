@@ -163,6 +163,7 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 /bin/cp "$guest_products/attitude/libvphoneattitude.dylib" "$guest/libvphoneattitude.dylib"
 /bin/cp "$guest_products/cellular/libvphonecellular.dylib" "$guest/libvphonecellular.dylib"
 /bin/cp "$guest_products/memorywarning/libvphonememorywarning.dylib" "$guest/libvphonememorywarning.dylib"
+/bin/cp "$guest_products/producttype/libvphoneproducttype.dylib" "$guest/libvphoneproducttype.dylib"
 /bin/cp "$guest_products/cryptexstaging/libvphonecryptexstaging.dylib" "$guest/libvphonecryptexstaging.dylib"
 /bin/cp "$guest_products/homepodpersona/libvphoneinstallpersona.dylib" "$guest/libvphoneinstallpersona.dylib"
 /bin/cp "$guest_products/visionosipc/libvphonevisionosipc.dylib" "$guest/libvphonevisionosipc.dylib"
