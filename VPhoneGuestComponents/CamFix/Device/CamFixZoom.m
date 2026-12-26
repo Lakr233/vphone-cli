@@ -96,17 +96,6 @@ static void cfx_zoom_apply_original(id device, double logical) {
       device, NSSelectorFromString(@"_setVideoZoomFactor:"), cfx_zoom_clamp_internal(logical));
 }
 
-static void cfx_zoom_post_ramping_kvo(id device, BOOL before, BOOL after) {
-  if (!device) return;
-  // Best effort; KVO clients observe the public rampingVideoZoom property.
-  @try {
-    if (before) [device willChangeValueForKey:@"rampingVideoZoom"];
-    if (after) [device didChangeValueForKey:@"rampingVideoZoom"];
-  } @catch (NSException *e) {
-    (void)e;
-  }
-}
-
 // Runs on the main queue. Schedules its own next tick until duration ends or
 // a newer set/ramp/cancel bumps the per-camera generation.
 static void cfx_zoom_ramp_step(id device, int cam, uint64_t generation) {
@@ -129,7 +118,6 @@ static void cfx_zoom_ramp_step(id device, int cam, uint64_t generation) {
 
   if (progress >= 1.0) {
     if (atomic_exchange_explicit(&cfx_ramp_active[cam], 0, memory_order_relaxed)) {
-      cfx_zoom_post_ramping_kvo(device, NO, YES);
       cfxlog(@"[zoom] cam=%d ramp finished at %.3f", cam, value);
     }
     return;
@@ -164,7 +152,6 @@ static void cfx_zoom_start_ramp_on_main(id device, int cam, double target, doubl
   cfx_ramp_started[cam] = CFAbsoluteTimeGetCurrent();
   cfx_ramp_duration[cam] = duration;
   atomic_store_explicit(&cfx_ramp_active[cam], 1, memory_order_relaxed);
-  cfx_zoom_post_ramping_kvo(device, YES, NO);
   cfxlog(@"[zoom] cam=%d ramp %.3f -> %.3f rate=%.3f duration=%.3f gen=%llu",
          cam, from, target, rate, cfx_ramp_duration[cam],
          (unsigned long long)generation);
@@ -202,8 +189,8 @@ static void cfx_set_zoom_private_hook(id self, SEL _cmd, double factor) {
   cfx_zoom_store(cam, factor, "set-private");
 }
 
-static void cfx_ramp_zoom_hook(id self, SEL _cmd, double factor, double rate) {
-  typedef void (*RampFn)(id, SEL, double, double);
+static void cfx_ramp_zoom_hook(id self, SEL _cmd, double factor, float rate) {
+  typedef void (*RampFn)(id, SEL, double, float);
   int cam = cfx_zoom_camera_index(self);
   if (cam < 0) {
     if (cfx_orig_ramp_zoom) ((RampFn)cfx_orig_ramp_zoom)(self, _cmd, factor, rate);
@@ -211,7 +198,7 @@ static void cfx_ramp_zoom_hook(id self, SEL _cmd, double factor, double rate) {
   }
   __strong id device = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    cfx_zoom_start_ramp_on_main(device, cam, factor, rate, 0.0);
+    cfx_zoom_start_ramp_on_main(device, cam, factor, (double)rate, 0.0);
   });
 }
 
@@ -240,7 +227,6 @@ static void cfx_cancel_zoom_ramp_hook(id self, SEL _cmd) {
     atomic_fetch_add_explicit(&cfx_ramp_generation[cam], 1, memory_order_acq_rel);
     if (atomic_exchange_explicit(&cfx_ramp_active[cam], 0, memory_order_relaxed)) {
       cfxlog(@"[zoom] cam=%d ramp cancelled at %.3f", cam, cfx_device_zoom_for_camera(cam));
-      cfx_zoom_post_ramping_kvo(self, NO, YES);
     }
   }
   if (cfx_orig_cancel_ramp) {
