@@ -64,7 +64,7 @@ struct fake_server {
     void           *hold_ctx;
     _Atomic bool    hold_trims; /* Trims are neither carried out nor answered while this is set */
     _Atomic bool    stop, paused;
-    _Atomic uint32_t accepted;
+    _Atomic uint32_t accepted, recv_calls, max_recv_bytes;
     pthread_t       thread;
     pthread_mutex_t lock;
     pthread_cond_t  cond;

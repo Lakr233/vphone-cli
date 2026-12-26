@@ -40,56 +40,75 @@ static void session_break_locked(struct nbd *n, const char *why) {
     pthread_cond_broadcast(&n->mgr_cond);
 }
 
-static bool tx_pick_locked(struct nbd_conn *c) {
-    if (c->cur) return true;
-    blkio_op_t *op = TAILQ_FIRST(&c->queue[0]);
-    uint32_t q = op ? 0U : 1U;
-    if (!op) op = TAILQ_FIRST(&c->queue[1]);
-    if (!op || c->nfree == 0U) return false;
-    TAILQ_REMOVE(&c->queue[q], op, link);
-    uint32_t s = c->free_slots[--c->nfree];
-    c->slots[s] = (struct nbd_slot){ .op = op, .serial = ++c->serial };
+static bool tx_has_work_locked(const struct nbd_conn *c) {
+    return c->tx_done_items < c->tx_nitems ||
+           (c->nfree > 0U && (TAILQ_FIRST(&c->queue[0]) || TAILQ_FIRST(&c->queue[1])));
+}
+
+/* Packs up to NBD_TX_BATCH queued requests into one contiguous header slab + scatter-gather vector
+ * so that requests submitted together go out in a single writev() call. */
+static bool tx_pick_locked(struct nbd_conn *c, bool allow_writes) {
+    if (c->tx_done_items < c->tx_nitems) return true;
+    c->tx_nitems = c->tx_done_items = c->tx_niov = c->tx_iov_idx = 0U;
+    c->tx_sent = c->tx_total = 0U;
     static const uint8_t k_cmd[] = {
         [VPHONE_BLKIO_READ] = NBD_CMD_READ, [VPHONE_BLKIO_WRITE] = NBD_CMD_WRITE,
         [VPHONE_BLKIO_FLUSH] = NBD_CMD_FLUSH, [VPHONE_BLKIO_TRIM] = NBD_CMD_TRIM,
         [VPHONE_BLKIO_WRITE_ZEROES] = NBD_CMD_WRITE_ZEROES,
     };
-    blkio_nbd_put32(c->hdr, NBD_REQUEST_MAGIC);
-    blkio_nbd_put16(c->hdr + 4, op->fua ? NBD_CMD_FLAG_FUA : 0);
-    blkio_nbd_put16(c->hdr + 6, k_cmd[op->kind]);
-    blkio_nbd_put64(c->hdr + 8, ((uint64_t)c->slots[s].serial << 32) | s);
-    blkio_nbd_put64(c->hdr + 16, op->kind == VPHONE_BLKIO_FLUSH ? 0ULL : op->offset);
-    blkio_nbd_put32(c->hdr + 24, op->kind == VPHONE_BLKIO_FLUSH ? 0U : op->length);
-    c->cur = op;
-    c->cur_slot = s;
-    c->cur_sent = 0;
-    return true;
+    while (c->tx_nitems < NBD_TX_BATCH && c->nfree > 0U) {
+        blkio_op_t *op = TAILQ_FIRST(&c->queue[0]);
+        uint32_t q = 0U;
+        if (!op && allow_writes) {
+            op = TAILQ_FIRST(&c->queue[1]);
+            q = 1U;
+        }
+        if (!op) break;
+        bool is_write = op->kind == VPHONE_BLKIO_WRITE;
+        uint32_t need_iov = 1U + (is_write ? op->iovcnt : 0U);
+        if (c->tx_nitems > 0U &&
+            (c->tx_niov + need_iov > NBD_TX_MAX_IOV || (is_write && c->tx_total >= NBD_TX_COAL_BYTES))) {
+            break;
+        }
+        TAILQ_REMOVE(&c->queue[q], op, link);
+        uint32_t s = c->free_slots[--c->nfree];
+        c->slots[s] = (struct nbd_slot){ .op = op, .serial = ++c->serial, .sending = true };
+        uint8_t *hdr = c->tx_hdrs[c->tx_nitems];
+        blkio_nbd_put32(hdr, NBD_REQUEST_MAGIC);
+        blkio_nbd_put16(hdr + 4, op->fua ? NBD_CMD_FLAG_FUA : 0);
+        blkio_nbd_put16(hdr + 6, k_cmd[op->kind]);
+        blkio_nbd_put64(hdr + 8, ((uint64_t)c->slots[s].serial << 32) | s);
+        blkio_nbd_put64(hdr + 16, op->kind == VPHONE_BLKIO_FLUSH ? 0ULL : op->offset);
+        blkio_nbd_put32(hdr + 24, op->kind == VPHONE_BLKIO_FLUSH ? 0U : op->length);
+        if (c->tx_niov > 0U &&
+            (uint8_t *)c->tx_iov[c->tx_niov - 1U].iov_base + c->tx_iov[c->tx_niov - 1U].iov_len == hdr) {
+            c->tx_iov[c->tx_niov - 1U].iov_len += 28U;
+        } else {
+            c->tx_iov[c->tx_niov++] = (struct iovec){ hdr, 28U };
+        }
+        c->tx_total += 28U;
+        if (is_write) {
+            for (uint32_t i = 0; i < op->iovcnt; i++) {
+                c->tx_iov[c->tx_niov++] = op->iov[i];
+                c->tx_total += op->iov[i].iov_len;
+            }
+        }
+        c->tx_items[c->tx_nitems++] = (struct nbd_tx_item){ .slot = (uint16_t)s, .end_off = c->tx_total };
+    }
+    return c->tx_nitems > 0U;
 }
 
 /* Sends queued requests. Only one thread at a time owns the socket's send side (tx_busy). A thread
- * that may not block leaves the rest to the connection's sender thread. */
+ * that may not block sends header-only batches inline and leaves the rest to the sender thread. */
 static void tx_run_locked(struct nbd_conn *c, bool may_block) {
     struct nbd *n = c->n;
     if (c->tx_busy) return;
     c->tx_busy = true;
-    while (!n->broken && tx_pick_locked(c)) {
-        blkio_op_t *op = c->cur;
-        struct iovec v[BLKIO_OP_PARTS + 1U];
-        uint32_t nv = 0;
-        size_t skip = c->cur_sent, total = sizeof(c->hdr);
-        if (skip < sizeof(c->hdr)) v[nv++] = (struct iovec){ c->hdr + skip, sizeof(c->hdr) - skip };
-        skip = skip > sizeof(c->hdr) ? skip - sizeof(c->hdr) : 0U;
-        if (op->kind == VPHONE_BLKIO_WRITE) {
-            total += op->length;
-            for (uint32_t i = 0; i < op->iovcnt; i++) {
-                size_t l = op->iov[i].iov_len;
-                if (skip >= l) { skip -= l; continue; }
-                v[nv++] = (struct iovec){ (uint8_t *)op->iov[i].iov_base + skip, l - skip };
-                skip = 0;
-            }
-        }
+    while (!n->broken && tx_pick_locked(c, may_block)) {
+        struct iovec *v = &c->tx_iov[c->tx_iov_idx];
+        int nv = (int)(c->tx_niov - c->tx_iov_idx);
         pthread_mutex_unlock(&n->lock);
-        ssize_t r = writev(c->fd, v, (int)nv);
+        ssize_t r = writev(c->fd, v, nv);
         int e = r < 0 ? errno : 0;
         if (e == EAGAIN && may_block) {
             struct pollfd p = { .fd = c->fd, .events = POLLOUT };
@@ -97,24 +116,35 @@ static void tx_run_locked(struct nbd_conn *c, bool may_block) {
         }
         pthread_mutex_lock(&n->lock);
         if (r > 0) {
-            c->cur_sent += (size_t)r;
-            if (c->cur_sent == total) {
-                c->slots[c->cur_slot].sent = true;
-                c->cur = NULL;
+            size_t rem = (size_t)r;
+            c->tx_sent += rem;
+            while (rem > 0U && c->tx_iov_idx < c->tx_niov) {
+                struct iovec *iv = &c->tx_iov[c->tx_iov_idx];
+                if (rem < iv->iov_len) {
+                    iv->iov_base = (uint8_t *)iv->iov_base + rem;
+                    iv->iov_len -= rem;
+                    break;
+                }
+                rem -= iv->iov_len;
+                c->tx_iov_idx++;
             }
+            bool marked = false;
+            while (c->tx_done_items < c->tx_nitems && c->tx_sent >= c->tx_items[c->tx_done_items].end_off) {
+                uint16_t s = c->tx_items[c->tx_done_items++].slot;
+                c->slots[s].sent = true;
+                c->slots[s].sending = false;
+                marked = true;
+            }
+            if (marked && c->rx_waiting > 0U) pthread_cond_broadcast(&c->cond);
         } else if (e == EAGAIN) {
             if (!may_block) { c->tx_stalled = true; break; }
         } else if (e != EINTR) {
             session_break_locked(n, strerror(e ? e : EPIPE));
         }
-        pthread_cond_broadcast(&c->cond); /* A receiver may be waiting for "sent" */
     }
     c->tx_busy = false;
-    pthread_cond_broadcast(&c->cond);
-}
-
-static bool tx_has_work_locked(const struct nbd_conn *c) {
-    return c->cur || (c->nfree > 0U && (TAILQ_FIRST(&c->queue[0]) || TAILQ_FIRST(&c->queue[1])));
+    if (c->rx_waiting > 0U || n->broken || !n->up) pthread_cond_broadcast(&c->cond);
+    else if (tx_has_work_locked(c)) pthread_cond_signal(&c->cond);
 }
 
 static void *tx_main(void *arg) {
@@ -142,15 +172,31 @@ static void nbd_submit(blkio_backend_t *be, blkio_op_t *op) {
         n->ev.op_done(n->ev.ctx, op, BLKIO_RETRY);
         return;
     }
-    struct nbd_conn *c = &n->conns[0];
+    uint32_t best = 0U;
     for (uint32_t i = 1; i < n->nconns; i++) {
-        if (n->conns[i].outstanding < c->outstanding) c = &n->conns[i];
+        if (n->conns[i].outstanding < n->conns[best].outstanding) best = i;
     }
+    struct nbd_conn *c = &n->conns[best];
     bool payload = op->kind == VPHONE_BLKIO_WRITE;
     TAILQ_INSERT_TAIL(&c->queue[payload ? 1 : 0], op, link);
     if (c->outstanding++ == 0U) c->busy_since = blkio_now_ns();
-    if (!payload && !c->tx_busy && !c->tx_stalled) tx_run_locked(c, false);
-    if (tx_has_work_locked(c)) pthread_cond_broadcast(&c->cond);
+    n->kick_mask |= 1U << best;
+    pthread_mutex_unlock(&n->lock);
+}
+
+static void nbd_kick(blkio_backend_t *be) {
+    struct nbd *n = (struct nbd *)be;
+    pthread_mutex_lock(&n->lock);
+    uint32_t mask = n->kick_mask;
+    n->kick_mask = 0U;
+    if (n->up && !n->broken) {
+        for (uint32_t i = 0; i < n->nconns; i++) {
+            if (!(mask & (1U << i))) continue;
+            struct nbd_conn *c = &n->conns[i];
+            if (!c->tx_busy && !c->tx_stalled && !TAILQ_EMPTY(&c->queue[0])) tx_run_locked(c, false);
+            if (!c->tx_busy && tx_has_work_locked(c)) pthread_cond_signal(&c->cond);
+        }
+    }
     pthread_mutex_unlock(&n->lock);
 }
 
@@ -294,12 +340,14 @@ static void *rx_main(void *arg) {
         /* A reply may overtake the sender's bookkeeping, but never the request itself. The condition is
          * shared, so being woken says nothing about the sender; only time does. */
         uint64_t limit = 0ULL;
-        while (known && !sl->sent && c->tx_busy && c->cur_slot == s && c->cur == sl->op && !n->broken) {
+        while (known && !sl->sent && c->tx_busy && sl->sending && !n->broken) {
             uint64_t now = blkio_now_ns();
             if (limit == 0ULL) limit = now + NBD_EARLY_REPLY_MS * 1000000ULL;
             if (now >= limit) break;
             struct timespec ts = { .tv_sec = 0, .tv_nsec = 50L * 1000000L };
+            c->rx_waiting++;
             (void)pthread_cond_timedwait_relative_np(&c->cond, &n->lock, &ts);
+            c->rx_waiting--;
         }
         if (n->broken || !known || !sl->sent) {
             session_break_locked(n, "malformed reply");
@@ -354,8 +402,8 @@ static void conn_init(struct nbd *n, struct nbd_conn *c, int fd) {
     /* serial keeps counting across sessions, so a cookie of an old one never matches. */
     c->n = n;
     c->fd = fd;
-    c->cur = NULL;
-    c->cur_sent = 0;
+    c->tx_nitems = c->tx_done_items = c->tx_niov = c->tx_iov_idx = c->rx_waiting = 0U;
+    c->tx_sent = c->tx_total = 0U;
     c->tx_busy = c->tx_stalled = false;
     c->outstanding = c->rx_head = c->rx_tail = c->nfree = 0U;
     c->busy_since = c->last_reply = 0ULL;
@@ -416,6 +464,7 @@ static void session_run(struct nbd *n) {
     pthread_mutex_lock(&n->lock);
     n->broken = false;
     n->up = true;
+    n->kick_mask = 0U;
     n->gen++;
     n->session_start = blkio_now_ns();
     n->session_replies = 0U;
@@ -535,7 +584,7 @@ static void *mgr_main(void *arg) {
     if (up) {
         for (uint32_t i = 0; i < n->nconns && !n->broken; i++) {
             struct nbd_conn *c = &n->conns[i];
-            if (c->outstanding || c->tx_busy || c->cur) continue;
+            if (c->outstanding || c->tx_busy || c->tx_done_items < c->tx_nitems) continue;
             uint8_t disc[28] = { 0 };
             blkio_nbd_put32(disc, NBD_REQUEST_MAGIC);
             blkio_nbd_put16(disc + 6, NBD_CMD_DISC);
@@ -668,6 +717,7 @@ blkio_backend_t *blkio_nbd_open(const char *url, bool read_only, const vphone_bl
     }
     n->base.read_only = read_only;
     n->base.submit = nbd_submit;
+    n->base.kick = nbd_kick;
     n->base.start = nbd_start;
     n->base.closing = nbd_closing;
     n->base.recovered = nbd_recovered;

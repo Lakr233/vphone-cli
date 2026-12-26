@@ -31,6 +31,8 @@ struct fake_conn {
     pthread_mutex_t   lock, wlock;
     pthread_cond_t    cond;
     STAILQ_HEAD(, fake_op) ops;
+    uint8_t           rbuf[65536];
+    size_t            rhead, rtail;
     bool              eof;
     _Atomic bool      dead;
 };
@@ -340,11 +342,36 @@ static void mark_busy(fake_store_t *st, struct fake_op *op) {
     pthread_mutex_unlock(&st->lock);
 }
 
+static bool conn_rd(struct fake_conn *c, void *buf, size_t len) {
+    uint8_t *dst = buf;
+    while (len > 0U) {
+        size_t avail = c->rtail - c->rhead;
+        if (avail > 0U) {
+            size_t k = avail < len ? avail : len;
+            memcpy(dst, c->rbuf + c->rhead, k);
+            c->rhead += k;
+            dst += k;
+            len -= k;
+            continue;
+        }
+        if (len >= sizeof(c->rbuf)) return rd(c->fd, dst, len);
+        ssize_t r = read(c->fd, c->rbuf, sizeof(c->rbuf));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return false;
+        atomic_fetch_add(&c->s->recv_calls, 1U);
+        uint32_t prev = atomic_load(&c->s->max_recv_bytes);
+        while ((uint32_t)r > prev && !atomic_compare_exchange_weak(&c->s->max_recv_bytes, &prev, (uint32_t)r)) {}
+        c->rhead = 0U;
+        c->rtail = (size_t)r;
+    }
+    return true;
+}
+
 static void *reader_main(void *arg) {
     struct fake_conn *c = arg;
     uint8_t h[28];
     if (handshake(c)) {
-        while (rd(c->fd, h, sizeof(h))) {
+        while (conn_rd(c, h, sizeof(h))) {
             uint16_t type = g16(h + 6);
             uint64_t off = g64(h + 16);
             uint32_t len = g32(h + 24);
@@ -359,7 +386,7 @@ static void *reader_main(void *arg) {
             op->cookie = g64(h + 8);
             op->off = off;
             op->len = len;
-            if (type == 1U && !rd(c->fd, op->data, len)) {
+            if (type == 1U && !conn_rd(c, op->data, len)) {
                 free(op);
                 break;
             }
