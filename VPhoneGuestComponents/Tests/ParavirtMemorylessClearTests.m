@@ -83,34 +83,42 @@ static VPSeenPass gUnhookedSeen;
 - (id)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor;
 @end
 
+// Stub texture so the test does not call MTLCreateSystemDefaultDevice():
+// virtualized macOS CI runners may have no Metal device or load the real
+// AppleParavirtGPUMetalIOGPUFamily driver before the mock driver is dlopen'd.
+@interface VPTestTexture : NSObject
+@property (nonatomic, readonly) MTLStorageMode storageMode;
+- (instancetype)initWithStorageMode:(MTLStorageMode)storageMode;
+@end
+@implementation VPTestTexture
+- (instancetype)initWithStorageMode:(MTLStorageMode)storageMode {
+    if ((self = [super init])) {
+        _storageMode = storageMode;
+    }
+    return self;
+}
+@end
+
 static BOOL vpSameColor(MTLClearColor a, MTLClearColor b) {
     return a.red == b.red && a.green == b.green && a.blue == b.blue && a.alpha == b.alpha;
 }
 
-static id<MTLTexture> vpTexture(id<MTLDevice> device, MTLStorageMode mode) {
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                                                                          width:16
-                                                                                         height:16
-                                                                                      mipmapped:NO];
-    descriptor.usage = MTLTextureUsageRenderTarget;
-    descriptor.storageMode = mode;
-    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
-    assert(texture != nil);
-    return texture;
+static id<MTLTexture> vpTexture(MTLStorageMode mode) {
+    return (id<MTLTexture>)[[VPTestTexture alloc] initWithStorageMode:mode];
 }
 
 // c0 private Load, c1 memoryless DontCare, c2 memoryless Clear, c3 private DontCare.
-static MTLRenderPassDescriptor *vpPass(id<MTLDevice> device) {
+static MTLRenderPassDescriptor *vpPass(void) {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = vpTexture(device, MTLStorageModePrivate);
+    pass.colorAttachments[0].texture = vpTexture(MTLStorageModePrivate);
     pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    pass.colorAttachments[1].texture = vpTexture(device, MTLStorageModeMemoryless);
+    pass.colorAttachments[1].texture = vpTexture(MTLStorageModeMemoryless);
     pass.colorAttachments[1].loadAction = MTLLoadActionDontCare;
     pass.colorAttachments[1].clearColor = MTLClearColorMake(0.25, 0.5, 0.75, 1);
-    pass.colorAttachments[2].texture = vpTexture(device, MTLStorageModeMemoryless);
+    pass.colorAttachments[2].texture = vpTexture(MTLStorageModeMemoryless);
     pass.colorAttachments[2].loadAction = MTLLoadActionClear;
     pass.colorAttachments[2].clearColor = MTLClearColorMake(1, 0, 0, 1);
-    pass.colorAttachments[3].texture = vpTexture(device, MTLStorageModePrivate);
+    pass.colorAttachments[3].texture = vpTexture(MTLStorageModePrivate);
     pass.colorAttachments[3].loadAction = MTLLoadActionDontCare;
     return pass;
 }
@@ -138,9 +146,6 @@ static void vpExpectRestored(MTLRenderPassDescriptor *pass) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     @autoreleasepool {
-        id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
-        assert(metal != nil);
-
         // 1. Install before the driver bundle is loaded, matching real process
         // launch where SystemHook initializes before MTLCreateSystemDefaultDevice
         // dlopens AppleParavirtGPUMetalIOGPUFamily and instantiates AppleParavirtDevice.
@@ -164,14 +169,14 @@ int main(int argc, char **argv) {
         id<VPTestEncoderFactories> buffer = [bufferClass new];
 
         // 2. Negative control: a class the shim does not target sees DontCare.
-        MTLRenderPassDescriptor *other = vpPass(metal);
+        MTLRenderPassDescriptor *other = vpPass();
         assert([[VPTestOtherCommandBuffer new] renderCommandEncoderWithDescriptor:other] != nil);
         assert(gUnhookedSeen.calls == 1);
         assert(gUnhookedSeen.loadActions[1] == MTLLoadActionDontCare);
 
         // 3. Both factories run once per call with the memoryless attachment
         // cleared, return the driver's encoder, and leave the descriptor as it was.
-        MTLRenderPassDescriptor *pass = vpPass(metal);
+        MTLRenderPassDescriptor *pass = vpPass();
         assert([[buffer renderCommandEncoderWithDescriptor:pass] isEqual:@"render encoder"]);
         assert(renderSeen()->calls == 1);
         vpExpectClearedDuringCall(renderSeen());
