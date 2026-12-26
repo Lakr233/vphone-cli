@@ -38,6 +38,7 @@ enum DeviceMethod: String, GuestMethod {
     case audioState = "audio.state"
     case networkCapture = "network.capture"
     case securitySslKillswitch = "security.ssl_killswitch"
+    case securitySslKillswitchSet = "security.ssl_killswitch.set"
     case securityCaInstall = "security.ca_install"
     case securityCaRemove = "security.ca_remove"
     case securityCaList = "security.ca_list"
@@ -245,7 +246,17 @@ enum DeviceMethod: String, GuestMethod {
             MethodSpec(.optional("seconds", .number, "Capture duration in seconds", default: 5, min: 1, max: 60),
                        .optional("interface", .string, "Interface to capture on, up to 15 letters, digits or underscores", default: "en0"),
                        .optional("filter", .string, "Capture filter: optional tcp, udp or icmp, then src/dst port N and host A clauses joined with and"), summary: "Capture packets on an interface into a pcap file in the guest and return a summary", result: [.optional("bytes", .integer), .hidden("error", .string), .required("file_bytes", .integer), .optional("filter", .string), .optional("interface", .string), .optional("link_type", .string), .optional("packets", .integer), .optional("path", .string), .required("seconds", .number), .optional("summary", .array)])
-        case .securitySslKillswitch: MethodSpec(summary: "Report whether the SSL killswitch is present", result: [.required("present", .boolean)])
+        case .securitySslKillswitch:
+            MethodSpec(summary: "Report SSL bypass availability and its persisted state", result: [
+                .required("controllable", .boolean), .required("enabled", .boolean), .required("present", .boolean),
+            ])
+        case .securitySslKillswitchSet:
+            MethodSpec(.required("enabled", .boolean, "Turn the system TLS bypass on or off"),
+                       summary: "Change the SSL bypass state and restart SpringBoard when it changes",
+                       force: .always("change the SSL bypass state and restart SpringBoard"), result: [
+                        .required("changed", .boolean), .required("controllable", .boolean), .required("enabled", .boolean),
+                        .required("present", .boolean), .optional("respring", .object),
+                       ])
         case .securityCaInstall:
             MethodSpec(.required("pem", .string, "PEM-encoded CA certificate; one certificate, at most 64 KiB"),
                        .optional("admin", .boolean, "Install into the admin trust domain instead of user (default false)"),

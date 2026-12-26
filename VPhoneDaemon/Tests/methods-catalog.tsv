@@ -174,7 +174,8 @@ script.info	never	-	-	available:boolean,engine:string,globals:array,programs:obj
 security.ca_install	always	pem:string!,admin:boolean	install a trusted root CA in the guest	domain:string,sha256:string,subject:string	mutating
 security.ca_list	never	-	-	anchors:array	read
 security.ca_remove	always	sha256:string!	remove a trusted root CA from the guest	removed:boolean,sha256:string	mutating
-security.ssl_killswitch	never	-	-	present:boolean	read
+security.ssl_killswitch	never	-	-	controllable:boolean,enabled:boolean,present:boolean	read
+security.ssl_killswitch.set	always	enabled:boolean!	change the SSL bypass state and restart SpringBoard	changed:boolean,controllable:boolean,enabled:boolean,present:boolean,respring:object?	mutating
 services.disable	always	label:string!	disable `<label>`	changed:boolean,enabled:boolean,label:string	mutating
 services.disabled	never	-	-	count:integer,disabled:object*	read
 services.dump	never	limit:integer,cursor:string	-	count:integer,described:integer,errors:object*,next_cursor:string?,services:array,total:integer,truncated:boolean	excluded:reply exceeds the 1 MiB live cap

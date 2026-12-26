@@ -13,6 +13,7 @@ hook and MISFix filter plists, and the GPU provenance note:
 | Battery health fix | `batteryhealthfix/libbatteryhealthfix.dylib` |
 | DeviceHub fix | `devicehubfix/libdevicehubfix.dylib` |
 | Device name pin | `devicename/libdevicename.dylib` |
+| Opt-in system TLS bypass | `sslbypass/libsslbypass.dylib` |
 | Settings suggestions filter | `prefsfix/libprefsfix.dylib` |
 | Sign-in sheet filter | `signinfix/libsigninfix.dylib` |
 | iOS 16 desktop bring-up | `ios16desktop/libvphoneios16desktop.dylib`, `ios16migration/libvphoneios16migration.dylib` |
@@ -56,6 +57,12 @@ name after every connect): configd then publishes that name as the device name
 and lockdownd refuses renames, while `preferences.plist` keeps the guest's own
 name. See
 `Research/Guest/device_name_pinning.md`.
+Both spawn hooks also insert `libsslbypass.dylib` into app processes. It is
+inert unless `security.ssl_killswitch.set` enables its persisted marker; a
+changed setting resprings so every app reads it. The hook covers BoringSSL
+custom verification and synchronous SecTrust evaluation, not an app's own
+certificate-byte comparison or custom TLS stack. See
+`Research/Guest/ssl_pinning_bypass.md`.
 After a bootstrap installs ElleKit, the launchd hook
 inserts SystemHook into `xpcproxy`, bootstrap executables, and apps started
 directly by launchd. Inside `xpcproxy`, SystemHook carries itself into the
