@@ -23,7 +23,8 @@ fi
     -emit-module -emit-module-path "$temporary/VPhoneCoreKit.swiftmodule" \
     -emit-library -static -o "$temporary/libVPhoneCoreKit.a" \
     "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneDetachedProcess.swift" \
-    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneMachineLaunchLock.swift"
+    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneMachineLaunchLock.swift" \
+    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneUSBClient.swift"
 
 /usr/bin/xcrun clang -Wall -Werror -o "$temporary/fake-client" "$launchpad/Tests/USBClientFake.c"
 

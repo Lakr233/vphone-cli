@@ -14,7 +14,7 @@
 
 가상 머신이 실행 중일 때 **기능 → 네트워크 → 네트워크 모드**에서 모드를 고를 수 있습니다. 게스트는 네트워크 장치를 그대로 유지하고 다시 시작하지 않아도 새 네트워크로 옮겨집니다. 선택은 다음 시작을 위해서도 저장됩니다. Launchpad나 `vm config`에서 설정한 모드는 다음에 시작할 때 적용됩니다.
 
-`none`에서는 게스트가 네트워크 카드를 유지한 채 링크만 끊습니다. `none`에서는 포트 포워딩이 제공되지 않으며 `nat`나 `tunnel`로 다시 바꾸면 복원됩니다.
+`none`에서는 게스트가 네트워크 카드를 유지한 채 링크만 끊습니다. `none`에서는 포트 포워딩과 [호스트 링크](host-link.md)가 제공되지 않으며 `nat`나 `tunnel`로 다시 바꾸면 복원됩니다.
 
 ## 모드 선택하기
 
@@ -78,4 +78,5 @@ Launchpad에서는 `vphone-launchpad-cli exec --bundle <version> vm network Clem
 - [터널 모드](tunnel.md): SOCKS5 프록시를 거치는 게스트 연결
 - [MAC 및 IP 주소](addresses.md): 저장된 MAC과 고정 주소
 - [포트 포워딩](port-forwarding.md): Mac의 포트를 게스트로 전달하기
+- [호스트 링크](host-link.md): Mac을 게스트의 서브넷에 참여시키기
 - [네트워크상의 이름](names.md): 게스트의 `.local` 이름과 게스트에서의 Mac 이름

@@ -452,7 +452,7 @@ public enum VPhoneBundleOperations {
 
     /// The network settings a new-identity clone drops, described for display.
     /// Each would collide with the source's when both run: a fixed address,
-    /// host ports, and a `.local` name chosen by hand. A name `--mdns on`
+    /// host ports (forwards and the host link), and a `.local` name chosen by hand. A name `--mdns on`
     /// derived from the source's name is not cleared: it follows the new name,
     /// as it does on rename. The MAC address is not listed; it is always
     /// regenerated along with the machine identifier.
@@ -478,6 +478,9 @@ public enum VPhoneBundleOperations {
         if let forwards = network.portForwards, !forwards.isEmpty {
             cleared.append("port forwards \(forwards.map(\.description).joined(separator: ", "))")
         }
+        if let port = network.hostLinkPort {
+            cleared.append("host link 127.0.0.1:\(port)")
+        }
         let followed = localHostName(following: network.localHostName, from: sourceName, to: newName)
         if followed == nil, let name = network.localHostName, !name.isEmpty {
             cleared.append("mDNS name \(name)")
@@ -487,6 +490,7 @@ public enum VPhoneBundleOperations {
             ipv4: .some(nil),
             portForwards: .some(nil),
             localHostName: .some(followed),
+            hostLinkPort: .some(nil),
         )
         return (updated, cleared)
     }

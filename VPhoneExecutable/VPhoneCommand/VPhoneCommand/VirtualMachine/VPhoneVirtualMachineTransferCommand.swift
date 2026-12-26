@@ -15,7 +15,7 @@ struct VPhoneVirtualMachineCloneCommand: ParsableCommand {
 
         --new-identity clears the machine identifier and MAC address, so the copy gets new \
         ones, and with them a new UDID, on its first start. It also clears the fixed IPv4 \
-        address, port forwards and a hand-chosen mDNS name, which would collide with the \
+        address, port forwards, the host link and a hand-chosen mDNS name, which would collide with the \
         source's; a derived mDNS name follows the new name. NVRAM, \
         SEP storage and the disk image are kept: they were made together by one restore, and \
         the guest panics if SEP storage is replaced. No restore or re-personalization is \

@@ -298,6 +298,12 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     }
     vphone_hv_g_net_fd = cfg->net_fd;
     vphone_hv_g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
+    vphone_hv_g_host_link = (vphone_host_link_config_t){
+        .port = cfg->host_link_port,
+        .mac_address = cfg->host_link_mac_address,
+        .server_address = cfg->host_link_server_address,
+        .prefix_length = cfg->host_link_prefix_length,
+    };
     vphone_hv_g_gdb_port = cfg->gdb_port;
     vphone_hv_g_headless = cfg->headless;
     vphone_hv_g_enable_stdin_rx = cfg->enable_stdin_rx;
@@ -422,7 +428,29 @@ bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
 }
 
 int vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd) {
-    return (s && vphone_hv_g_pci) ? vphone_pci_net_set_fd(vphone_hv_g_pci, fd) : -1;
+    if (!s || !vphone_hv_g_pci) return -1;
+    /* With a host link the NIC talks to its switch, as at launch (vphone_hv_init_engine); with no
+     * network the switch lets go of both ends and the adapter stays plugged in. */
+    int link_fd = fd >= 0 ? vphone_host_link_attach(fd, vphone_hv_g_mac, &vphone_hv_g_host_link) : -1;
+    if (link_fd < 0) vphone_host_link_detach();
+    int rc = vphone_pci_net_set_fd(vphone_hv_g_pci, link_fd >= 0 ? link_fd : fd);
+    if (link_fd >= 0) close(link_fd); /* the NIC has its own copy */
+    return rc;
+}
+
+void vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint32_t mac_address,
+                                     uint32_t server_address, uint8_t prefix_length) {
+    if (!s) return;
+    vphone_hv_g_host_link = (vphone_host_link_config_t){
+        .port = port,
+        .mac_address = mac_address,
+        .server_address = server_address,
+        .prefix_length = prefix_length,
+    };
+}
+
+uint16_t vphone_hv_session_host_link_port(vphone_hv_session_t *s) {
+    return s ? vphone_host_link_port() : 0;
 }
 
 void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,

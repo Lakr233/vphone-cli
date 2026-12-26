@@ -14,7 +14,7 @@ vphone-cli vm config <name> --mac random   # a new one now
 vphone-cli vm config <name> --mac auto     # a new one at the next launch
 ```
 
-A cloned machine keeps the MAC of the original, like its machine identifier. Before running both at once, either clone with `vm clone --new-identity`, which gives the copy a new identity and MAC, or give the copy a new MAC. `--new-identity` also clears the copy's fixed address, port forwards and mDNS name.
+A cloned machine keeps the MAC of the original, like its machine identifier. Before running both at once, either clone with `vm clone --new-identity`, which gives the copy a new identity and MAC, or give the copy a new MAC. `--new-identity` also clears the copy's fixed address, port forwards, [host link](host-link.md) and mDNS name.
 
 ## Fixed address
 

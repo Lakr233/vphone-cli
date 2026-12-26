@@ -54,6 +54,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | [Tunnel Mode](networking/tunnel.md) | Guest connections through a SOCKS5 proxy, and how the guest network works |
 | [MAC and IP Addresses](networking/addresses.md) | The saved MAC and fixed addresses |
 | [Port Forwarding](networking/port-forwarding.md) | Carrying a port on the Mac into the guest |
+| [Host Link](networking/host-link.md) | Putting the Mac on the guest's subnet to reach the guest's own address |
 | [Custom CA Certificates](networking/custom-ca.md) | Trusting a root CA in the guest with `vm ca` |
 | [Names on the Network](networking/names.md) | The guest's `.local` name and the Mac's name in the guest |
 

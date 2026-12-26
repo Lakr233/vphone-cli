@@ -126,6 +126,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         manifest: VPhoneVirtualMachineManifest,
         netFD: Int32?,
         macAddress: String?,
+        hostLink: VPhoneNetworkPlan.HostLink? = nil,
         ecid: UInt64,
         controlSockPath: String,
         cameraSockPath: String,
@@ -235,6 +236,12 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         defer { if let p = snapLoadCStr { free(p) } }
         cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }
         cfg.net_fd = sessionNetFD
+        if let hostLink, sessionNetFD >= 0 {
+            cfg.host_link_port = hostLink.port
+            cfg.host_link_mac_address = hostLink.macAddress.raw
+            cfg.host_link_server_address = hostLink.serverAddress.raw
+            cfg.host_link_prefix_length = UInt8(hostLink.prefixLength)
+        }
         cfg.gdb_port = options.kernelDebugPort.map(Int32.init) ?? -1
         cfg.headless = headless
         cfg.enable_stdin_rx = options.headless && isatty(STDIN_FILENO) != 0
@@ -403,10 +410,27 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
     }
 
+    /// The port on 127.0.0.1 the host link listens on, or nil while it listens
+    /// on none: no host link, or another process had the port.
+    var hostLinkPort: UInt16? {
+        guard let session = activeSession else { return nil }
+        let port = vphone_hv_session_host_link_port(session)
+        return port == 0 ? nil : port
+    }
+
     /// Points the guest's NIC at another datagram socket (or none, with nil)
     /// without detaching the device, so a running guest can change networks.
-    func setNetworkBackend(fd: Int32?) throws {
+    /// With `hostLink` the NIC talks to the host link's switch, and the switch
+    /// to `fd`, as at launch.
+    func setNetworkBackend(fd: Int32?, hostLink: VPhoneNetworkPlan.HostLink?) throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        vphone_hv_session_set_host_link(
+            session,
+            hostLink?.port ?? 0,
+            hostLink?.macAddress.raw ?? 0,
+            hostLink?.serverAddress.raw ?? 0,
+            UInt8(hostLink?.prefixLength ?? 0),
+        )
         let rc = vphone_hv_session_set_net_fd(session, fd ?? -1)
         guard rc == 0 else { throw BackendError.networkBackendFailed(rc) }
         lifecycleLock.withLock { $0.hasNetworkDevice = fd != nil }

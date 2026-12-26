@@ -626,10 +626,12 @@ struct BundleOperationsTests {
             ipv4: .init(address: "10.0.0.5", prefixLength: 24),
             portForwards: [.init(hostPort: 8022, guestPort: 22)],
             localHostName: "phone",
+            hostLinkPort: 3241,
         )
         #expect(VPhoneBundleOperations.networkSettingsClearedByNewIdentity(network, sourceName: "src") == [
             "fixed IPv4 address 10.0.0.5/24",
             "port forwards tcp:127.0.0.1:8022:22",
+            "host link 127.0.0.1:3241",
             "mDNS name phone",
         ])
         // A name derived from the source's name is not listed: it follows the clone.

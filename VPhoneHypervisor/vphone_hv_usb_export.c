@@ -341,7 +341,7 @@ static bool send_output(struct vphone_usb_export *x, int fd) {
  * USB/IP has no authentication, and any process on the Mac can connect to 127.0.0.1. The other
  * end of the connection must be a socket of a process that runs as the same user.
  */
-static bool is_own_client(int fd) {
+bool vphone_usb_int_is_own_client(int fd) {
     struct sockaddr_in peer, self;
     socklen_t peer_len = sizeof(peer), self_len = sizeof(self);
     if (getpeername(fd, (struct sockaddr *)&peer, &peer_len) != 0 ||
@@ -503,7 +503,7 @@ static void *export_main(void *arg) {
         (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         vphone_usb_int_set_nosigpipe(fd);
-        if (is_own_client(fd)) {
+        if (vphone_usb_int_is_own_client(fd)) {
             served = serve_client(x, fd, buf, deadline_ns);
         } else {
             fprintf(stderr, "[USB/IP] refused a client that does not run as this user\n");

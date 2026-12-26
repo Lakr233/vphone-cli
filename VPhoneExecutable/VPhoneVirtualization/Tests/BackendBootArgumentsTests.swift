@@ -26,6 +26,19 @@ enum VPhoneMachineDisk {
     var isRemote: Bool { if case .remote = self { true } else { false } }
 }
 
+struct VPhoneIPv4Address {
+    let raw: UInt32
+}
+
+enum VPhoneNetworkPlan {
+    struct HostLink {
+        let port: UInt16
+        let macAddress: VPhoneIPv4Address
+        let serverAddress: VPhoneIPv4Address
+        let prefixLength: Int
+    }
+}
+
 /// `BootArgumentsTests` covers the real `bootArguments`; here its answer is given.
 enum VPhoneHypervisorBootPlanner {
     nonisolated(unsafe) static var arguments: String?

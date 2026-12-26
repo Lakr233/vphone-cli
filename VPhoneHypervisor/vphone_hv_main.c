@@ -31,6 +31,7 @@ const char *vphone_hv_g_fw_dir = "fw", *vphone_hv_g_disk_path = "virtio_apfs_roo
            *vphone_hv_g_virtio_fs_tag = NULL, *vphone_hv_g_virtio_fs_path = NULL, *vphone_hv_g_snapshot_load_dir = NULL,
            *vphone_hv_g_shader_cache_path = NULL;
 uint8_t vphone_hv_g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+vphone_host_link_config_t vphone_hv_g_host_link;
 uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U, vphone_hv_g_refresh_hz = 60U;
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
          vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL,
@@ -406,6 +407,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_boot_reset_ro_cache();
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     memcpy(vphone_hv_g_mac, def_mac, 6);
+    memset(&vphone_hv_g_host_link, 0, sizeof(vphone_hv_g_host_link));
     memcpy(vphone_hv_g_bmh, k_default_bmh, sizeof(vphone_hv_g_bmh));
     memset(&vphone_hv_g_disk_io, 0, sizeof(vphone_hv_g_disk_io));
     vphone_hv_g_smp_cpus = 2;
@@ -631,6 +633,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
                    as.scaler_op1, as.scaler_op2, as.scaler_errs);
         }
         vphone_pci_destroy(vphone_hv_g_pci); vphone_hv_g_pci = NULL;
+        vphone_host_link_detach();
     }
     if (vphone_hv_g_power) {
         vphone_pci_power_destroy(vphone_hv_g_power);
@@ -968,10 +971,14 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         vphone_pci_attach_vsock(vphone_hv_g_pci, 3ULL, (vphone_hv_g_vsock_sock && vphone_hv_g_vsock_sock[0]) ? vphone_hv_g_vsock_sock : NULL);
         if (vphone_hv_g_camera_sock && vphone_hv_g_camera_sock[0]) vphone_pci_vsock_add_port(vphone_hv_g_pci, 1338U, vphone_hv_g_camera_sock);
         if (vphone_hv_g_net_fd >= 0) {
-            if (vphone_pci_attach_net_fd(vphone_hv_g_pci, vphone_hv_g_mac, vphone_hv_g_net_fd) == 0 && vphone_hv_g_close_net_fd) {
+            /* With a host link, virtio-net talks to its switch instead. */
+            int link_fd = vphone_host_link_attach(vphone_hv_g_net_fd, vphone_hv_g_mac, &vphone_hv_g_host_link);
+            if (vphone_pci_attach_net_fd(vphone_hv_g_pci, vphone_hv_g_mac, link_fd >= 0 ? link_fd : vphone_hv_g_net_fd) == 0 &&
+                vphone_hv_g_close_net_fd) {
                 close(vphone_hv_g_net_fd);
                 vphone_hv_g_net_fd = -1;
             }
+            if (link_fd >= 0) close(link_fd); /* virtio-net has its own copy */
         } else {
             vphone_pci_attach_net(vphone_hv_g_pci, vphone_hv_g_mac);
         }

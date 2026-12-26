@@ -95,6 +95,13 @@ typedef struct vphone_hv_config {
     bool     external_disk_snapshot;
     uint32_t screen_refresh_hz; /* Rate of the display mode, which the guest draws at (0 = 60) */
     const char *shader_cache_path; /* Optional host cache directory for ParavirtualizedGraphics (NULL = disabled) */
+    /* The Mac's own port on the guest network (vphone_hv_host_link.h): 0 = none, else the TCP port on
+     * 127.0.0.1 a USB/IP client plugs the adapter in from. Addresses in host byte order; macOS gets
+     * host_link_mac_address by DHCP, from host_link_server_address (the gateway). Needs net_fd. */
+    uint16_t host_link_port;
+    uint32_t host_link_mac_address;
+    uint32_t host_link_server_address;
+    uint8_t  host_link_prefix_length;
 } vphone_hv_config_t;
 
 /* Lifecycle */
@@ -135,6 +142,13 @@ void                 vphone_hv_session_usb_ip_status(vphone_hv_session_t *s, boo
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
 bool                 vphone_hv_session_get_net_link(vphone_hv_session_t *s);
 int                  vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd);
+/* The host link vphone_hv_session_set_net_fd puts between its socket and the NIC from now on, as in
+ * vphone_hv_config_t (port 0: none). The link keeps the port it first listened on. */
+void                 vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint32_t mac_address,
+                                                     uint32_t server_address, uint8_t prefix_length);
+/* The port on 127.0.0.1 the host link listens on, 0 while it listens on none (no link, or the port
+ * was taken). Start a USB/IP client for the adapter on this port only. */
+uint16_t             vphone_hv_session_host_link_port(vphone_hv_session_t *s);
 
 /* Synthetic battery / power source (AvpPowerSourceDevice 0x106b:0x1a07) */
 void                 vphone_hv_session_set_battery(

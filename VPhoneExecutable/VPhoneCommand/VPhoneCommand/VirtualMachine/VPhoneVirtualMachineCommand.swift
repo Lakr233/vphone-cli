@@ -248,6 +248,13 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         another name), in every network mode: the guest also announces it over its USB link to \
         this Mac. --mdns off puts the guest's own name back.
 
+        --host-link <port> has vphone-hv offer a virtual network adapter to a USB/IP client on \
+        127.0.0.1:<port> (nat and tunnel), and plug it in with usbip-macos 0.1.0 when it finds \
+        that client (Launchpad's copy, or usbip.app in /Applications or ~/Applications). It puts \
+        this Mac on the guest's subnet (at 192.168.127.2 on the default network), so the Mac \
+        reaches the guest at its own address on any port. Mode none keeps the setting for when \
+        the network is back. --host-link off removes it.
+
         --mac-name (on by default) has the guest resolve this Mac's <LocalHostName>.local \
         at once, to the address the guest reaches the Mac at (the gateway, which leads to the \
         Mac's loopback), instead of racing mDNS answers. --mac-name off withdraws it. Applied \
@@ -292,6 +299,8 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     var clearForwards = false
     @Option(name: .long, help: "mDNS name: on (<vm-name>.local), off, or a name")
     var mdns: String?
+    @Option(name: .long, help: "Offer this Mac a network adapter on the guest's subnet over USB/IP: a port on 127.0.0.1, or off")
+    var hostLink: String?
     @Option(name: .long, help: "Have the guest resolve this Mac's .local name locally: on (default) | off")
     var macName: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
@@ -448,6 +457,15 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         case "off": edit.localHostName = .some(nil)
         case "on": edit.localHostName = .some(VPhoneNetworking.localHostName(forVMName: vmName))
         default: edit.localHostName = .some(mdns)
+        }
+        switch hostLink?.lowercased() {
+        case nil: break
+        case "off": edit.hostLinkPort = .some(nil)
+        case let value?:
+            guard let port = Int(value), (1 ... 65535).contains(port) else {
+                throw ValidationError(VPhoneNetworkingError.invalidHostLinkPort(value).description)
+            }
+            edit.hostLinkPort = .some(port)
         }
         if intercept != nil, noIntercept {
             throw ValidationError("--intercept and --no-intercept cannot be combined.")

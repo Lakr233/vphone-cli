@@ -14,7 +14,7 @@ vphone-cli vm config <name> --mac random   # a new one now
 vphone-cli vm config <name> --mac auto     # a new one at the next launch
 ```
 
-복제한 머신은 머신 식별자처럼 원본의 MAC을 유지합니다. 둘을 동시에 실행하려면 사본에 새 식별 정보와 MAC을 부여하는 `vm clone --new-identity`로 복제하거나, 사본에 새 MAC을 지정하세요. `--new-identity`는 사본의 고정 주소, 포트 포워딩, mDNS 이름도 지웁니다.
+복제한 머신은 머신 식별자처럼 원본의 MAC을 유지합니다. 둘을 동시에 실행하려면 사본에 새 식별 정보와 MAC을 부여하는 `vm clone --new-identity`로 복제하거나, 사본에 새 MAC을 지정하세요. `--new-identity`는 사본의 고정 주소, 포트 포워딩, [호스트 링크](host-link.md), mDNS 이름도 지웁니다.
 
 ## 고정 주소
 

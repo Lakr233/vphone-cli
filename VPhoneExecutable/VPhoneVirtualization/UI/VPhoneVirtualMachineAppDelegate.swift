@@ -189,6 +189,11 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 },
             )
             developerTunnel = VPhoneDeveloperTunnel(udid: vm.udid, isEnabled: vm.holdsDeveloperTunnel)
+            // Only when this machine's switch got the port: another process
+            // may listen on it.
+            if let port = vm.hypervisorBackend.hostLinkPort {
+                VPhoneHostLinkClient.shared.start(port: port)
+            }
 
             // Virtual camera injection is supported only on iOS and iPadOS guests.
             if isMobileIOSOrIPadOS {

@@ -191,6 +191,11 @@ extension VPhoneVirtualMachineAppDelegate {
             throw error
         }
         applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+        // A machine that started in mode none plugs its adapter in now, once
+        // its switch has the port.
+        if let port = vm.hypervisorBackend.hostLinkPort {
+            VPhoneHostLinkClient.shared.start(port: port)
+        }
         menuController?.updateNetworkMenu()
         windowController?.refreshSubtitle()
         if interceptResolution.proxyingDisabled {
@@ -371,6 +376,8 @@ extension VPhoneVirtualMachineAppDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        // Before the run loop turns below, where a retry could start a client.
+        VPhoneHostLinkClient.shared.stop()
         if let recorder = menuController?.screenRecorder, recorder.isRecording {
             var finished = false
             Task { @MainActor in

@@ -844,4 +844,83 @@ struct NetworkPlanTests {
         #expect(VPhoneNetworking.describe(Cfg(mode: .tunnel, macAddress: "", intercept: "socks5://h:1080"))
             == "tunnel, intercept socks5://h:1080")
     }
+
+    // MARK: - Host link
+
+    private func hostLink(_ cfg: NetworkConfig) throws -> VPhoneNetworkPlan.HostLink? {
+        try VPhoneNetworking.plan(cfg).hostLink
+    }
+
+    @Test func `the host link gives the Mac the subnet's first free address`() throws {
+        let link = try #require(try hostLink(NetworkConfig(mode: .nat, macAddress: "", hostLinkPort: 3241)))
+        #expect(link == VPhoneNetworkPlan.HostLink(
+            port: 3241, macAddress: VPhoneIPv4Address(192, 168, 127, 2),
+            serverAddress: VPhoneIPv4Address(192, 168, 127, 1), prefixLength: 24,
+        ))
+        // It follows a fixed subnet and steps over the guest and a moved gateway.
+        let moved = NetworkConfig(mode: .nat, macAddress: "", ipv4: IPv4Config(address: "10.20.0.2", prefixLength: 16), hostLinkPort: 3241)
+        #expect(try hostLink(moved)?.macAddress == VPhoneIPv4Address(10, 20, 0, 3))
+        #expect(try hostLink(moved)?.prefixLength == 16)
+        let gateway = NetworkConfig(
+            mode: .tunnel, macAddress: "",
+            ipv4: IPv4Config(address: "192.168.70.10", prefixLength: 24, router: "192.168.70.254"), hostLinkPort: 3241,
+        )
+        #expect(try hostLink(gateway)?.macAddress == VPhoneIPv4Address(192, 168, 70, 1))
+        #expect(try hostLink(gateway)?.serverAddress == VPhoneIPv4Address(192, 168, 70, 254))
+        #expect(try hostLink(NetworkConfig(mode: .nat, macAddress: "")) == nil)
+    }
+
+    @Test func `the host link waits while the network is off`() throws {
+        let off = NetworkConfig(mode: .off, macAddress: "", hostLinkPort: 3241)
+        #expect(try hostLink(off) == nil)
+        let back = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(mode: .tunnel))
+        #expect(try hostLink(back)?.port == 3241)
+        // Its port is still checked while the network is off.
+        #expect(throws: VPhoneNetworkingError.hostLinkPortTaken(3241)) {
+            _ = try VPhoneNetworking.plan(NetworkConfig(
+                mode: .off, macAddress: "", portForwards: [VPhoneNetworking.parsePortForward("tcp:3241:22")], hostLinkPort: 3241,
+            ))
+        }
+    }
+
+    @Test func `the host link is refused where it cannot work`() throws {
+        #expect(throws: VPhoneNetworkingError.invalidHostLinkPort("70000")) {
+            _ = try VPhoneNetworking.plan(NetworkConfig(mode: .nat, macAddress: "", hostLinkPort: 70000))
+        }
+        // A /30 holds only the gateway and the guest.
+        #expect(throws: VPhoneNetworkingError.hostLinkNoAddress(subnet: "10.0.0.0/30")) {
+            _ = try VPhoneNetworking.plan(NetworkConfig(
+                mode: .nat, macAddress: "", ipv4: IPv4Config(address: "10.0.0.2", prefixLength: 30), hostLinkPort: 3241,
+            ))
+        }
+        for forward in ["tcp:3241:22", "tcp:0.0.0.0:3241:22"] {
+            #expect(throws: VPhoneNetworkingError.hostLinkPortTaken(3241)) {
+                _ = try VPhoneNetworking.plan(NetworkConfig(
+                    mode: .nat, macAddress: "", portForwards: [VPhoneNetworking.parsePortForward(forward)], hostLinkPort: 3241,
+                ))
+            }
+        }
+        // UDP, and TCP on another listening address, leave the port to the link.
+        for forward in ["udp:3241:53", "tcp:192.168.1.5:3241:22"] {
+            _ = try VPhoneNetworking.plan(NetworkConfig(
+                mode: .nat, macAddress: "", portForwards: [VPhoneNetworking.parsePortForward(forward)], hostLinkPort: 3241,
+            ))
+        }
+    }
+
+    @Test func `the host link is edited, kept, summarized and stored`() throws {
+        let on = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(hostLinkPort: .some(3241)))
+        #expect(on.hostLinkPort == 3241)
+        #expect(VPhoneNetworking.describe(on) == "nat, host-link 127.0.0.1:3241")
+        // Other edits leave it alone, a switch to none too.
+        let forwarded = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(addForwards: [PortForward(hostPort: 8022, guestPort: 22)]))
+        #expect(forwarded.hostLinkPort == 3241)
+        let none = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(mode: .off))
+        #expect(none.hostLinkPort == 3241)
+        let off = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(hostLinkPort: .some(nil)))
+        #expect(off.hostLinkPort == nil)
+        let written = try PropertyListEncoder().encode(on)
+        #expect(try PropertyListDecoder().decode(NetworkConfig.self, from: written) == on)
+        #expect(try PropertyListDecoder().decode(NetworkConfig.self, from: PropertyListEncoder().encode(off)).hostLinkPort == nil)
+    }
 }

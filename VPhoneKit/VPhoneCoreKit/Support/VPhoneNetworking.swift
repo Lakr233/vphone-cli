@@ -37,6 +37,10 @@ public enum VPhoneNetworkingError: Error, Equatable {
     case interceptUDPFlagsConflict
     /// `--intercept-dns` given together with `--no-intercept-dns`.
     case interceptDNSFlagsConflict
+    case invalidHostLinkPort(String)
+    case hostLinkUnsupported(mode: String)
+    case hostLinkPortTaken(Int)
+    case hostLinkNoAddress(subnet: String)
 }
 
 extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
@@ -84,6 +88,14 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
             "--intercept-udp and --no-intercept-udp cannot be combined."
         case .interceptDNSFlagsConflict:
             "--intercept-dns and --no-intercept-dns cannot be combined."
+        case let .invalidHostLinkPort(value):
+            "'\(value)' is not a host link port. Use a TCP port from 1 to 65535, or off."
+        case let .hostLinkUnsupported(mode):
+            "The host link works in nat and tunnel modes, not \(mode). Turn it off with --host-link off, or choose nat or tunnel."
+        case let .hostLinkPortTaken(port):
+            "Host port \(port) cannot be both the host link's and a TCP forward's on 127.0.0.1."
+        case let .hostLinkNoAddress(subnet):
+            "\(subnet) has no address for this Mac beside the gateway and the guest. Use a prefix length of 29 or less."
         }
     }
 
@@ -161,6 +173,20 @@ public struct VPhoneNetworkPlan: Equatable, Sendable {
     /// Where forwarded ports go in `nat`: the fixed address, or nil to use
     /// whatever the guest reports. In `tunnel` the guest's lease.
     public let forwardingAddress: VPhoneIPv4Address?
+    /// This Mac's own port on the guest network, or nil.
+    public let hostLink: HostLink?
+
+    /// A virtual USB network adapter `vphone-hv` offers a USB/IP client on
+    /// 127.0.0.1:`port`. Plugged into macOS, it puts the Mac on the guest's
+    /// subnet at `macAddress`, which a switch in `vphone-hv` hands out by DHCP
+    /// as `serverAddress`, the gateway. The answer names no router and no DNS
+    /// server, so the Mac keeps its own default route and resolvers.
+    public struct HostLink: Equatable, Sendable {
+        public let port: UInt16
+        public let macAddress: VPhoneIPv4Address
+        public let serverAddress: VPhoneIPv4Address
+        public let prefixLength: Int
+    }
 }
 
 // MARK: - Edits
@@ -205,6 +231,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     /// `.some(nil)` stops proxying guest DNS; `.some("a.b.c.d")` sets the
     /// resolver the proxy carries it to.
     public var interceptDNS: String??
+    /// `.some(nil)` turns the host link off; `.some(port)` turns it on.
+    public var hostLinkPort: Int??
     public var addForwards: [PortForward]
     /// Forwards to drop, named as `vm info` lists them or by host port.
     public var removeForwards: [String]
@@ -222,6 +250,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         interceptBlockQUIC: Bool? = nil,
         interceptUDP: Bool? = nil,
         interceptDNS: String?? = nil,
+        hostLinkPort: Int?? = nil,
         addForwards: [PortForward] = [],
         removeForwards: [String] = [],
         clearForwards: Bool = false,
@@ -237,6 +266,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         self.interceptBlockQUIC = interceptBlockQUIC
         self.interceptUDP = interceptUDP
         self.interceptDNS = interceptDNS
+        self.hostLinkPort = hostLinkPort
         self.addForwards = addForwards
         self.removeForwards = removeForwards
         self.clearForwards = clearForwards
@@ -477,6 +507,7 @@ public enum VPhoneNetworking {
             interceptBlockQUIC: interceptEdit.interceptBlockQUIC ? true : nil,
             interceptUDP: interceptEdit.interceptUDP ? true : nil,
             interceptDNS: interceptEdit.interceptDNS,
+            hostLinkPort: edit.hostLinkPort ?? current.hostLinkPort,
         )
         try validate(merged)
         return merged
@@ -665,6 +696,9 @@ public enum VPhoneNetworking {
         if net.blockQUIC {
             parts.append("block-quic")
         }
+        if let port = net.hostLinkPort {
+            parts.append("host-link 127.0.0.1:\(port)")
+        }
         return parts.joined(separator: ", ")
     }
 
@@ -784,6 +818,7 @@ public enum VPhoneNetworking {
         try validatePortForwards(forwards, mode: cfg.mode)
         let localHostName = try cfg.localHostName.map(validLocalHostName)
         let resolvesMacName = cfg.resolvesMacName ?? true
+        try validateHostLinkPort(cfg.hostLinkPort, mode: cfg.mode, forwards: forwards)
 
         switch cfg.mode {
         case .hostOnly:
@@ -791,7 +826,7 @@ public enum VPhoneNetworking {
 
         case .off:
             return VPhoneNetworkPlan(attachment: .none, macAddress: nil, guestIPv4: nil, portForwards: [], localHostName: localHostName,
-                                     resolvesMacName: false, macAddressForGuest: nil, forwardingAddress: nil)
+                                     resolvesMacName: false, macAddressForGuest: nil, forwardingAddress: nil, hostLink: nil)
 
         case .nat:
             let configuration = userspaceNetwork(resolved, mac: mac, vmName: vmName, vmID: vmID)
@@ -803,6 +838,7 @@ public enum VPhoneNetworking {
                 portForwards: forwards, localHostName: localHostName,
                 resolvesMacName: resolvesMacName,
                 macAddressForGuest: configuration.hostAddress, forwardingAddress: resolved?.address,
+                hostLink: try hostLink(port: cfg.hostLinkPort, on: configuration),
             )
 
         case .tunnel:
@@ -821,8 +857,48 @@ public enum VPhoneNetworking {
                 attachment: .tunnel(configuration), macAddress: mac, guestIPv4: .dhcp,
                 portForwards: forwards, localHostName: localHostName,
                 resolvesMacName: resolvesMacName, macAddressForGuest: configuration.hostAddress, forwardingAddress: configuration.guestAddress,
+                hostLink: try hostLink(port: cfg.hostLinkPort, on: configuration),
             )
         }
+    }
+
+    static func validateHostLinkPort(_ port: Int?, mode: NetworkMode, forwards: [PortForward]) throws {
+        guard let port else { return }
+        guard (1 ... 65535).contains(port) else {
+            throw VPhoneNetworkingError.invalidHostLinkPort(String(port))
+        }
+        // Mode none has no network for the adapter, but keeps the port so
+        // turning the network back on plugs the adapter in again.
+        guard mode == .nat || mode == .tunnel || mode == .off else {
+            throw VPhoneNetworkingError.hostLinkUnsupported(mode: mode.rawValue)
+        }
+        // The adapter listens on 127.0.0.1, which a forward on every address takes too.
+        let taken = forwards.contains { forward in
+            forward.transport == .tcp && forward.hostPort == port
+                && (forward.listenAddress == "127.0.0.1" || forward.listenAddress == "0.0.0.0")
+        }
+        if taken {
+            throw VPhoneNetworkingError.hostLinkPortTaken(port)
+        }
+    }
+
+    /// The host link on `network`, or nil without a port. The Mac gets the
+    /// lowest host address of the subnet that is neither the gateway nor the
+    /// guest: 192.168.127.2 on the default network.
+    static func hostLink(port: Int?, on network: VPhoneUserspaceNetworkConfiguration) throws -> VPhoneNetworkPlan.HostLink? {
+        guard let port else { return nil }
+        let subnet = network.subnet
+        var candidate = subnet.firstHost
+        while subnet.isAssignable(candidate) {
+            if candidate != network.hostAddress, candidate != network.guestAddress {
+                return VPhoneNetworkPlan.HostLink(
+                    port: UInt16(port), macAddress: candidate,
+                    serverAddress: network.hostAddress, prefixLength: network.prefixLength,
+                )
+            }
+            candidate = VPhoneIPv4Address(candidate.raw &+ 1)
+        }
+        throw VPhoneNetworkingError.hostLinkNoAddress(subnet: subnet.description)
     }
 
     /// The userspace network for a guest at `resolved`, or the default one for

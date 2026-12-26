@@ -14,7 +14,7 @@ vphone-cli vm config <name> --mac random   # a new one now
 vphone-cli vm config <name> --mac auto     # a new one at the next launch
 ```
 
-克隆的虚拟机会像保留机器标识符一样保留原虚拟机的 MAC 地址。要同时运行两者，请用 `vm clone --new-identity` 克隆（这会给副本新的身份和 MAC 地址），或者为副本设置新的 MAC 地址。`--new-identity` 还会清除副本的固定地址、端口转发和 mDNS 名称。
+克隆的虚拟机会像保留机器标识符一样保留原虚拟机的 MAC 地址。要同时运行两者，请用 `vm clone --new-identity` 克隆（这会给副本新的身份和 MAC 地址），或者为副本设置新的 MAC 地址。`--new-identity` 还会清除副本的固定地址、端口转发、[主机链路](host-link.md)和 mDNS 名称。
 
 ## 固定地址
 

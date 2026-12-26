@@ -14,7 +14,7 @@ In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`
 
 While the VM runs, choose **Features → Network → Network Mode** and pick a mode. The guest keeps its network device and moves to the new network without restarting. The choice is saved for the next launch. A mode set in Launchpad or with `vm config` applies at the next start.
 
-In `none` the guest keeps its network card with the link down. Port forwards are not served in `none` and come back when `nat` or `tunnel` is chosen again.
+In `none` the guest keeps its network card with the link down. Port forwards and the [host link](host-link.md) are not served in `none` and come back when `nat` or `tunnel` is chosen again.
 
 ## Choose a mode
 
@@ -78,4 +78,5 @@ With Launchpad, use `vphone-launchpad-cli exec --bundle <version> vm network Cle
 - [Tunnel mode](tunnel.md): guest connections through a SOCKS5 proxy
 - [MAC and IP addresses](addresses.md): the saved MAC and fixed addresses
 - [Port forwarding](port-forwarding.md): carry a port on the Mac into the guest
+- [Host link](host-link.md): put the Mac on the guest's subnet
 - [Names on the network](names.md): the guest's `.local` name and the Mac's name in the guest

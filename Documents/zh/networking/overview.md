@@ -14,7 +14,7 @@
 
 虚拟机运行时，选择 **功能 → 网络 → 网络模式** 并选择一种模式。客户机保留其网络设备，无需重启即可切换到新网络，选择也会保存供下次启动使用。在 Launchpad 或通过 `vm config` 设置的模式在下次启动时生效。
 
-在 `none` 模式下，客户机保留其网卡但链路断开。`none` 模式下不提供端口转发，切回 `nat` 或 `tunnel` 时会恢复。
+在 `none` 模式下，客户机保留其网卡但链路断开。`none` 模式下不提供端口转发和 [主机链路](host-link.md)，切回 `nat` 或 `tunnel` 时会恢复。
 
 ## 选择模式
 
@@ -78,4 +78,5 @@ vphone-cli vm network Clementine --reset-conditioner
 - [隧道模式](tunnel.md)：让客户机连接经过 SOCKS5 代理
 - [MAC 与 IP 地址](addresses.md)：保存的 MAC 地址和固定地址
 - [端口转发](port-forwarding.md)：把 Mac 上的端口转发到客户机
+- [主机链路](host-link.md)：让 Mac 加入客户机的子网
 - [网络上的名称](names.md)：客户机的 `.local` 名称，以及客户机中 Mac 的名称

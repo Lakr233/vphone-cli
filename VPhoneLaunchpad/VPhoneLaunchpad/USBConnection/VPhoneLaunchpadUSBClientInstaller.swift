@@ -1,4 +1,5 @@
 import Foundation
+import VPhoneCoreKit
 
 /// Finds, installs and removes the USB client.
 ///
@@ -16,16 +17,11 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
 
     var release = VPhoneLaunchpadUSBClientRelease.current
     var identity = VPhoneLaunchpadUSBClientIdentity.current
-    var folder = URL.applicationSupportDirectory
-        .appendingPathComponent("vphone-launchpad", isDirectory: true)
-        .appendingPathComponent("USBClient", isDirectory: true)
+    var folder = VPhoneUSBClientLocation.launchpadFolder
     /// Where the download goes until the app is installed.
     var temporaryFolder = FileManager.default.temporaryDirectory
     /// Where the user may have installed a copy of their own.
-    var otherFolders = [
-        URL(fileURLWithPath: "/Applications", isDirectory: true),
-        URL.homeDirectory.appendingPathComponent("Applications", isDirectory: true),
-    ]
+    var otherFolders = VPhoneUSBClientLocation.otherFolders
 
     private static let stagingPrefix = "staging-"
     private static let mountPointName = "image"
@@ -46,12 +42,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
     /// with may take other arguments, so it does not count.
     @concurrent func find() async -> VPhoneLaunchpadUSBClientCheck.Verified? {
         let apps = [ownApp] + otherFolders.map { $0.appendingPathComponent(identity.appName, isDirectory: true) }
-        for app in apps where FileManager.default.fileExists(atPath: app.path) {
-            if let verified = try? VPhoneLaunchpadUSBClientCheck.app(app, identity), verified.version == release.version {
-                return verified
-            }
-        }
-        return nil
+        return VPhoneUSBClientCheck.find(apps, identity, version: release.version)
     }
 
     // MARK: - Install

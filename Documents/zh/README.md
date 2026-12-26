@@ -54,6 +54,7 @@
 | [隧道模式](networking/tunnel.md) | 通过 SOCKS5 代理转发客户机连接，以及客户机网络的工作方式 |
 | [MAC 与 IP 地址](networking/addresses.md) | 保存的 MAC 地址、固定地址 |
 | [端口转发](networking/port-forwarding.md) | 把 Mac 上的端口转发到客户机 |
+| [主机链路](networking/host-link.md) | 让 Mac 加入客户机子网，直接访问客户机的地址 |
 | [自定义 CA 证书](networking/custom-ca.md) | 用 `vm ca` 让客户机信任根 CA |
 | [网络上的名称](networking/names.md) | 客户机的 `.local` 名称，以及客户机中 Mac 的名称 |
 

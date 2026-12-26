@@ -314,6 +314,8 @@ void vphone_usb_int_wakeup_pipe_drain(int rfd);
 bool vphone_usb_int_fd_read_exact(int fd, void *buf, size_t len, uint32_t timeout_ms);
 bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t timeout_ms);
 uint64_t vphone_usb_int_monotonic_deadline_ns(uint32_t timeout_ms);
+/* True if the other end of the TCP connection `fd` is a socket of a process that runs as this user. */
+bool     vphone_usb_int_is_own_client(int fd);
 int vphone_usb_int_cond_timedwait_until(pthread_cond_t *cv,
                                         pthread_mutex_t *mtx,
                                         uint64_t deadline_ns);
