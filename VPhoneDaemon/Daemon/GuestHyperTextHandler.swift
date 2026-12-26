@@ -9,6 +9,11 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
+    /// Serializes reads and writes against the singleton UIPasteboard.general
+    /// across the HTTP event loop threads so concurrent clipboard image
+    /// uploads do not race each other's read-back verification.
+    private static let clipboardImageLock = NSLock()
+
     private let hub: APIEventHub
     private let fileIO: NonBlockingFileIO
     private var head: HTTPRequestHead?
@@ -51,7 +56,10 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                         removeAfterCommit: isClipboard,
                         onCommit: isClipboard
                             ? { path in
-                                _ = try setClipboardImage(Data(contentsOf: URL(fileURLWithPath: path)))
+                                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                                _ = try Self.clipboardImageLock.withLock {
+                                    try setClipboardImage(data)
+                                }
                             } : nil,
                     )
                 } catch { uploadError = error }
@@ -92,7 +100,7 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                     }
                 } else if head.method == .GET, path == "/v1/clipboard/image" {
                     do {
-                        guard let image = try clipboardImagePNG() else {
+                        guard let image = try Self.clipboardImageLock.withLock({ try clipboardImagePNG() }) else {
                             Self.send(
                                 APIWire.error("Clipboard has no image", status: 404),
                                 on: context.channel,
