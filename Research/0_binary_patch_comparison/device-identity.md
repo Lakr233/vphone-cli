@@ -2,6 +2,31 @@
 
 # Device identity
 
+## iPhone product type for apps (2026-12-25)
+
+`system-apps-cfw-product_type` in Guest System, for iPhone guests that do not
+fold, installs `/usr/lib/libvphoneproducttype.dylib` and
+`/usr/lib/libvphoneproducttype.plist`. SystemHook loads the dylib into apps
+outside system UI services and into SpringBoard and backboardd, where it
+detours `MGGetProductType` with MISFixDetour to answer the plist's type. No system executable, kernel or DSC
+byte changes, and the device tree keeps the VM's product-id.
+
+`cfw install` reads the iPhone's product-id from the board tree in
+`FirmwareOriginals` (`DeviceTreePatcher.iPhoneProductID`) and its type from
+MobileGestalt's product table in the guest's cache
+(`CustomFirmwareProductType`, on the table reader of
+`preboot-exp-visionos_virtual_product`). A board tree that is not an iPhone's,
+names the VM's product, or whose product-id the table lacks or lists as virtual
+is refused, and the patch is recorded as failed.
+
+| Guest | Board product-id | Type in the table | Before | After |
+| --- | --- | --- | --- | --- |
+| iPhone17,3, iOS 26.6.2 23G90 | D47AP `1c2775a0…` (record 55) | `0x32bfe8d5` | `0xe474c033`, the VM's (record 485) | `0x32bfe8d5` in apps, SpringBoard and backboardd |
+
+Presenting D47AP's product-id in the device tree instead, as the Duo does,
+boot-looped the guest on backboardd's secure indicator. Evidence:
+`Research/Guest/iphone_product_type.md`.
+
 ## Answers for vphone600's syscfg placeholders (2026-11-14)
 
 **Symptom.** A `minimal` guest with Developer Mode pairs with Xcode, and a second

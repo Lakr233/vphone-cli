@@ -85,7 +85,7 @@ public enum CustomFirmwareVisionOSVirtualProduct {
         return products
     }
 
-    private static func constants(of image: String, in chunks: DyldSharedCacheChunkSet) throws -> Data {
+    static func constants(of image: String, in chunks: DyldSharedCacheChunkSet) throws -> Data {
         let address = try DyldSharedCacheSymbolResolver(chunks: chunks).headerAddress(ofImage: image)
         let prefix = try chunks.readAtVMA(address, length: 32)
         let commands = Int(prefix.loadLE(UInt32.self, at: 20))

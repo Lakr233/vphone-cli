@@ -445,6 +445,7 @@ jobs:
             test-cellular \
             test-gyroscope \
             test-hinge \
+            test-product-type \
             test-bthci \
             test-mach-ports-compat \
             test-x1-task-exceptions \
