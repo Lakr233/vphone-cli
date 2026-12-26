@@ -11,16 +11,22 @@
 #define NBD_MAGIC          0x4e42444d41474943ULL
 #define NBD_OPTS_MAGIC     0x49484156454f5054ULL
 #define NBD_REP_MAGIC      0x0003e889045565a9ULL
-#define NBD_REQUEST_MAGIC  0x25609513U
-#define NBD_REPLY_MAGIC    0x67446698U
+#define NBD_REQUEST_MAGIC          0x25609513U
+#define NBD_REPLY_MAGIC            0x67446698U
+#define NBD_STRUCTURED_REPLY_MAGIC 0x668e33efU
 
 enum {
     NBD_FLAG_FIXED_NEWSTYLE = 1, NBD_FLAG_NO_ZEROES = 2,
-    NBD_OPT_GO = 7, NBD_REP_ACK = 1, NBD_REP_INFO = 3, NBD_INFO_EXPORT = 0, NBD_INFO_BLOCK_SIZE = 3,
+    NBD_OPT_GO = 7, NBD_OPT_STRUCTURED_REPLY = 8,
+    NBD_REP_ACK = 1, NBD_REP_INFO = 3, NBD_INFO_EXPORT = 0, NBD_INFO_BLOCK_SIZE = 3,
     NBD_FLAG_HAS_FLAGS = 1, NBD_FLAG_READ_ONLY = 2, NBD_FLAG_SEND_FLUSH = 4, NBD_FLAG_SEND_FUA = 8,
     NBD_FLAG_SEND_TRIM = 32, NBD_FLAG_SEND_WRITE_ZEROES = 64, NBD_FLAG_CAN_MULTI_CONN = 256,
     NBD_CMD_READ = 0, NBD_CMD_WRITE = 1, NBD_CMD_DISC = 2, NBD_CMD_FLUSH = 3, NBD_CMD_TRIM = 4,
     NBD_CMD_WRITE_ZEROES = 6, NBD_CMD_FLAG_FUA = 1,
+    NBD_REPLY_FLAG_DONE = 1,
+    NBD_REPLY_TYPE_NONE = 0, NBD_REPLY_TYPE_OFFSET_DATA = 1, NBD_REPLY_TYPE_OFFSET_HOLE = 2,
+    NBD_REPLY_TYPE_ERR_BIT = 1U << 15, NBD_REPLY_TYPE_ERROR = (1U << 15) | 1U,
+    NBD_REPLY_TYPE_ERROR_OFFSET = (1U << 15) | 2U,
     NBD_EPERM = 1, NBD_EIO = 5, NBD_ENOMEM = 12, NBD_EINVAL = 22, NBD_ENOSPC = 28, NBD_ENOTSUP = 95,
     NBD_ESHUTDOWN = 108,
 };
@@ -31,6 +37,9 @@ enum {
 #define NBD_TX_BATCH       64U
 #define NBD_TX_MAX_IOV     128U
 #define NBD_TX_COAL_BYTES  (512U * 1024U)
+#define NBD_MAX_CHUNKS     4096U
+
+_Static_assert(NBD_TX_MAX_IOV >= BLKIO_OP_PARTS + 1U, "single write op must fit in tx_iov");
 #define NBD_RX_BUF         (256U * 1024U)
 #define NBD_NAME_MAX       1024U
 #define NBD_SOCKBUF        (4 * 1024 * 1024)
@@ -48,13 +57,20 @@ struct nbd_info {
     uint64_t size;
     uint16_t flags;
     uint32_t max_block;
+    bool     structured_reply;
+};
+
+struct nbd_range {
+    uint32_t lo, hi;
 };
 
 struct nbd_slot {
-    blkio_op_t *op;
-    uint32_t    serial;
-    bool        sending; /* Part of the active writev() batch */
-    bool        sent;    /* Every byte of the request was handed to the kernel */
+    blkio_op_t       *op;
+    uint32_t          serial, covered, chunks, err_code;
+    struct nbd_range *ranges;
+    uint32_t          nranges, rcap;
+    bool              sending; /* Part of the active writev() batch */
+    bool              sent;    /* Every byte of the request was handed to the kernel */
 };
 
 struct nbd_tx_item {
@@ -77,7 +93,7 @@ struct nbd_conn {
     struct nbd_tx_item  tx_items[NBD_TX_BATCH];
     uint32_t            tx_nitems, tx_done_items, tx_niov, tx_iov_idx, rx_waiting;
     size_t              tx_sent, tx_total;
-    bool                tx_busy, tx_stalled;
+    bool                tx_busy, tx_stalled, structured_reply;
     uint32_t            outstanding;
     uint64_t            busy_since, last_reply;
     uint8_t            *rxbuf;

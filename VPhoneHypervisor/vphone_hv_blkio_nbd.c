@@ -11,7 +11,7 @@
 #include <unistd.h>
 
 /*
- * NBD client: fixed newstyle handshake with NBD_OPT_GO, simple replies.
+ * NBD client: fixed newstyle handshake with NBD_OPT_STRUCTURED_REPLY and NBD_OPT_GO.
  *
  * A session is one connection, or several when the server advertises CAN_MULTI_CONN. Losing any of
  * them ends the whole session: everything unanswered goes back to the engine as BLKIO_RETRY and the
@@ -326,30 +326,232 @@ static bool storage_refused_locked(struct nbd *n, blkio_op_t *op, uint32_t code)
     return true;
 }
 
+static void slot_reset_ranges(struct nbd_slot *sl) {
+    free(sl->ranges);
+    sl->ranges = NULL;
+    sl->nranges = sl->rcap = 0U;
+}
+
+/* Records a non-overlapping [lo, hi) read chunk on sl. Keeps the in-order case allocation-free. */
+static bool slot_cover_range(struct nbd_slot *sl, uint32_t lo, uint32_t hi) {
+    if (lo >= hi || lo < sl->covered) return false;
+    if (lo == sl->covered) {
+        sl->covered = hi;
+        if (sl->nranges > 0U && sl->ranges[0].lo < sl->covered) return false;
+        if (sl->nranges > 0U && sl->ranges[0].lo == sl->covered) {
+            sl->covered = sl->ranges[0].hi;
+            memmove(&sl->ranges[0], &sl->ranges[1], (size_t)(--sl->nranges) * sizeof(*sl->ranges));
+        }
+        return true;
+    }
+    uint32_t pos = 0U;
+    while (pos < sl->nranges && sl->ranges[pos].hi <= lo) pos++;
+    if (pos < sl->nranges && sl->ranges[pos].lo < hi) return false; /* Overlap */
+    bool touch_prev = pos > 0U && sl->ranges[pos - 1U].hi == lo;
+    bool touch_next = pos < sl->nranges && sl->ranges[pos].lo == hi;
+    if (touch_prev && touch_next) {
+        sl->ranges[pos - 1U].hi = sl->ranges[pos].hi;
+        memmove(&sl->ranges[pos], &sl->ranges[pos + 1U], (size_t)(--sl->nranges - pos) * sizeof(*sl->ranges));
+    } else if (touch_prev) {
+        sl->ranges[pos - 1U].hi = hi;
+    } else if (touch_next) {
+        sl->ranges[pos].lo = lo;
+    } else {
+        if (sl->nranges == sl->rcap) {
+            uint32_t ncap = sl->rcap ? sl->rcap * 2U : 8U;
+            struct nbd_range *nr = realloc(sl->ranges, (size_t)ncap * sizeof(*nr));
+            if (!nr) abort();
+            sl->ranges = nr;
+            sl->rcap = ncap;
+        }
+        memmove(&sl->ranges[pos + 1U], &sl->ranges[pos], (size_t)(sl->nranges - pos) * sizeof(*sl->ranges));
+        sl->ranges[pos] = (struct nbd_range){ lo, hi };
+        sl->nranges++;
+    }
+    return true;
+}
+
+static bool rx_iov_range(struct nbd_conn *c, blkio_op_t *op, uint32_t rel, uint32_t len) {
+    uint32_t skip = rel;
+    for (uint32_t i = 0; i < op->iovcnt && len > 0U; i++) {
+        uint32_t ilen = (uint32_t)op->iov[i].iov_len;
+        if (skip >= ilen) { skip -= ilen; continue; }
+        uint32_t take = ilen - skip < len ? ilen - skip : len;
+        if (!rx_exact(c, (uint8_t *)op->iov[i].iov_base + skip, take)) return false;
+        skip = 0U;
+        len -= take;
+    }
+    return len == 0U;
+}
+
+static void zero_iov_range(blkio_op_t *op, uint32_t rel, uint32_t len) {
+    uint32_t skip = rel;
+    for (uint32_t i = 0; i < op->iovcnt && len > 0U; i++) {
+        uint32_t ilen = (uint32_t)op->iov[i].iov_len;
+        if (skip >= ilen) { skip -= ilen; continue; }
+        uint32_t take = ilen - skip < len ? ilen - skip : len;
+        memset((uint8_t *)op->iov[i].iov_base + skip, 0, take);
+        skip = 0U;
+        len -= take;
+    }
+}
+
+static struct nbd_slot *rx_lookup_slot_locked(struct nbd_conn *c, uint64_t cookie) {
+    struct nbd *n = c->n;
+    uint32_t s = (uint32_t)cookie;
+    struct nbd_slot *sl = s < NBD_SLOTS ? &c->slots[s] : NULL;
+    bool known = sl && sl->op && sl->serial == (uint32_t)(cookie >> 32);
+    /* A reply may overtake the sender's bookkeeping, but never the request itself. The condition is
+     * shared, so being woken says nothing about the sender; only time does. */
+    uint64_t limit = 0ULL;
+    while (known && !sl->sent && sl->sending && !n->broken) {
+        uint64_t now = blkio_now_ns();
+        if (limit == 0ULL) limit = now + NBD_EARLY_REPLY_MS * 1000000ULL;
+        if (now >= limit) break;
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 50L * 1000000L };
+        c->rx_waiting++;
+        (void)pthread_cond_timedwait_relative_np(&c->cond, &n->lock, &ts);
+        c->rx_waiting--;
+    }
+    if (n->broken || !known || !sl->sent) return NULL;
+    return sl;
+}
+
+static void rx_finish_slot(struct nbd_conn *c, uint32_t s, uint32_t code) {
+    struct nbd *n = c->n;
+    pthread_mutex_lock(&n->lock);
+    struct nbd_slot *sl = &c->slots[s];
+    blkio_op_t *op = sl->op;
+    sl->op = NULL;
+    slot_reset_ranges(sl);
+    bool starved = c->nfree == 0U;
+    c->free_slots[c->nfree++] = (uint16_t)s;
+    c->outstanding--;
+    c->last_reply = blkio_now_ns();
+    n->session_replies++;
+    if (starved) pthread_cond_broadcast(&c->cond);
+    pthread_mutex_unlock(&n->lock);
+    n->ev.op_done(n->ev.ctx, op, reply_errno(code));
+}
+
+static bool rx_break_malformed(struct nbd *n) {
+    pthread_mutex_lock(&n->lock);
+    session_break_locked(n, "malformed reply");
+    pthread_mutex_unlock(&n->lock);
+    return false;
+}
+
+static bool rx_structured_chunk(struct nbd_conn *c, uint8_t h[20]) {
+    struct nbd *n = c->n;
+    if (!rx_exact(c, h + 16, 4)) return false;
+    uint16_t flags = blkio_nbd_get16(h + 4), type = blkio_nbd_get16(h + 6);
+    uint64_t cookie = blkio_nbd_get64(h + 8);
+    uint32_t len = blkio_nbd_get32(h + 16), s = (uint32_t)cookie;
+    bool done = (flags & NBD_REPLY_FLAG_DONE) != 0U;
+    if ((flags & ~NBD_REPLY_FLAG_DONE) != 0U) return rx_break_malformed(n);
+
+    pthread_mutex_lock(&n->lock);
+    struct nbd_slot *sl = rx_lookup_slot_locked(c, cookie);
+    if (!sl || ++sl->chunks > NBD_MAX_CHUNKS) {
+        session_break_locked(n, "malformed reply");
+        pthread_mutex_unlock(&n->lock);
+        return false;
+    }
+    blkio_op_t *op = sl->op;
+    c->last_reply = blkio_now_ns();
+    pthread_mutex_unlock(&n->lock);
+
+    if (type == NBD_REPLY_TYPE_NONE) {
+        if (!done || len != 0U) return rx_break_malformed(n);
+    } else if (type == NBD_REPLY_TYPE_OFFSET_DATA) {
+        uint8_t b[8];
+        if (op->kind != VPHONE_BLKIO_READ || len <= 8U || len - 8U > op->length) return rx_break_malformed(n);
+        if (!rx_exact(c, b, sizeof(b))) return false;
+        uint64_t chunk_off = blkio_nbd_get64(b);
+        uint32_t dlen = len - 8U;
+        if (chunk_off < op->offset || chunk_off - op->offset > op->length - dlen) return rx_break_malformed(n);
+        uint32_t rel = (uint32_t)(chunk_off - op->offset);
+        pthread_mutex_lock(&n->lock);
+        bool ok_range = slot_cover_range(sl, rel, rel + dlen);
+        pthread_mutex_unlock(&n->lock);
+        if (!ok_range) return rx_break_malformed(n);
+        if (!rx_iov_range(c, op, rel, dlen)) return false;
+    } else if (type == NBD_REPLY_TYPE_OFFSET_HOLE) {
+        uint8_t b[12];
+        if (op->kind != VPHONE_BLKIO_READ || len != sizeof(b)) return rx_break_malformed(n);
+        if (!rx_exact(c, b, sizeof(b))) return false;
+        uint64_t chunk_off = blkio_nbd_get64(b);
+        uint32_t hlen = blkio_nbd_get32(b + 8);
+        if (hlen == 0U || chunk_off < op->offset || hlen > op->length || chunk_off - op->offset > op->length - hlen) {
+            return rx_break_malformed(n);
+        }
+        uint32_t rel = (uint32_t)(chunk_off - op->offset);
+        pthread_mutex_lock(&n->lock);
+        bool ok_range = slot_cover_range(sl, rel, rel + hlen);
+        pthread_mutex_unlock(&n->lock);
+        if (!ok_range) return rx_break_malformed(n);
+        zero_iov_range(op, rel, hlen);
+    } else if (type & NBD_REPLY_TYPE_ERR_BIT) {
+        uint8_t eb[4096];
+        if (len < 6U || len > sizeof(eb)) return rx_break_malformed(n);
+        if (!rx_exact(c, eb, len)) return false;
+        uint32_t code = blkio_nbd_get32(eb);
+        uint16_t mlen = blkio_nbd_get16(eb + 4);
+        if (code == 0U || 6U + (uint32_t)mlen > len ||
+            (type == NBD_REPLY_TYPE_ERROR && 6U + (uint32_t)mlen != len) ||
+            (type == NBD_REPLY_TYPE_ERROR_OFFSET && 6U + (uint32_t)mlen + 8U != len)) {
+            return rx_break_malformed(n);
+        }
+        pthread_mutex_lock(&n->lock);
+        if (storage_refused_locked(n, op, code)) {
+            session_break_locked(n, code == NBD_EIO ? "server reports an I/O error" : "server is shutting down");
+            pthread_mutex_unlock(&n->lock);
+            return false;
+        }
+        if (code == NBD_ESHUTDOWN) {
+            session_break_locked(n, "server is shutting down");
+            pthread_mutex_unlock(&n->lock);
+            return false;
+        }
+        if (sl->err_code == 0U) sl->err_code = code;
+        pthread_mutex_unlock(&n->lock);
+    } else {
+        return rx_break_malformed(n);
+    }
+
+    if (!done) return true;
+    pthread_mutex_lock(&n->lock);
+    uint32_t err_code = sl->err_code;
+    bool complete = err_code != 0U || op->kind != VPHONE_BLKIO_READ ||
+                    (sl->covered == op->length && sl->nranges == 0U);
+    if (!complete) {
+        session_break_locked(n, "malformed reply");
+        pthread_mutex_unlock(&n->lock);
+        return false;
+    }
+    if (op->kind == VPHONE_BLKIO_TRIM && err_code == 0U) n->trim_refusals = 0U;
+    pthread_mutex_unlock(&n->lock);
+    rx_finish_slot(c, s, err_code);
+    return true;
+}
+
 static void *rx_main(void *arg) {
     struct nbd_conn *c = arg;
     struct nbd *n = c->n;
     blkio_thread_setup("vphone-nbd-rx");
-    uint8_t h[16];
-    while (rx_exact(c, h, sizeof(h))) {
+    uint8_t h[20];
+    while (rx_exact(c, h, 16)) {
+        uint32_t magic = blkio_nbd_get32(h);
+        if (magic == NBD_STRUCTURED_REPLY_MAGIC && c->structured_reply) {
+            if (!rx_structured_chunk(c, h)) break;
+            continue;
+        }
         uint64_t cookie = blkio_nbd_get64(h + 8);
         uint32_t s = (uint32_t)cookie, code = blkio_nbd_get32(h + 4);
         pthread_mutex_lock(&n->lock);
-        struct nbd_slot *sl = s < NBD_SLOTS ? &c->slots[s] : NULL;
-        bool known = blkio_nbd_get32(h) == NBD_REPLY_MAGIC && sl && sl->op && sl->serial == (uint32_t)(cookie >> 32);
-        /* A reply may overtake the sender's bookkeeping, but never the request itself. The condition is
-         * shared, so being woken says nothing about the sender; only time does. */
-        uint64_t limit = 0ULL;
-        while (known && !sl->sent && c->tx_busy && sl->sending && !n->broken) {
-            uint64_t now = blkio_now_ns();
-            if (limit == 0ULL) limit = now + NBD_EARLY_REPLY_MS * 1000000ULL;
-            if (now >= limit) break;
-            struct timespec ts = { .tv_sec = 0, .tv_nsec = 50L * 1000000L };
-            c->rx_waiting++;
-            (void)pthread_cond_timedwait_relative_np(&c->cond, &n->lock, &ts);
-            c->rx_waiting--;
-        }
-        if (n->broken || !known || !sl->sent) {
+        struct nbd_slot *sl = magic == NBD_REPLY_MAGIC ? rx_lookup_slot_locked(c, cookie) : NULL;
+        if (!sl || (c->structured_reply && sl->op->kind == VPHONE_BLKIO_READ && code == 0U) ||
+            sl->covered != 0U || sl->nranges != 0U || sl->chunks != 0U) {
             session_break_locked(n, "malformed reply");
             pthread_mutex_unlock(&n->lock);
             break;
@@ -371,16 +573,7 @@ static void *rx_main(void *arg) {
             for (uint32_t i = 0; ok && i < op->iovcnt; i++) ok = rx_exact(c, op->iov[i].iov_base, op->iov[i].iov_len);
         }
         if (!ok) break;
-        pthread_mutex_lock(&n->lock);
-        sl->op = NULL;
-        bool starved = c->nfree == 0U;
-        c->free_slots[c->nfree++] = (uint16_t)s;
-        c->outstanding--;
-        c->last_reply = blkio_now_ns();
-        n->session_replies++;
-        if (starved) pthread_cond_broadcast(&c->cond);
-        pthread_mutex_unlock(&n->lock);
-        n->ev.op_done(n->ev.ctx, op, reply_errno(code));
+        rx_finish_slot(c, s, code);
     }
     /* The server executes what it already received. Let it finish and close, so that nothing from
      * this connection can land after the same writes are sent again on the next one. */
@@ -398,15 +591,17 @@ static void *rx_main(void *arg) {
 
 /* ---- Sessions ---- */
 
-static void conn_init(struct nbd *n, struct nbd_conn *c, int fd) {
+static void conn_init(struct nbd *n, struct nbd_conn *c, int fd, bool structured_reply) {
     /* serial keeps counting across sessions, so a cookie of an old one never matches. */
     c->n = n;
     c->fd = fd;
     c->tx_nitems = c->tx_done_items = c->tx_niov = c->tx_iov_idx = c->rx_waiting = 0U;
     c->tx_sent = c->tx_total = 0U;
     c->tx_busy = c->tx_stalled = false;
+    c->structured_reply = structured_reply;
     c->outstanding = c->rx_head = c->rx_tail = c->nfree = 0U;
     c->busy_since = c->last_reply = 0ULL;
+    for (uint32_t s = 0; s < NBD_SLOTS; s++) slot_reset_ranges(&c->slots[s]);
     memset(c->slots, 0, sizeof(c->slots));
     drain_wake(c);
     for (uint32_t i = 0; i < NBD_SLOTS; i++) c->free_slots[c->nfree++] = (uint16_t)(NBD_SLOTS - 1U - i);
@@ -450,11 +645,15 @@ static int session_open(struct nbd *n, bool first) {
         for (; nc < n->want_conns; nc++) {
             struct nbd_info more;
             if (blkio_nbd_open_conn(ep, &more, 1500, &fds[nc]) != 0) break;
-            if (more.size != info.size || more.flags != info.flags) { close(fds[nc]); break; }
+            if (more.size != info.size || more.flags != info.flags ||
+                more.structured_reply != info.structured_reply) {
+                close(fds[nc]);
+                break;
+            }
         }
         if (nc < n->want_conns) BLKIO_LOG("%s accepted %u of %u connections\n", ep->label, nc, n->want_conns);
     }
-    for (uint32_t i = 0; i < nc; i++) conn_init(n, &n->conns[i], fds[i]);
+    for (uint32_t i = 0; i < nc; i++) conn_init(n, &n->conns[i], fds[i], info.structured_reply);
     n->nconns = nc;
     n->base.nconn = nc;
     return 0;
@@ -494,6 +693,7 @@ static void session_teardown(struct nbd *n) {
         for (uint32_t s = 0; s < NBD_SLOTS; s++) {
             if (c->slots[s].op) TAILQ_INSERT_TAIL(&back, c->slots[s].op, link);
             c->slots[s].op = NULL;
+            slot_reset_ranges(&c->slots[s]);
         }
         TAILQ_CONCAT(&back, &c->queue[0], link);
         TAILQ_CONCAT(&back, &c->queue[1], link);

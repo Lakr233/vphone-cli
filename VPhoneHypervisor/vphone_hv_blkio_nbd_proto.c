@@ -180,6 +180,28 @@ static int handshake(int fd, const char *name, struct nbd_info *out, uint64_t de
     blkio_nbd_put32(b, NBD_FLAG_FIXED_NEWSTYLE | (sflags & NBD_FLAG_NO_ZEROES));
     if ((e = io_exact(fd, b, 4, true, deadline))) return e;
 
+    /* Negotiate structured replies when supported so sparse servers can send OFFSET_HOLE descriptors
+     * instead of zero-filled read payloads; fall back cleanly to simple replies on NBD_REP_ERR_UNSUP. */
+    uint8_t sropt[16];
+    blkio_nbd_put64(sropt, NBD_OPTS_MAGIC);
+    blkio_nbd_put32(sropt + 8, NBD_OPT_STRUCTURED_REPLY);
+    blkio_nbd_put32(sropt + 12, 0U);
+    if ((e = io_exact(fd, sropt, sizeof(sropt), true, deadline))) return e;
+    if ((e = io_exact(fd, b, 20, false, deadline))) return e;
+    uint32_t sr_type = blkio_nbd_get32(b + 12), sr_len = blkio_nbd_get32(b + 16);
+    if (blkio_nbd_get64(b) != NBD_REP_MAGIC || blkio_nbd_get32(b + 8) != NBD_OPT_STRUCTURED_REPLY || sr_len > 4096U) {
+        return EPROTO;
+    }
+    uint8_t sr_data[4096];
+    if ((e = io_exact(fd, sr_data, sr_len, false, deadline))) return e;
+    bool structured = false;
+    if (sr_type == NBD_REP_ACK) {
+        if (sr_len != 0U) return EPROTO;
+        structured = true;
+    } else if (!(sr_type & 0x80000000U)) {
+        return EPROTO;
+    }
+
     /* No information request: in particular not BLOCK_SIZE, which would oblige us to align every
      * request to the server's preferred minimum. Without it the server has to take 512-byte I/O. */
     uint32_t nlen = (uint32_t)strlen(name);
@@ -193,7 +215,7 @@ static int handshake(int fd, const char *name, struct nbd_info *out, uint64_t de
     if ((e = io_exact(fd, opt, 22U + nlen, true, deadline))) return e;
 
     bool have_export = false;
-    *out = (struct nbd_info){ .max_block = 32U << 20 };
+    *out = (struct nbd_info){ .max_block = 32U << 20, .structured_reply = structured };
     for (uint32_t replies = 0; replies < 64U; replies++) {
         if ((e = io_exact(fd, b, 20, false, deadline))) return e;
         uint32_t type = blkio_nbd_get32(b + 12), len = blkio_nbd_get32(b + 16);
