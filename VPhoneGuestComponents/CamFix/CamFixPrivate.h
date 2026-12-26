@@ -55,6 +55,14 @@ CFX_HIDDEN void cfx_install_setActiveFormat_hook(void);
 CFX_HIDDEN void cfx_install_exposure_hooks(void);
 CFX_HIDDEN void cfx_stamp_exif(CMSampleBufferRef sb, double meanLuma);
 
+// MARK: - device zoom (Device/CamFixZoom.m)
+
+// Current virtual-camera zoom (>= 1) for a camera index; 1 for an invalid one.
+CFX_HIDDEN double cfx_device_zoom_for_camera(int cam);
+// Re-read the device's zoom after AVFoundation changed it internally.
+CFX_HIDDEN void cfx_zoom_note_device(id device);
+CFX_HIDDEN void cfx_install_zoom_hooks(void);
+
 // MARK: - photos (Photo/)
 
 CFX_HIDDEN id cfx_build_avcapturephoto_with_request(

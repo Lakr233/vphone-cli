@@ -93,12 +93,17 @@ static void cfx_pump_preview_once(void) {
   NSMutableArray *targets = [NSMutableArray arrayWithCapacity:layers.count];
   NSMutableArray *images = [NSMutableArray arrayWithCapacity:layers.count];
   for (AVCaptureVideoPreviewLayer *layer in layers) {
-    CGImageRef img = tapImg;
+    AVCaptureSession *session = nil;
+    @try { session = layer.session; } @catch (NSException *e) {}
+    int cam = session ? cfx_session_vcam_index(session) : 0;
+    if (cam < 0) cam = 0;
+    // The graph tap is a full, unzoomed frame. Whenever the camera has a
+    // digital zoom (in above 1x or out below 1x), take the per-layer shm
+    // path so preview reflects the device zoom like real hardware.
+    double zoom = cfx_device_zoom_for_camera(cam);
+    BOOL zoomed = zoom < 1.0 - 1e-4 || zoom > 1.0 + 1e-4;
+    CGImageRef img = zoomed ? NULL : tapImg;
     if (!img) {
-      AVCaptureSession *session = nil;
-      @try { session = layer.session; } @catch (NSException *e) {}
-      int cam = session ? cfx_session_vcam_index(session) : 0;
-      if (cam < 0) cam = 0;
       if (!built[cam]) {
         camImg[cam] = cfx_build_cgimage_from_shm(cam);
         built[cam] = YES;
