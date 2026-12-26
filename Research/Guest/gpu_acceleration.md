@@ -18,3 +18,4 @@ cloudOS 26.4 (23E5207q) kernel, iPadOS 26.6.2 (23G90) userland, iPad Pro guests
 - [Heap textures and index buffers](gpu_acceleration/heaps.md)
 - [OpenGL ES](gpu_acceleration/opengl-es.md)
 - [Leaf Encoder `endEncoding`](gpu_acceleration/end-encoding.md)
+- [Memoryless attachments read before they are written](gpu_acceleration/memoryless-attachments.md)

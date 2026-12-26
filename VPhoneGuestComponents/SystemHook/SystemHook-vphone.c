@@ -22,6 +22,7 @@ static int vpInBootstrap;
 extern void vpInstallSurfaceAdapter(void);
 extern void vpInstallIOS18GPUTransport(void);
 extern void vpInstallParavirtEncoderEndEncoding(void);
+extern void vpInstallParavirtMemorylessClear(void);
 extern void vpInstallIOS17AstronomyBackground(const char *marker);
 extern void vpUseIOS18SafariSoftwareRendering(void);
 extern bool vpUsesIOS17GPUTransport(void);
@@ -273,6 +274,7 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     vpInstallSurfaceAdapter();
     vpInstallIOS18GPUTransport();
     vpInstallParavirtEncoderEndEncoding();
+    vpInstallParavirtMemorylessClear();
     // Request cross-boot reuse at constructor entry: libCoreFSCache normally
     // invalidates Metal caches when the boot session changes. Preserve an
     // explicit environment setting. See Research/Guest/gpu_acceleration.md.

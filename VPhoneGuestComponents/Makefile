@@ -1063,6 +1063,18 @@ test-paravirt-encoder:
 		-framework Foundation -framework Metal
 	@$(OUT)/ParavirtEncoderEndEncodingTests $(OUT)/ParavirtEncoderMockDriver.dylib
 
+.PHONY: test-paravirt-memoryless
+test-paravirt-memoryless:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-DVP_PARAVIRT_MOCK_DRIVER -dynamiclib \
+		-o $(OUT)/ParavirtMemorylessMockDriver.dylib Tests/ParavirtMemorylessClearTests.m \
+		-framework Foundation -framework Metal
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-o $(OUT)/ParavirtMemorylessClearTests Tests/ParavirtMemorylessClearTests.m SystemHook/VPhoneParavirtMemoryless.c \
+		-framework Foundation -framework Metal
+	@$(OUT)/ParavirtMemorylessClearTests $(OUT)/ParavirtMemorylessMockDriver.dylib
+
 .PHONY: test-mach-ports-compat
 test-mach-ports-compat: $(MACHPORTS_STAMP)
 	@mkdir -p ../.build/machports-test
