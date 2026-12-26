@@ -220,12 +220,20 @@ extension GuestAPI {
     }
 
     static func tapSemanticElement(_ selector: ElementSelector) throws -> [String: Any] {
+        interfaceLock.lock()
+        var holdingInterface = true
+        defer { if holdingInterface { interfaceLock.unlock() } }
         let (result, snapshot) = try readSemanticElements()
         guard let hit = try semanticSelection(result, selector: selector) else { throw IcliError.failed("element not found") }
         guard let x = semanticNumber(hit["x"]), let y = semanticNumber(hit["y"]) else { throw IcliError.failed("element has no tap point") }
         guard snapshot.sceneFrame.contains(CGPoint(x: x, y: y)) else {
             throw IcliError.unavailable("Accessibility activation point is outside the verified foreground scene")
         }
+        interfaceLock.unlock()
+        holdingInterface = false
+
+        try acquireInputTurn()
+        defer { releaseInputTurn() }
         _ = try withInterfaceGeometry(snapshot.geometry) { try tap(x: x, y: y) }
         return ["tapped": true, "element": hit]
     }
@@ -233,11 +241,17 @@ extension GuestAPI {
     static func waitForSemanticElement(_ selector: ElementSelector, appear: Bool, timeout: TimeInterval) throws -> [String: Any] {
         let started = ProcessInfo.processInfo.systemUptime
         repeat {
-            let result = try semanticElements()
+            if GuestRequestContext.isCancelled {
+                throw GuestAPIError.operationFailed("element wait stopped because the client disconnected")
+            }
+            let result = try interfaceLock.withLock { try semanticElements() }
             let hit = try semanticSelection(result, selector: selector)
             if (hit != nil) == appear {
                 return ["found": hit != nil, "disappeared": hit == nil,
                         "waited_ms": Int((ProcessInfo.processInfo.systemUptime - started) * 1000), "element": hit ?? [:]]
+            }
+            if GuestRequestContext.isCancelled {
+                throw GuestAPIError.operationFailed("element wait stopped because the client disconnected")
             }
             let remaining = timeout - (ProcessInfo.processInfo.systemUptime - started)
             if remaining <= 0 { break }

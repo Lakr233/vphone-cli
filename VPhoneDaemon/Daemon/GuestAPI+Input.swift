@@ -5,15 +5,43 @@ import IcliKit
 // MARK: - Buttons, Text, Gestures
 
 extension GuestAPI {
+    /// Text, gestures, keys, element taps and passcode entry share one turn so
+    /// two callers never interleave keystrokes or passcode digits.
+    static let inputTurn = GuestTurn()
+
+    static func acquireInputTurn(timeout: TimeInterval = 30) throws {
+        try inputTurn.acquire(
+            timeout: timeout,
+            busyMessage: "another input call is running; try again",
+            goneMessage: "the client disconnected before input ran",
+        )
+    }
+
+    static func releaseInputTurn() {
+        inputTurn.release()
+    }
+
     /// Gesture coordinates are screen points, as `device.screen` reports them.
     static func executeInput(_ m: InputMethod, _ params: [String: Any]) throws -> [String: Any] {
+        try acquireInputTurn()
+        defer { releaseInputTurn() }
         switch m {
         case .inputButton:
             return try pressButton(string(params, "name"))
         case .inputKey:
             return try pressKey(string(params, "name"))
         case .inputType:
-            var result = try typeText(string(params, "text"), delayMS: number(params, "delay_ms", default: 30))
+            var stopped = false
+            var result = try typeText(string(params, "text"), delayMS: number(params, "delay_ms", default: 30)) {
+                if GuestRequestContext.isCancelled {
+                    stopped = true
+                    return true
+                }
+                return false
+            }
+            if stopped {
+                throw GuestAPIError.operationFailed("input.type stopped because the client disconnected")
+            }
             result["stopped"] = nil // icli's addition, for callers that can stop it
             return result
         case .inputPaste:
@@ -75,36 +103,7 @@ extension GuestAPI {
     }
 
     static func executeInterface(_ m: InterfaceMethod, _ params: [String: Any]) throws -> [String: Any] {
-        interfaceLock.lock()
-        defer { interfaceLock.unlock() }
         switch m {
-        case .uiTree, .accessibilityTree:
-            if let value = params["nested"] {
-                guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
-                    throw GuestAPIError.invalidRequest("nested must be a boolean", hint: "true or false")
-                }
-            }
-            if bool(params, "nested") {
-                return try nestedHierarchy(params)
-            }
-            return try semanticElements(
-                maxElements: (params["max_elements"] as? NSNumber)?.intValue ?? 500,
-                visibleOnly: bool(params, "visible_only", default: true),
-                clickableOnly: bool(params, "clickable_only"),
-                limit: (params["limit"] as? NSNumber)?.intValue,
-            )
-        case .uiElementAt:
-            return try elementAtForeground(x: requiredNumber(params, "x"), y: requiredNumber(params, "y"))
-        case .uiTapElement:
-            return try tapSemanticElement(selector(params))
-        case .uiWait, .uiWaitGone:
-            // Checked here so the refusal names timeout_ms in milliseconds;
-            // IcliKit's own check speaks in seconds.
-            let timeout = number(params, "timeout_ms", default: 10000)
-            guard timeout.isFinite, (0 ... 60000).contains(timeout) else {
-                throw GuestAPIError.invalidRequest("timeout_ms must be 0–60000")
-            }
-            return try waitForSemanticElement(selector(params), appear: m == .uiWait, timeout: timeout / 1000)
         case .uiOcr:
             try requireTextRecognition()
             return try GuestTextRecognition.explained {
@@ -113,11 +112,49 @@ extension GuestAPI {
                     minConfidence: Float(number(params, "min_confidence", default: 0.3)),
                 )
             }
+        case .uiWait, .uiWaitGone:
+            // Checked here so the refusal names timeout_ms in milliseconds;
+            // IcliKit's own check speaks in seconds. Each poll locks
+            // `interfaceLock` only around its AX query, never while sleeping.
+            let timeout = number(params, "timeout_ms", default: 10000)
+            guard timeout.isFinite, (0 ... 60000).contains(timeout) else {
+                throw GuestAPIError.invalidRequest("timeout_ms must be 0–60000")
+            }
+            return try waitForSemanticElement(selector(params), appear: m == .uiWait, timeout: timeout / 1000)
+        case .uiTapElement:
+            // Resolves under `interfaceLock`, then releases it before taking
+            // `inputTurn` so interface and input locks are never nested.
+            return try tapSemanticElement(selector(params))
+        case .uiTree, .accessibilityTree:
+            return try interfaceLock.withLock {
+                if let value = params["nested"] {
+                    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                        throw GuestAPIError.invalidRequest("nested must be a boolean", hint: "true or false")
+                    }
+                }
+                if bool(params, "nested") {
+                    return try nestedHierarchy(params)
+                }
+                return try semanticElements(
+                    maxElements: (params["max_elements"] as? NSNumber)?.intValue ?? 500,
+                    visibleOnly: bool(params, "visible_only", default: true),
+                    clickableOnly: bool(params, "clickable_only"),
+                    limit: (params["limit"] as? NSNumber)?.intValue,
+                )
+            }
+        case .uiElementAt:
+            return try interfaceLock.withLock {
+                try elementAtForeground(x: requiredNumber(params, "x"), y: requiredNumber(params, "y"))
+            }
         case .uiDescribe:
-            try requireTextRecognition()
-            return try describeForeground()
+            return try interfaceLock.withLock {
+                try requireTextRecognition()
+                return try describeForeground()
+            }
         case .uiElementActivate, .uiElementFocus, .uiElementSetValue, .uiElementAttributes:
-            return try executeElement(m, params)
+            return try interfaceLock.withLock {
+                try executeElement(m, params)
+            }
         }
     }
 

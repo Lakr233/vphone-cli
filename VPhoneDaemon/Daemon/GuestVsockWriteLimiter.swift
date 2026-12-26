@@ -18,6 +18,12 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
     typealias OutboundOut = IOData
 
     static let maximumWriteBytes = 32 * 1024
+    /// Bound outbound bytes buffered while a peer is not draining previous
+    /// flushed writes, so a stalled WebSocket or port-forward client cannot
+    /// grow vphoned's memory without limit.
+    static let maximumQueuedBytes = 16 * 1024 * 1024
+    /// Absolute ceiling on unflushed bytes when nothing has flushed yet.
+    private static let maximumUnflushedBytes = 128 * 1024 * 1024
 
     private struct Entry {
         var data: IOData
@@ -31,17 +37,24 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
     }
 
     private let limit: Int
+    private let maximumQueuedBytes: Int
     private var activeContext: ChannelHandlerContext?
     private var entries: [Entry] = []
     private var head = 0
+    private var queuedBytes = 0
     private var writeInFlight = false
     private var isDraining = false
     private var outputClosed = false
     private var pendingOutputClose: EventLoopPromise<Void>?
 
-    init(maximumWriteBytes: Int = GuestVsockWriteLimiter.maximumWriteBytes) {
+    init(
+        maximumWriteBytes: Int = GuestVsockWriteLimiter.maximumWriteBytes,
+        maximumQueuedBytes: Int = GuestVsockWriteLimiter.maximumQueuedBytes
+    ) {
         precondition(maximumWriteBytes > 0, "maximumWriteBytes must be positive")
+        precondition(maximumQueuedBytes > 0, "maximumQueuedBytes must be positive")
         limit = maximumWriteBytes
+        self.maximumQueuedBytes = maximumQueuedBytes
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
@@ -54,7 +67,20 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
             promise?.fail(ChannelError.outputClosed)
             return
         }
-        entries.append(Entry(data: unwrapOutboundIn(data), promise: promise, isFlushed: false))
+        let ioData = unwrapOutboundIn(data)
+        let incoming = Self.byteCount(ioData)
+        let cap = (writeInFlight || hasFlushedEntries)
+            ? maximumQueuedBytes
+            : max(maximumQueuedBytes, Self.maximumUnflushedBytes)
+        if incoming > cap - queuedBytes {
+            outputClosed = true
+            promise?.fail(ChannelError.outputClosed)
+            failAllPending(error: ChannelError.outputClosed)
+            context.close(mode: .all, promise: nil)
+            return
+        }
+        entries.append(Entry(data: ioData, promise: promise, isFlushed: false))
+        queuedBytes += incoming
     }
 
     func flush(context: ChannelHandlerContext) {
@@ -148,8 +174,10 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
         case var .byteBuffer(first):
             if first.readableBytes >= limit {
                 let slice = first.readSlice(length: limit)!
+                queuedBytes = max(0, queuedBytes - slice.readableBytes)
                 var promises: [EventLoopPromise<Void>] = []
                 if first.readableBytes == 0 {
+                    entries[head].data = .byteBuffer(first)
                     if let promise = popHead().promise {
                         promises.append(promise)
                     }
@@ -196,6 +224,7 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
                     }
                 } else {
                     var part = buffer.readSlice(length: room)!
+                    queuedBytes = max(0, queuedBytes - part.readableBytes)
                     combined.writeBuffer(&part)
                     entries[head].data = .byteBuffer(buffer)
                     break
@@ -230,12 +259,26 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
 
     private func popHead() -> Entry {
         let entry = entries[head]
+        queuedBytes = max(0, queuedBytes - Self.byteCount(entry.data))
         head += 1
         if head == entries.count {
             entries.removeAll(keepingCapacity: true)
             head = 0
+            queuedBytes = 0
+        } else if head >= 64, head * 2 >= entries.count {
+            entries.removeFirst(head)
+            head = 0
         }
         return entry
+    }
+
+    private static func byteCount(_ data: IOData) -> Int {
+        switch data {
+        case let .byteBuffer(buffer):
+            buffer.readableBytes
+        case let .fileRegion(region):
+            region.readableBytes
+        }
     }
 
     // MARK: - Promise Cleanup
@@ -254,11 +297,14 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
 
     private func failUnflushed(error: any Error) {
         while entries.count > head, !entries.last!.isFlushed {
-            entries.removeLast().promise?.fail(error)
+            let removed = entries.removeLast()
+            queuedBytes = max(0, queuedBytes - Self.byteCount(removed.data))
+            removed.promise?.fail(error)
         }
         if head == entries.count {
             entries.removeAll(keepingCapacity: true)
             head = 0
+            queuedBytes = 0
         }
     }
 
@@ -276,6 +322,7 @@ final class GuestVsockWriteLimiter: ChannelDuplexHandler, @unchecked Sendable {
         }
         entries.removeAll(keepingCapacity: true)
         head = 0
+        queuedBytes = 0
         if let closePromise = pendingOutputClose {
             pendingOutputClose = nil
             closePromise.fail(error)

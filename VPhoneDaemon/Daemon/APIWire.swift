@@ -100,11 +100,19 @@ final class APIEventHub: @unchecked Sendable {
         let recipients = Array(channels.values)
         lock.unlock()
         for channel in recipients {
-            channel.eventLoop.execute {
-                guard channel.isActive else { return }
+            channel.eventLoop.execute { [weak self] in
+                guard channel.isActive else {
+                    self?.remove(channel)
+                    return
+                }
                 var buffer = channel.allocator.buffer(capacity: reply.data.count)
                 buffer.writeBytes(reply.data)
-                channel.writeAndFlush(WebSocketFrame(fin: true, opcode: .text, data: buffer), promise: nil)
+                channel.writeAndFlush(WebSocketFrame(fin: true, opcode: .text, data: buffer)).whenComplete { [weak self] result in
+                    if case .failure = result {
+                        self?.remove(channel)
+                        channel.close(promise: nil)
+                    }
+                }
             }
         }
     }

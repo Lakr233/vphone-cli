@@ -70,19 +70,31 @@ NSDictionary<NSString *, id> *vp_external_display_diagnostics(void) {
 NSDictionary<NSString *, id> *vp_external_display_configure(BOOL enabled, NSInteger width, NSInteger height) {
     if (enabled && !((width == 1920 && height == 1080) || (width == 3840 && height == 2160)))
         return @{@"ok": @NO, @"error": @"Only 1920x1080 and 3840x2160 are supported"};
-    NSString *nonce = NSUUID.UUID.UUIDString;
-    NSDictionary *request = @{@"enabled": @(enabled), @"width": @(width), @"height": @(height), @"nonce": nonce};
-    if (![request writeToFile:requestPath atomically:YES]) return @{@"ok": @NO, @"error": @"Cannot write display request"};
-    NSDictionary<NSString *, id> *status = waitForExternalDisplayNotification(
-        "com.vphone.external-display.changed",
-        5.0,
-        ^{ notify_post("com.vphone.external-display.configure"); },
-        ^NSDictionary<NSString *, id> * {
-            NSDictionary *s = vp_external_display_status();
-            return [s[@"nonce"] isEqual:nonce] ? s : nil;
+    static dispatch_queue_t configureQueue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        configureQueue = dispatch_queue_create("com.vphone.vphoned.external-display-configure", DISPATCH_QUEUE_SERIAL);
+    });
+    __block NSDictionary<NSString *, id> *result = nil;
+    dispatch_sync(configureQueue, ^{
+        NSString *nonce = NSUUID.UUID.UUIDString;
+        NSDictionary *request = @{@"enabled": @(enabled), @"width": @(width), @"height": @(height), @"nonce": nonce};
+        if (![request writeToFile:requestPath atomically:YES]) {
+            result = @{@"ok": @NO, @"error": @"Cannot write display request"};
+            return;
         }
-    );
-    return status ?: @{@"ok": @NO, @"error": @"External display component did not acknowledge request"};
+        NSDictionary<NSString *, id> *status = waitForExternalDisplayNotification(
+            "com.vphone.external-display.changed",
+            5.0,
+            ^{ notify_post("com.vphone.external-display.configure"); },
+            ^NSDictionary<NSString *, id> * {
+                NSDictionary *s = vp_external_display_status();
+                return [s[@"nonce"] isEqual:nonce] ? s : nil;
+            }
+        );
+        result = status ?: @{@"ok": @NO, @"error": @"External display component did not acknowledge request"};
+    });
+    return result;
 }
 
 static uint64_t notificationState(NSString *name) {

@@ -41,6 +41,10 @@ extension GuestAPI {
     }
 
     static let otaAppsLock = NSLock()
+    /// Serializes system-app removal and restoration so concurrent requests
+    /// never race on backup containers or LaunchServices records. Lock order
+    /// when nested with `otaAppsLock` is always `otaAppsLock` -> `systemAppsLock`.
+    static let systemAppsLock = NSLock()
 
     /// Deliberately separate from apps.install/register: this owns no ordinary
     /// app container. It accepts no caller-selected path or identifier and only
@@ -202,22 +206,24 @@ extension GuestAPI {
     // MARK: - Remove
 
     static func removeSystemApps(_ ids: [String], backup: Bool, respring restart: Bool) throws -> [String: Any] {
-        let results = ids.map { removeSystemApp($0, backup: backup) }
-        let changed = results.filter { $0["removed"] as? Bool == true }.count
-        let failed = results.filter { $0["status"] as? String == "failed" }.count
-        var result: [String: Any] = [
-            "results": results,
-            "removed": changed,
-            "failed": failed,
-            "backup_directory": backup ? GuestSystemAppPolicy.backupDirectory : NSNull(),
-            "respring": restart && changed > 0 ? respringResult() : NSNull(),
-        ]
-        guard failed == 0 else {
-            result["error"] = "remove_incomplete"
-            result["message"] = "\(failed) of \(ids.count) apps were not removed; see results"
-            throw IcliError.commandFailed(result)
+        try systemAppsLock.withLock {
+            let results = ids.map { removeSystemApp($0, backup: backup) }
+            let changed = results.filter { $0["removed"] as? Bool == true }.count
+            let failed = results.filter { $0["status"] as? String == "failed" }.count
+            var result: [String: Any] = [
+                "results": results,
+                "removed": changed,
+                "failed": failed,
+                "backup_directory": backup ? GuestSystemAppPolicy.backupDirectory : NSNull(),
+                "respring": restart && changed > 0 ? respringResult() : NSNull(),
+            ]
+            guard failed == 0 else {
+                result["error"] = "remove_incomplete"
+                result["message"] = "\(failed) of \(ids.count) apps were not removed; see results"
+                throw IcliError.commandFailed(result)
+            }
+            return result
         }
-        return result
     }
 
     /// One app. Errors land in the result, so one app's failure does not
@@ -327,10 +333,7 @@ extension GuestAPI {
         let files = FileManager.default
         try prepareBackupDirectory()
         let destination = GuestSystemAppPolicy.backupContainerPath(id)
-        let staging = destination + ".partial"
-        if pathExists(staging) {
-            try files.removeItem(atPath: staging)
-        }
+        let staging = destination + ".partial-" + UUID().uuidString
         // clonefile keeps owners and modes when root calls it; the container
         // must come back as installd left it.
         var method = "clone"

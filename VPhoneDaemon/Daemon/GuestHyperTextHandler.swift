@@ -389,7 +389,12 @@ private final class HTTPJob: @unchecked Sendable {
     }
 
     func run() {
-        let reply = APIWire.execute(request)
+        let channel = self.channel
+        guard channel.isActive else { return }
+        let reply = GuestRequestContext.withCancellation({ !channel.isActive }) {
+            APIWire.execute(request)
+        }
+        guard channel.isActive else { return }
         if reply.status == 200 {
             hub.broadcast(name: "operation.completed", data: ["method": request.method])
         }
