@@ -83,11 +83,29 @@ public struct NonBlockingFileIO: Sendable {
     }
 
     public func write(
-        fileHandle _: NIOFileHandle,
-        toOffset _: Int64,
-        buffer _: ByteBuffer,
+        fileHandle: NIOFileHandle,
+        toOffset offset: Int64,
+        buffer: ByteBuffer,
         eventLoop: EventLoop,
     ) -> EventLoopFuture<Void> {
-        eventLoop.makeSucceededFuture(())
+        let bytes = buffer.readableSlice
+        var written = 0
+        while written < bytes.count {
+            let count = bytes.withUnsafeBytes { rawBuffer -> Int in
+                guard let baseAddress = rawBuffer.baseAddress else { return -1 }
+                return pwrite(
+                    fileHandle.descriptor,
+                    baseAddress.advanced(by: written),
+                    bytes.count - written,
+                    off_t(offset) + off_t(written),
+                )
+            }
+            if count < 0, errno == EINTR { continue }
+            if count < 0 {
+                return eventLoop.makeFailedFuture(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
+            }
+            written += count
+        }
+        return eventLoop.makeSucceededFuture(())
     }
 }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Files App
@@ -5,21 +6,91 @@ import Foundation
 extension GuestAPI {
     static let filesAppGroup = "group.com.apple.FileProvider.LocalStorage"
     static let filesAppDropFolder = "vphone-drop"
+    static let containerMetadataFilename = ".com.apple.mobile_container_manager.metadata.plist"
 
     /// The folder the Files app shows as On My iPhone: `File Provider Storage`
     /// in the LocalStorage app group, whose container UUID differs per device.
-    static func filesAppRoot() throws -> String {
-        let groups = "/var/mobile/Containers/Shared/AppGroup"
-        for name in try FileManager.default.contentsOfDirectory(atPath: groups) {
+    static func filesAppRoot(in groups: String = "/var/mobile/Containers/Shared/AppGroup") throws -> String {
+        let entries: [String]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(atPath: groups)
+        } catch {
+            if isFilesAppMissingError(error) {
+                throw GuestAPIError.notFound("Files app storage not found. Open Files once and try again.")
+            }
+            if isFilesAppPermissionError(error) {
+                throw GuestAPIError.permission(
+                    "Cannot list container metadata in \(groups): \(error.localizedDescription); "
+                        + "requires com.apple.private.security.storage.MobileContainerManager",
+                )
+            }
+            throw GuestAPIError.operationFailed("Cannot inspect \(groups): \(error.localizedDescription)")
+        }
+
+        var deniedCount = 0
+        var firstDenied: String?
+        var firstReadError: String?
+
+        for name in entries.sorted() {
             let container = groups + "/" + name
-            let metadata = NSDictionary(
-                contentsOfFile: container + "/.com.apple.mobile_container_manager.metadata.plist",
-            )
-            if metadata?["MCMMetadataIdentifier"] as? String == filesAppGroup {
+            let metadataPath = container + "/" + containerMetadataFilename
+            let data: Data
+            do {
+                data = try Data(contentsOf: URL(fileURLWithPath: metadataPath))
+            } catch {
+                if isFilesAppMissingError(error) { continue }
+                if isFilesAppPermissionError(error) {
+                    deniedCount += 1
+                    firstDenied = firstDenied ?? error.localizedDescription
+                } else {
+                    firstReadError = firstReadError ?? error.localizedDescription
+                }
+                continue
+            }
+            let plist: Any
+            do {
+                plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+            } catch {
+                firstReadError = firstReadError ?? error.localizedDescription
+                continue
+            }
+            if let metadata = plist as? [String: Any],
+               metadata["MCMMetadataIdentifier"] as? String == filesAppGroup
+            {
                 return container + "/File Provider Storage"
             }
         }
+
+        if deniedCount > 0 {
+            throw GuestAPIError.permission(
+                "Cannot read container metadata in \(groups) (\(deniedCount) denied: \(firstDenied ?? "permission denied")); "
+                    + "requires com.apple.private.security.storage.MobileContainerManager",
+            )
+        }
+        if let firstReadError {
+            throw GuestAPIError.operationFailed("Cannot read container metadata in \(groups): \(firstReadError)")
+        }
         throw GuestAPIError.notFound("Files app storage not found. Open Files once and try again.")
+    }
+
+    private static func isFilesAppMissingError(_ error: Error) -> Bool {
+        matchesFilesAppError(error, cocoaCodes: [NSFileReadNoSuchFileError, NSFileNoSuchFileError], posixCodes: [ENOENT, ENOTDIR])
+    }
+
+    private static func isFilesAppPermissionError(_ error: Error) -> Bool {
+        matchesFilesAppError(error, cocoaCodes: [NSFileReadNoPermissionError], posixCodes: [EPERM, EACCES])
+    }
+
+    private static func matchesFilesAppError(_ error: Error, cocoaCodes: [Int], posixCodes: [Int32]) -> Bool {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let ns = current, depth < 4 {
+            if ns.domain == NSCocoaErrorDomain, cocoaCodes.contains(ns.code) { return true }
+            if ns.domain == NSPOSIXErrorDomain, posixCodes.contains(Int32(ns.code)) { return true }
+            current = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return false
     }
 
     /// Moves an uploaded file into On My iPhone › vphone-drop. Items there are

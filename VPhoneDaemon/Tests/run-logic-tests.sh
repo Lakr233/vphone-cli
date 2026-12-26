@@ -42,6 +42,7 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$daemon/Daemon/GuestMethodSpec.swift" \
     "$daemon/Daemon/GuestScreenshotSizing.swift" \
     "$daemon/Daemon/GuestPaging.swift" \
+    "$daemon/Daemon/GuestAPI+FilesApp.swift" \
     "$daemon/Daemon/GuestAPI+Foreground.swift" \
     "$daemon/Daemon/GuestElementRequest.swift" \
     "$daemon/Daemon/GuestAccessibilityRequest.swift" \

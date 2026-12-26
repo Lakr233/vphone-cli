@@ -73,12 +73,14 @@ final class GuestFileUpload: @unchecked Sendable {
     private var pendingWrites = 0
     private let onCommit: ((String) throws -> Void)?
     private let mode: mode_t
+    private let removeAfterCommit: Bool
 
     init(
         destination: String,
         fileIO: NonBlockingFileIO,
         channel: Channel,
         mode: mode_t = 0o644,
+        removeAfterCommit: Bool = false,
         onCommit: ((String) throws -> Void)? = nil,
     ) throws {
         let parent = (destination as NSString).deletingLastPathComponent
@@ -93,6 +95,7 @@ final class GuestFileUpload: @unchecked Sendable {
         writes = channel.eventLoop.makeSucceededFuture(())
         self.onCommit = onCommit
         self.mode = mode
+        self.removeAfterCommit = removeAfterCommit
     }
 
     func append(_ buffer: ByteBuffer, channel: Channel) {
@@ -115,6 +118,12 @@ final class GuestFileUpload: @unchecked Sendable {
 
     func finish(channel: Channel) {
         writes.whenComplete { [self] result in
+            var renamed = false
+            defer {
+                if removeAfterCommit, renamed {
+                    unlink(destination)
+                }
+            }
             do {
                 try handle.close()
                 switch result {
@@ -127,10 +136,13 @@ final class GuestFileUpload: @unchecked Sendable {
                 guard rename(temporary, destination) == 0 else {
                     throw GuestAPIError.operationFailed("Could not replace destination file")
                 }
+                renamed = true
                 try onCommit?(destination)
                 GuestHyperTextHandler.send(.json(["result": ["path": destination, "size": offset]]), on: channel)
             } catch {
-                unlink(temporary)
+                if !renamed {
+                    unlink(temporary)
+                }
                 GuestHyperTextHandler.send(APIWire.error(String(describing: error), status: 500), on: channel)
             }
         }

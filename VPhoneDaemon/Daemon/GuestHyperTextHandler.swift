@@ -9,6 +9,11 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
+    /// Serializes reads and writes against the singleton UIPasteboard.general
+    /// across the HTTP event loop threads so concurrent clipboard image
+    /// uploads do not race each other's read-back verification.
+    private static let clipboardImageLock = NSLock()
+
     private let hub: APIEventHub
     private let fileIO: NonBlockingFileIO
     private var head: HTTPRequestHead?
@@ -39,18 +44,22 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
             }
             let requestPath = request.uri.split(separator: "?", maxSplits: 1).first
             if request.method == .PUT, requestPath == "/v1/files/content" || requestPath == "/v1/clipboard/image" {
+                let isClipboard = requestPath == "/v1/clipboard/image"
                 do {
                     upload = try GuestFileUpload(
-                        destination: requestPath == "/v1/clipboard/image"
-                            ? "/var/root/Library/Caches/vphoned-clipboard-image"
+                        destination: isClipboard
+                            ? "/var/root/Library/Caches/vphoned-clipboard-image-\(UUID().uuidString)"
                             : GuestFileTransfer.path(from: request.uri),
                         fileIO: fileIO,
                         channel: context.channel,
-                        mode: Self.uploadMode(from: request.uri),
-                        onCommit: requestPath == "/v1/clipboard/image"
+                        mode: isClipboard ? 0o600 : Self.uploadMode(from: request.uri),
+                        removeAfterCommit: isClipboard,
+                        onCommit: isClipboard
                             ? { path in
-                                _ = try setClipboardImage(Data(contentsOf: URL(fileURLWithPath: path)))
-                                unlink(path)
+                                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                                _ = try Self.clipboardImageLock.withLock {
+                                    try setClipboardImage(data)
+                                }
                             } : nil,
                     )
                 } catch { uploadError = error }
@@ -91,7 +100,7 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                     }
                 } else if head.method == .GET, path == "/v1/clipboard/image" {
                     do {
-                        guard let image = try clipboardImagePNG() else {
+                        guard let image = try Self.clipboardImageLock.withLock({ try clipboardImagePNG() }) else {
                             Self.send(
                                 APIWire.error("Clipboard has no image", status: 404),
                                 on: context.channel,
