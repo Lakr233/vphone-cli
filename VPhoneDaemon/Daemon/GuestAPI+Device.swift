@@ -197,7 +197,9 @@ extension GuestAPI {
                 filter: optionalString(params, "filter"),
             )
         case .securitySslKillswitch:
-            return sslKillswitchStatus()
+            return GuestSSLKillswitch.status()
+        case .securitySslKillswitchSet:
+            return try GuestSSLKillswitch.set(params, respring: { respringResult() })
         case .securityCaInstall:
             return try GuestSecurityCADispatch.install(params)
         case .securityCaRemove:

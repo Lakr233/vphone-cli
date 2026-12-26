@@ -8,6 +8,7 @@
 #define VP_CELLULAR_HOOK VP_TEST_LIBRARY_DIR "/libvphonecellular.dylib"
 #define VP_DEVICEHUB_FIX VP_TEST_LIBRARY_DIR "/libdevicehubfix.dylib"
 #define VP_DEVICE_NAME VP_TEST_LIBRARY_DIR "/libdevicename.dylib"
+#define VP_SSL_BYPASS VP_TEST_LIBRARY_DIR "/libsslbypass.dylib"
 
 #include "../Shared/InjectionEnvironment.h"
 #include "../Shared/AttitudeProcess.h"
@@ -112,10 +113,19 @@ static void namesTheDeviceNameTargets(void) {
     assert(vpIsMISFixTarget("/usr/libexec/lockdownd"));
 }
 
+static void namesTheSSLBypassTargets(void) {
+    assert(vpIsSSLBypassTarget("/var/containers/Bundle/Application/01234567-89AB-CDEF-0123-456789ABCDEF/Example.app/Example"));
+    assert(vpIsSSLBypassTarget("/Applications/MobileSafari.app/MobileSafari"));
+    assert(vpIsSSLBypassTarget("/System/Library/CoreServices/SpringBoard.app/SpringBoard"));
+    assert(!vpIsSSLBypassTarget("/usr/libexec/configd"));
+    assert(!vpIsSSLBypassTarget("/var/containers/Bundle/Application/Example.app"));
+    assert(!vpIsSSLBypassTarget(NULL));
+}
+
 static void installLibraries(void) {
     if (mkdir(VP_TEST_LIBRARY_DIR, 0755) != 0)
         assert(errno == EEXIST);
-    const char *const paths[] = {VP_MIS_FIX, VP_BATTERY_HEALTH_FIX, VP_CELLULAR_HOOK, VP_DEVICEHUB_FIX, VP_DEVICE_NAME};
+    const char *const paths[] = {VP_MIS_FIX, VP_BATTERY_HEALTH_FIX, VP_CELLULAR_HOOK, VP_DEVICEHUB_FIX, VP_DEVICE_NAME, VP_SSL_BYPASS};
     for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); index++) {
         int fd = open(paths[index], O_WRONLY | O_CREAT | O_TRUNC, 0644);
         assert(fd >= 0);
@@ -140,8 +150,11 @@ static void selectsEveryLibraryOfATarget(void) {
     VPInsertedLibraries installd = vpInsertedLibrariesFor("/usr/libexec/installd");
     assert(installd.count == 1 && strcmp(installd.paths[0], VP_MIS_FIX) == 0);
     VPInsertedLibraries settings = vpInsertedLibrariesFor("/Applications/Preferences.app/Preferences");
-    assert(settings.count == 2 && strcmp(settings.paths[0], VP_BATTERY_HEALTH_FIX) == 0);
+    assert(settings.count == 3 && strcmp(settings.paths[0], VP_BATTERY_HEALTH_FIX) == 0);
     assert(strcmp(settings.paths[1], VP_CELLULAR_HOOK) == 0);
+    assert(strcmp(settings.paths[2], VP_SSL_BYPASS) == 0);
+    VPInsertedLibraries app = vpInsertedLibrariesFor("/var/containers/Bundle/Application/01234567-89AB-CDEF-0123-456789ABCDEF/Example.app/Example");
+    assert(app.count == 1 && strcmp(app.paths[0], VP_SSL_BYPASS) == 0);
     VPInsertedLibraries cryptexd = vpInsertedLibrariesFor("/usr/libexec/cryptexd");
     assert(cryptexd.count == 1 && strcmp(cryptexd.paths[0], VP_DEVICEHUB_FIX) == 0);
     assert(vpInsertedLibrariesFor("/usr/libexec/xpcproxy").count == 0);
@@ -151,10 +164,11 @@ static void selectsEveryLibraryOfATarget(void) {
     vpDescribeInsertedLibraries(&lockdownd, names, sizeof(names));
     assert(strcmp(names, "+misfix+devicename") == 0);
     vpDescribeInsertedLibraries(&settings, names, sizeof(names));
-    assert(strcmp(names, "+batteryhealthfix+vphonecellular") == 0);
+    assert(strcmp(names, "+batteryhealthfix+vphonecellular+sslbypass") == 0);
     assert(unlink(VP_CELLULAR_HOOK) == 0);
     settings = vpInsertedLibrariesFor("/Applications/Preferences.app/Preferences");
-    assert(settings.count == 1 && strcmp(settings.paths[0], VP_BATTERY_HEALTH_FIX) == 0);
+    assert(settings.count == 2 && strcmp(settings.paths[0], VP_BATTERY_HEALTH_FIX) == 0);
+    assert(strcmp(settings.paths[1], VP_SSL_BYPASS) == 0);
     vpDescribeInsertedLibraries(&(VPInsertedLibraries){{0}, 0}, names, sizeof(names));
     assert(strcmp(names, "") == 0);
 
@@ -177,19 +191,19 @@ static void insertsSeveralLibraries(void) {
     vpFreeEnvironment(&result);
 }
 
-// All five distinct inserted libraries fit within VP_INSERTED_LIBRARIES_MAX.
-static void insertsFiveDistinctLibraries(void) {
+// All six distinct inserted libraries fit within VP_INSERTED_LIBRARIES_MAX.
+static void insertsSixDistinctLibraries(void) {
     char *env[] = {"HOME=/var/mobile", NULL};
     const VPInsertedLibraries libraries = {
-        {VP_MIS_FIX, VP_BATTERY_HEALTH_FIX, VP_CELLULAR_HOOK, VP_DEVICEHUB_FIX, VP_DEVICE_NAME},
-        5
+        {VP_MIS_FIX, VP_BATTERY_HEALTH_FIX, VP_CELLULAR_HOOK, VP_DEVICEHUB_FIX, VP_DEVICE_NAME, VP_SSL_BYPASS},
+        6
     };
     VPInjectionEnvironment result = vpInsertHooksFor(env, NULL, &libraries);
     assert(result.values);
     assert(count(result.values) == 2);
     assert(strcmp(value(result.values, "DYLD_INSERT_LIBRARIES"),
                   VP_SYSTEM_HOOK ":" VP_MIS_FIX ":" VP_BATTERY_HEALTH_FIX ":"
-                  VP_CELLULAR_HOOK ":" VP_DEVICEHUB_FIX ":" VP_DEVICE_NAME) == 0);
+                  VP_CELLULAR_HOOK ":" VP_DEVICEHUB_FIX ":" VP_DEVICE_NAME ":" VP_SSL_BYPASS) == 0);
     vpFreeEnvironment(&result);
 }
 
@@ -254,9 +268,10 @@ int main(void) {
     namesTheBatteryHealthFixTarget();
     namesTheDeviceHubFixTarget();
     namesTheDeviceNameTargets();
+    namesTheSSLBypassTargets();
     selectsEveryLibraryOfATarget();
     insertsSeveralLibraries();
-    insertsFiveDistinctLibraries();
+    insertsSixDistinctLibraries();
     addsOnlyTheMissingLibrary();
     skipsRepeatedLibraries();
     ignoresAnEmptyRoot();

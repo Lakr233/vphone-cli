@@ -174,7 +174,8 @@ script.info	VPhoneDaemon/Daemon/GuestAPI+Script.swift#scriptInfo
 security.ca_install	VPhoneDaemon/Daemon/GuestSecurityCADispatch.swift#install
 security.ca_list	VPhoneDaemon/Daemon/GuestSecurityCADispatch.swift#list
 security.ca_remove	VPhoneDaemon/Daemon/GuestSecurityCADispatch.swift#remove
-security.ssl_killswitch	icli:IcliKit/Host/Host.swift#sslKillswitchStatus
+security.ssl_killswitch	VPhoneDaemon/Daemon/GuestSSLKillswitch.swift#status
+security.ssl_killswitch.set	VPhoneDaemon/Daemon/GuestSSLKillswitch.swift#set
 services.disable	icli:IcliKit/Services.swift#setServiceEnabled
 services.disabled	icli:IcliSystem/Services.swift#disabledServiceOverrides
 services.dump	icli:IcliSystem/Services.swift#servicesDump

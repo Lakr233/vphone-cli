@@ -17,6 +17,7 @@ public enum VPhoneGuestEnvironment {
         "libbatteryhealthfix.dylib",
         "libdevicehubfix.dylib",
         "libdevicename.dylib",
+        "libsslbypass.dylib",
         "libprefsfix.dylib",
         "libsigninfix.dylib", "libvphoneios17desktop.dylib", "libvphoneios16migration.dylib", "libvphoneios16desktop.dylib",
         "libvphonefolddisplay.dylib",

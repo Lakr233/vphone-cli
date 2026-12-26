@@ -156,8 +156,22 @@ static const char *vpDeviceNameFor(const char *path) {
 #define VP_CELLULAR_HOOK "/usr/lib/libvphonecellular.dylib"
 #endif
 
+// The SSL bypass stays inert unless its marker enables it. It belongs in app
+// processes, where it can interpose the app's BoringSSL and Security imports.
+#ifndef VP_SSL_BYPASS
+#define VP_SSL_BYPASS "/usr/lib/libsslbypass.dylib"
+#endif
+
+static int vpIsSSLBypassTarget(const char *path) {
+    return path && strstr(path, ".app/") != NULL;
+}
+
+static const char *vpSSLBypassFor(const char *path) {
+    return vpIsSSLBypassTarget(path) && vpLibraryReadable(1u << 5, VP_SSL_BYPASS) ? VP_SSL_BYPASS : NULL;
+}
+
 // The most libraries one process takes beside SystemHook.
-#define VP_INSERTED_LIBRARIES_MAX 5
+#define VP_INSERTED_LIBRARIES_MAX 6
 
 typedef struct {
     const char *paths[VP_INSERTED_LIBRARIES_MAX];
@@ -180,6 +194,7 @@ static VPInsertedLibraries vpInsertedLibrariesFor(const char *path) {
             : NULL,
         vpDeviceHubFixFor(path),
         vpDeviceNameFor(path),
+        vpSSLBypassFor(path),
     };
     for (size_t index = 0; index < sizeof(candidates) / sizeof(candidates[0]); index++) {
         if (candidates[index] && result.count < VP_INSERTED_LIBRARIES_MAX)
