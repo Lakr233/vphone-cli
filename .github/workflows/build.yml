@@ -505,12 +505,14 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           zsh VPhoneDaemon/Tests/run-point-geometry-tests.sh --icli .build/icli >"$tmp/1.log" 2>&1 & p1=$!
+          zsh VPhoneDaemon/Tests/run-point-geometry-runner-tests.sh .build/icli >"$tmp/2.log" 2>&1 & p2=$!
           RESULT_SCHEMA_BIN="$PWD/.build/result-schema-bin/ResultSchemaCheck" \
-            zsh VPhoneDaemon/Tests/run-result-schema-check.sh --icli .build/icli >"$tmp/2.log" 2>&1 & p2=$!
+            zsh VPhoneDaemon/Tests/run-result-schema-check.sh --icli .build/icli >"$tmp/3.log" 2>&1 & p3=$!
           rc=0
           for entry in \
             "1|${p1}|Active point geometry regressions" \
-            "2|${p2}|Check RPC result schemas"
+            "2|${p2}|Point geometry checkout selection" \
+            "3|${p3}|Check RPC result schemas"
           do
             idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
             if wait "$pid"; then
