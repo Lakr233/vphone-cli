@@ -94,11 +94,12 @@ enum UIAndInputConcurrencyTests {
         IcliAXWitness.elements = { appElementsJSON() }
 
         uiWaitDoesNotBlockConcurrentTreeOrOCR()
+        concurrentOCRAndDescribeSerializeWithoutBlockingTree()
         uiWaitAbortsWhenClientDisconnects()
         typingAndPasscodeUnlockDoNotInterleave()
         typingStopsWhenClientDisconnects()
         passcodeFreeUnlockStopsWhenClientDisconnects()
-        print("ui.wait lock release, typing/unlock serialization, and disconnect cancellation tests passed")
+        print("ui.wait lock release, OCR serialization, typing/unlock serialization, and disconnect cancellation tests passed")
     }
 
     private static func uiWaitDoesNotBlockConcurrentTreeOrOCR() {
@@ -125,6 +126,55 @@ enum UIAndInputConcurrencyTests {
         precondition(ocrElapsedMS < 350, "ui.ocr was stalled for \(ocrElapsedMS)ms during ui.wait")
 
         waitDone.wait()
+    }
+
+    private static func concurrentOCRAndDescribeSerializeWithoutBlockingTree() {
+        // 1) Two concurrent ui.ocr calls serialize under ocrLock, while ui.tree stays unblocked.
+        ConcurrencyInputState.shared.resetOCRProbe(delaySeconds: 0.14)
+        let firstEntered = DispatchSemaphore(value: 0)
+        ConcurrencyInputState.shared.onOCREnter = {
+            firstEntered.signal()
+        }
+
+        let group = DispatchGroup()
+        for _ in 0 ..< 2 {
+            group.enter()
+            DispatchQueue.global().async {
+                _ = try? GuestAPI.executeInterface(.uiOcr, [:])
+                group.leave()
+            }
+        }
+        firstEntered.wait()
+
+        let treeStart = ProcessInfo.processInfo.systemUptime
+        let tree = try? GuestAPI.executeInterface(.uiTree, [:])
+        let treeElapsedMS = Int((ProcessInfo.processInfo.systemUptime - treeStart) * 1000)
+        precondition(tree != nil, "ui.tree must succeed during ui.ocr")
+        precondition(treeElapsedMS < 80, "ui.tree was blocked for \(treeElapsedMS)ms during ui.ocr")
+
+        group.wait()
+        let ocrPeak = ConcurrencyInputState.shared.maxConcurrentOCR
+        precondition(ocrPeak == 1, "concurrent ui.ocr calls overlapped (peak=\(ocrPeak))")
+
+        // 2) ui.ocr and ui.describe also share ocrLock so Vision sessions never stack.
+        ConcurrencyInputState.shared.resetOCRProbe(delaySeconds: 0.14)
+        ConcurrencyInputState.shared.onOCREnter = nil
+        let pair = DispatchGroup()
+        pair.enter()
+        DispatchQueue.global().async {
+            _ = try? GuestAPI.executeInterface(.uiOcr, [:])
+            pair.leave()
+        }
+        pair.enter()
+        DispatchQueue.global().async {
+            _ = try? GuestAPI.executeInterface(.uiDescribe, [:])
+            pair.leave()
+        }
+        pair.wait()
+        let pairPeak = ConcurrencyInputState.shared.maxConcurrentOCR
+        precondition(pairPeak == 1, "ui.ocr and ui.describe overlapped (peak=\(pairPeak))")
+
+        ConcurrencyInputState.shared.resetOCRProbe(delaySeconds: 0)
     }
 
     private static func uiWaitAbortsWhenClientDisconnects() {

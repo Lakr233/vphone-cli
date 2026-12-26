@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -36,21 +37,49 @@ let fileIO = NonBlockingFileIO(threadPool: filePool)
 let hub = APIEventHub()
 let eventPublisher = GuestEventPublisher(hub: hub)
 let vsockSendBufferLimit: SocketOptionValue = 64 * 1024
+let acceptQueue = DispatchQueue(label: "vphoned.vsock.accept", qos: .userInitiated)
+var acceptSource: DispatchSourceRead?
 
 do {
     let listener = vp_vsock_listen(1339, 128)
     guard listener >= 0 else { throw IOError(errnoCode: errno, reason: "listen on vsock 1339") }
-    let server = try ServerBootstrap(group: group)
-        // Bound Darwin's mbuf chains to the 64 KiB payload limit used by
-        // virtio-vsock backends, even when sosend coalesces a small remainder.
-        // The value is not read back: the cloudOS 26.4 kernel sets a VSOCK
-        // send buffer to the peer's credit again with every packet it
-        // receives (vsock_update_send_buffer_space), 262144 bytes under
-        // Virtualization, so a check that raced the first request refused a
-        // connection the host had already written to.
-        .childChannelOption(ChannelOptions.socketOption(.so_sndbuf), value: vsockSendBufferLimit)
-        .childChannelInitializer { channel in
-            let http = GuestHyperTextHandler(hub: hub, fileIO: fileIO)
+    let listenerFlags = fcntl(listener, F_GETFL, 0)
+    guard listenerFlags >= 0, fcntl(listener, F_SETFL, listenerFlags | O_NONBLOCK) == 0 else {
+        let code = errno
+        Darwin.close(listener)
+        throw IOError(errnoCode: code, reason: "set non-blocking on vsock 1339")
+    }
+
+    let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+    source.setEventHandler {
+        while true {
+            let clientFD = accept(listener, nil, nil)
+            if clientFD < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK { break }
+                if errno == EINTR { continue }
+                let code = errno
+                NSLog("vphoned: accept on vsock 1339 failed: %s", strerror(code))
+                if code != ECONNABORTED, code != EMFILE, code != ENFILE, code != ENOBUFS, code != ENOMEM {
+                    source.cancel()
+                }
+                break
+            }
+            var noSigPipe: Int32 = 1
+            let flags = fcntl(clientFD, F_GETFL, 0)
+            guard setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0,
+                  flags >= 0,
+                  fcntl(clientFD, F_SETFL, flags | O_NONBLOCK) == 0
+            else {
+                NSLog("vphoned: connection refused during setup: %s", strerror(errno))
+                Darwin.close(clientFD)
+                continue
+            }
+
+            let http = GuestHyperTextHandler(
+                hub: hub,
+                fileIO: fileIO,
+                isPeerWriteClosed: { GuestHyperTextHandler.socketWriteEOF(clientFD) },
+            )
             let upgrader = NIOWebSocketServerUpgrader(
                 maxFrameSize: 1 << 20,
                 shouldUpgrade: { channel, request in
@@ -72,12 +101,14 @@ do {
                     return channel.eventLoop.makeSucceededFuture(headers)
                 },
                 upgradePipelineHandler: { channel, request in
+                    // WebSocket streams treat any transport EOF as full closure.
+                    _ = channel.setOption(ChannelOptions.allowRemoteHalfClosure, value: false)
                     // Add the post-upgrade handlers synchronously on the channel's
                     // event loop (removeHandler's future completes there). Building
                     // them through syncOperations keeps them off any concurrency
                     // boundary, so NIOWebSocketFrameAggregator's unavailable Sendable
                     // conformance is never required. The pipeline is unchanged.
-                    channel.pipeline.removeHandler(http).flatMapThrowing {
+                    return channel.pipeline.removeHandler(http).flatMapThrowing {
                         let sync = channel.pipeline.syncOperations
                         if let target = GuestPortForwardHandler.target(from: request.uri) {
                             try sync.addHandlers([
@@ -110,20 +141,46 @@ do {
                     }
                 },
             )
-            return channel.pipeline.addHandler(GuestVsockWriteLimiter(), position: .first).flatMap {
-                // Disable HTTPServerPipelineHandler read-pausing so EVFILT_READ stays
-                // registered while a request executes: XNU delivers AF_VSOCK peer EOF
-                // only through read events, which lets channel.isActive flip promptly
-                // when an HTTP client disconnects mid-request.
-                channel.pipeline.configureHTTPServerPipeline(
-                    withPipeliningAssistance: false,
-                    withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in }),
-                )
-            }.flatMap { channel.pipeline.addHandler(http) }
+            // Bound Darwin's mbuf chains to the 64 KiB payload limit used by
+            // virtio-vsock backends, even when sosend coalesces a small remainder.
+            // The value is not read back: the cloudOS 26.4 kernel sets a VSOCK
+            // send buffer to the peer's credit again with every packet it
+            // receives (vsock_update_send_buffer_space), 262144 bytes under
+            // Virtualization, so a check that raced the first request refused a
+            // connection the host had already written to.
+            ClientBootstrap(group: group)
+                .channelOption(ChannelOptions.socketOption(.so_sndbuf), value: vsockSendBufferLimit)
+                .channelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+                .channelInitializer { channel in
+                    channel.pipeline.addHandler(GuestVsockWriteLimiter(), position: .first).flatMap {
+                        // Disable HTTPServerPipelineHandler read-pausing so EVFILT_READ stays
+                        // registered while a request executes; GuestHyperTextHandler enforces
+                        // strict HTTP/1.1 per-connection response ordering and uses
+                        // allowRemoteHalfClosure + EVFILT_WRITE EOF to distinguish SHUT_WR
+                        // half-closes from full peer disconnects.
+                        channel.pipeline.configureHTTPServerPipeline(
+                            withPipeliningAssistance: false,
+                            withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in }),
+                        )
+                    }.flatMap { channel.pipeline.addHandler(http) }
+                }
+                .withConnectedSocket(clientFD)
+                .whenFailure { error in
+                    NSLog("vphoned: connection refused during setup: %@", String(describing: error))
+                }
         }
-        .withBoundSocket(listener)
-        .wait()
-    try server.pipeline.addHandler(GuestAcceptErrorLogger()).wait()
+    }
+    source.setCancelHandler {
+        Darwin.close(listener)
+        DispatchQueue.main.async {
+            try? group.syncShutdownGracefully()
+            try? filePool.syncShutdownGracefully()
+            _ = eventPublisher
+            exit(0)
+        }
+    }
+    acceptSource = source
+    source.resume()
     vp_native_confirm_cached_binary()
     NSLog("vphoned: HTTP/WebSocket API listening on vsock 1339")
 
@@ -165,14 +222,6 @@ do {
         }
     }
 
-    server.closeFuture.whenComplete { _ in
-        DispatchQueue.main.async {
-            try? group.syncShutdownGracefully()
-            try? filePool.syncShutdownGracefully()
-            _ = eventPublisher
-            exit(0)
-        }
-    }
 } catch {
     NSLog("vphoned: HTTP/WebSocket API failed: %@", String(describing: error))
     exit(1)
@@ -185,19 +234,5 @@ do {
 // made in a guest app never reached the host.
 // The timer only keeps the run loop from returning while nothing else is
 // scheduled on it.
-RunLoop.main.add(Timer(fire: .distantFuture, interval: 0, repeats: false) { _ in }, forMode: .default)
+RunLoop.main.add(Timer(fire: .distantFuture, interval: 0, repeats: false) { _ in _ = acceptSource }, forMode: .default)
 RunLoop.main.run()
-
-// MARK: - Refused connections
-
-/// Logs a connection that was closed while it was being set up, or an accept
-/// that failed. SwiftNIO reports both only as an error on the listening
-/// channel, after its accept handler, and closes the connection without a
-/// word; the host just sees it end before any reply.
-final class GuestAcceptErrorLogger: ChannelInboundHandler, Sendable {
-    typealias InboundIn = Channel
-
-    func errorCaught(context _: ChannelHandlerContext, error: Error) {
-        NSLog("vphoned: connection refused during setup: %@", String(describing: error))
-    }
-}

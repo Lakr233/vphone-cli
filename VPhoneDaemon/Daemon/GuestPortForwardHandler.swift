@@ -133,11 +133,6 @@ final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable 
         }
     }
 
-    func channelWritabilityChanged(context: ChannelHandlerContext) {
-        _ = backend?.setOption(ChannelOptions.autoRead, value: context.channel.isWritable)
-        context.fireChannelWritabilityChanged()
-    }
-
     func channelInactive(context: ChannelHandlerContext) {
         closing = true
         if let backend {
@@ -184,19 +179,50 @@ final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable 
 private final class GuestPortBackendHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
 
+    /// Pause reading from the guest loopback/Unix backend once in-flight
+    /// WebSocket writes reach 1 MiB, and resume once they drain to 512 KiB.
+    /// `GuestVsockWriteLimiter` keeps the underlying VSOCK channel below NIO's
+    /// 64 KiB write watermark, so `webSocket.isWritable` stays true and cannot
+    /// throttle this direction on its own.
+    static let highWaterMark = 1 << 20
+    static let lowWaterMark = highWaterMark / 2
+
     let webSocket: Channel
     let shouldForward: @Sendable () -> Bool
     private var lastWrite: EventLoopFuture<Void>?
+    private var inFlightBytes = 0
+    private var readPaused = false
 
     init(webSocket: Channel, shouldForward: @escaping @Sendable () -> Bool) {
         self.webSocket = webSocket
         self.shouldForward = shouldForward
     }
 
-    func channelRead(context _: ChannelHandlerContext, data: NIOAny) {
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         guard webSocket.isActive, shouldForward() else { return }
-        let frame = WebSocketFrame(fin: true, opcode: .binary, data: unwrapInboundIn(data))
-        lastWrite = webSocket.writeAndFlush(frame)
+        let chunk = unwrapInboundIn(data)
+        let chunkBytes = chunk.readableBytes
+        let frame = WebSocketFrame(fin: true, opcode: .binary, data: chunk)
+        inFlightBytes += chunkBytes
+        if !readPaused, inFlightBytes >= Self.highWaterMark {
+            readPaused = true
+            _ = context.channel.setOption(ChannelOptions.autoRead, value: false)
+        }
+        let backend = context.channel
+        let write = webSocket.writeAndFlush(frame)
+        lastWrite = write
+        write.whenComplete { [weak self] result in
+            guard let self else { return }
+            self.inFlightBytes = max(0, self.inFlightBytes - chunkBytes)
+            if case .failure = result {
+                backend.close(promise: nil)
+                return
+            }
+            if self.readPaused, self.inFlightBytes <= Self.lowWaterMark, backend.isActive {
+                self.readPaused = false
+                _ = backend.setOption(ChannelOptions.autoRead, value: true)
+            }
+        }
     }
 
     func channelWritabilityChanged(context: ChannelHandlerContext) {

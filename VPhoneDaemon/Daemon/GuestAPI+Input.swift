@@ -94,6 +94,12 @@ extension GuestAPI {
 
     // MARK: - Accessibility and OCR
 
+    /// Serializes Vision text recognition (`ui.ocr` and `ui.describe`) so
+    /// concurrent callers do not stack multiple Vision recognition sessions
+    /// (~110 MiB each), while keeping `ui.ocr` off `interfaceLock`.
+    /// Lock order when both are needed (`ui.describe`): `interfaceLock` -> `ocrLock`.
+    static let ocrLock = NSLock()
+
     /// `observed` for `input.*` calls with `observe: true`. `executeInterface` takes `interfaceLock` itself.
     static func liveObservation(
         frontmost: () throws -> [String: Any] = { frontmostApp() },
@@ -106,11 +112,13 @@ extension GuestAPI {
         switch m {
         case .uiOcr:
             try requireTextRecognition()
-            return try GuestTextRecognition.explained {
-                try recognizeScreen(
-                    languages: params["languages"] as? [String] ?? ["en-US"],
-                    minConfidence: Float(number(params, "min_confidence", default: 0.3)),
-                )
+            return try ocrLock.withLock {
+                try GuestTextRecognition.explained {
+                    try recognizeScreen(
+                        languages: params["languages"] as? [String] ?? ["en-US"],
+                        minConfidence: Float(number(params, "min_confidence", default: 0.3)),
+                    )
+                }
             }
         case .uiWait, .uiWaitGone:
             // Checked here so the refusal names timeout_ms in milliseconds;
@@ -149,7 +157,9 @@ extension GuestAPI {
         case .uiDescribe:
             return try interfaceLock.withLock {
                 try requireTextRecognition()
-                return try describeForeground()
+                return try ocrLock.withLock {
+                    try describeForeground()
+                }
             }
         case .uiElementActivate, .uiElementFocus, .uiElementSetValue, .uiElementAttributes:
             return try interfaceLock.withLock {
