@@ -4,6 +4,7 @@
 
 #import "CamFixPrivate.h"
 #include <fcntl.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -176,7 +177,7 @@ CMSampleBufferRef cfx_build_cmsb(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   // Keep the legacy single-camera photo path consistent with device zoom.
   double zoom = cfx_device_zoom_for_camera(cam);
-  if (zoom > 1.0 + 1e-4) {
+  if (zoom < 1.0 - 1e-4 || zoom > 1.0 + 1e-4) {
     return cfx_build_oriented_cmsb(cam, VCC_FMT_BGRA, 0, 0, 0, zoom, 0, NO, NULL, NULL);
   }
   vcc_frame_desc_t frame;
@@ -248,7 +249,31 @@ static uint8_t *cfx_bgra_shape(const uint8_t *src, uint32_t sw, const cfx_frame_
   vImage_Buffer in = {(void *)(src + ((size_t)p->crop_y * sw + p->crop_x) * 4), p->crop_h,
                       p->crop_w, (size_t)sw * 4};
   vImage_Buffer out = {scaled, oh, ow, (size_t)ow * 4};
-  if (vImageScale_ARGB8888(&in, &out, NULL, kvImageHighQualityResampling) != kvImageNoError) {
+  if (p->zoom < 1.0 - 1e-6) {
+    // Digital zoom-out below 1x: the whole frame is scaled down inside a
+    // black canvas of the normal output size (no wider sensor exists).
+    for (size_t i = 0; i < (size_t)ow * oh; i++) {
+      scaled[i * 4 + 0] = 0;
+      scaled[i * 4 + 1] = 0;
+      scaled[i * 4 + 2] = 0;
+      scaled[i * 4 + 3] = 255;
+    }
+    uint32_t cw = (uint32_t)lround(ow * p->zoom) & ~1u;
+    uint32_t ch = (uint32_t)lround(oh * p->zoom) & ~1u;
+    if (cw < 2) cw = 2;
+    if (ch < 2) ch = 2;
+    if (cw > (ow & ~1u)) cw = ow & ~1u;
+    if (ch > (oh & ~1u)) ch = oh & ~1u;
+    uint32_t ox = ((ow - cw) / 2) & ~1u;
+    uint32_t oy = ((oh - ch) / 2) & ~1u;
+    vImage_Buffer inner = {scaled + ((size_t)oy * ow + ox) * 4, ch, cw, (size_t)ow * 4};
+    if (vImageScale_ARGB8888(&in, &inner, NULL, kvImageHighQualityResampling) !=
+        kvImageNoError) {
+      free(scaled);
+      return NULL;
+    }
+  } else if (vImageScale_ARGB8888(&in, &out, NULL, kvImageHighQualityResampling) !=
+             kvImageNoError) {
     free(scaled);
     return NULL;
   }
@@ -373,7 +398,7 @@ static uint8_t *cfx_bgra_zoomed_from_shm(int cam, uint32_t *outW, uint32_t *outH
   uint8_t *frame_px = cfx_bgra_from_shm(cam, &fw, &fh);
   if (!frame_px) return NULL;
   double zoom = cfx_device_zoom_for_camera(cam);
-  if (zoom <= 1.0 + 1e-4) {
+  if (zoom >= 1.0 - 1e-4 && zoom <= 1.0 + 1e-4) {
     if (outW) *outW = fw;
     if (outH) *outH = fh;
     return frame_px;

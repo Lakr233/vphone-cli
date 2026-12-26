@@ -97,9 +97,11 @@ static void cfx_pump_preview_once(void) {
     @try { session = layer.session; } @catch (NSException *e) {}
     int cam = session ? cfx_session_vcam_index(session) : 0;
     if (cam < 0) cam = 0;
-    // The graph tap is a full, unzoomed frame. When the camera has a digital
-    // zoom, take the per-layer shm path so preview zooms like real hardware.
-    BOOL zoomed = cfx_device_zoom_for_camera(cam) > 1.0 + 1e-4;
+    // The graph tap is a full, unzoomed frame. Whenever the camera has a
+    // digital zoom (in above 1x or out below 1x), take the per-layer shm
+    // path so preview reflects the device zoom like real hardware.
+    double zoom = cfx_device_zoom_for_camera(cam);
+    BOOL zoomed = zoom < 1.0 - 1e-4 || zoom > 1.0 + 1e-4;
     CGImageRef img = zoomed ? NULL : tapImg;
     if (!img) {
       if (!built[cam]) {

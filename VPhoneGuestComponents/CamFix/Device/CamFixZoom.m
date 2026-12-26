@@ -5,7 +5,8 @@
 // shared host frame and Apple's capture graph never runs. These hooks keep a
 // per-camera zoom value in libcamfix and drive a local ramp so preview,
 // photos, movies and AVCaptureVideoDataOutput frames can crop accordingly.
-// Real cameras are passed straight through to AVFoundation.
+// The advertised range matches an iPhone (0.5x...25x); real cameras are
+// passed straight through to AVFoundation.
 
 #import "CamFixPrivate.h"
 
@@ -13,6 +14,10 @@
 #include <stdatomic.h>
 
 #define CFX_ZOOM_DEFAULT 1.0
+#define CFX_ZOOM_MIN 0.5
+#define CFX_ZOOM_MAX 25.0
+#define CFX_ZOOM_INTERNAL_MIN 1.0
+#define CFX_ZOOM_INTERNAL_MAX 24.0
 #define CFX_ZOOM_EPSILON 0.0001
 #define CFX_RAMP_TICK_NS (NSEC_PER_SEC / 60)
 
@@ -31,15 +36,33 @@ static IMP cfx_orig_set_zoom = NULL;
 static IMP cfx_orig_set_zoom_private = NULL;
 static IMP cfx_orig_private_ramp = NULL;
 static IMP cfx_orig_get_zoom = NULL;
+static IMP cfx_orig_min_zoom = NULL;
+static IMP cfx_orig_max_zoom = NULL;
 static IMP cfx_orig_ramp_zoom = NULL;
 static IMP cfx_orig_cancel_ramp = NULL;
 static IMP cfx_orig_ramping_zoom = NULL;
 
+static double cfx_zoom_clamp_logical(double z) {
+  if (!isfinite(z)) return CFX_ZOOM_DEFAULT;
+  if (z < CFX_ZOOM_MIN) return CFX_ZOOM_MIN;
+  if (z > CFX_ZOOM_MAX) return CFX_ZOOM_MAX;
+  return z;
+}
+
+// The original AVFoundation object keeps its old 1x...24x physical state;
+// the private setter does not require lockForConfiguration and updates the
+// getter/KVO state without throwing for our virtual range.
+static double cfx_zoom_clamp_internal(double z) {
+  if (!isfinite(z)) return CFX_ZOOM_INTERNAL_MIN;
+  if (z < CFX_ZOOM_INTERNAL_MIN) return CFX_ZOOM_INTERNAL_MIN;
+  if (z > CFX_ZOOM_INTERNAL_MAX) return CFX_ZOOM_INTERNAL_MAX;
+  return z;
+}
+
 double cfx_device_zoom_for_camera(int cam) {
   if (!vphone_vcam_index_valid(cam)) return CFX_ZOOM_DEFAULT;
   double z = atomic_load_explicit(&cfx_zoom_state[cam], memory_order_relaxed);
-  if (!isfinite(z) || z < 1.0) z = CFX_ZOOM_DEFAULT;
-  return z;
+  return cfx_zoom_clamp_logical(z);
 }
 
 static int cfx_zoom_camera_index(id device) {
@@ -53,35 +76,27 @@ static double cfx_zoom_read_original(id device) {
   if (!device || !cfx_orig_get_zoom) return CFX_ZOOM_DEFAULT;
   typedef double (*GetFn)(id, SEL);
   double z = ((GetFn)cfx_orig_get_zoom)(device, @selector(videoZoomFactor));
-  if (!isfinite(z) || z < 1.0) z = CFX_ZOOM_DEFAULT;
+  if (!isfinite(z)) z = CFX_ZOOM_DEFAULT;
   return z;
 }
 
 static void cfx_zoom_store(int cam, double z, const char *why) {
   if (!vphone_vcam_index_valid(cam)) return;
-  if (!isfinite(z) || z < 1.0) z = CFX_ZOOM_DEFAULT;
+  z = cfx_zoom_clamp_logical(z);
   double old = atomic_exchange_explicit(&cfx_zoom_state[cam], z, memory_order_relaxed);
   if (strcmp(why, "ramp") != 0 && fabs(old - z) >= CFX_ZOOM_EPSILON) {
     cfxlog(@"[zoom] cam=%d %s %.3f -> %.3f", cam, why, old, z);
   }
 }
 
-static void cfx_zoom_apply_original(id device, double value) {
-  if (!device) return;
-  if (cfx_orig_set_zoom_private) {
-    typedef void (*SetFn)(id, SEL, double);
-    ((SetFn)cfx_orig_set_zoom_private)(device, NSSelectorFromString(@"_setVideoZoomFactor:"), value);
-    return;
-  }
-  // The public setter requires lockForConfiguration, which camera clients
-  // often already hold when they call ramp/private methods. Without the
-  // private entry point we only keep our own state in sync rather than risk
-  // throwing inside a ramp timer.
+static void cfx_zoom_apply_original(id device, double logical) {
+  if (!device || !cfx_orig_set_zoom_private) return;
+  typedef void (*SetFn)(id, SEL, double);
+  ((SetFn)cfx_orig_set_zoom_private)(
+      device, NSSelectorFromString(@"_setVideoZoomFactor:"), cfx_zoom_clamp_internal(logical));
 }
 
 static void cfx_zoom_post_ramping_kvo(id device, BOOL before, BOOL after) {
-  (void)before;
-  (void)after;
   if (!device) return;
   // Best effort; KVO clients observe the public rampingVideoZoom property.
   @try {
@@ -108,6 +123,7 @@ static void cfx_zoom_ramp_step(id device, int cam, uint64_t generation) {
   double value = cfx_ramp_from[cam] + (cfx_ramp_to[cam] - cfx_ramp_from[cam]) * eased;
   if (progress >= 1.0) value = cfx_ramp_to[cam];
 
+  value = cfx_zoom_clamp_logical(value);
   cfx_zoom_apply_original(device, value);
   cfx_zoom_store(cam, value, progress >= 1.0 ? "ramp-end" : "ramp");
 
@@ -128,17 +144,7 @@ static void cfx_zoom_ramp_step(id device, int cam, uint64_t generation) {
 static void cfx_zoom_start_ramp_on_main(id device, int cam, double target, double rate,
                                          double requested_duration) {
   if (!vphone_vcam_index_valid(cam)) return;
-  double maxZoom = 24.0;
-  @try {
-    typedef double (*GetFn)(id, SEL);
-    double m = ((GetFn)objc_msgSend)(device, @selector(maxAvailableVideoZoomFactor));
-    if (isfinite(m) && m >= 1.0) maxZoom = m;
-  } @catch (NSException *e) {
-    (void)e;
-  }
-  if (!isfinite(target)) target = CFX_ZOOM_DEFAULT;
-  if (target < 1.0) target = 1.0;
-  if (target > maxZoom) target = maxZoom;
+  target = cfx_zoom_clamp_logical(target);
 
   uint64_t generation =
       atomic_fetch_add_explicit(&cfx_ramp_generation[cam], 1, memory_order_acq_rel) + 1;
@@ -165,30 +171,35 @@ static void cfx_zoom_start_ramp_on_main(id device, int cam, double target, doubl
   cfx_zoom_ramp_step(device, cam, generation);
 }
 
+// Camera.app and ordinary clients use public/private setters plus a private
+// ramp entry point (observed on iOS 27.3); all three update the same state.
 static void cfx_set_zoom_hook(id self, SEL _cmd, double factor) {
   typedef void (*SetFn)(id, SEL, double);
   if (!cfx_orig_set_zoom) return;
   int cam = cfx_zoom_camera_index(self);
-  // Let AVFoundation validate/throw for out-of-range values on every device.
-  ((SetFn)cfx_orig_set_zoom)(self, _cmd, factor);
-  if (cam < 0) return;
+  if (cam < 0) {
+    ((SetFn)cfx_orig_set_zoom)(self, _cmd, factor);
+    return;
+  }
+  // Keep the lockForConfiguration check of the public entry point.
+  ((SetFn)cfx_orig_set_zoom)(self, _cmd, cfx_zoom_clamp_internal(factor));
   atomic_fetch_add_explicit(&cfx_ramp_generation[cam], 1, memory_order_acq_rel);
   atomic_store_explicit(&cfx_ramp_active[cam], 0, memory_order_relaxed);
-  cfx_zoom_store(cam, cfx_zoom_read_original(self), "set");
+  cfx_zoom_store(cam, factor, "set");
 }
 
-// Camera.app's capture engine uses the private _setVideoZoomFactor: entry
-// for pinch and the zoom buttons; public setVideoZoomFactor: is used by
-// ordinary clients. Both update the same per-camera state.
 static void cfx_set_zoom_private_hook(id self, SEL _cmd, double factor) {
   typedef void (*SetFn)(id, SEL, double);
   if (!cfx_orig_set_zoom_private) return;
   int cam = cfx_zoom_camera_index(self);
-  ((SetFn)cfx_orig_set_zoom_private)(self, _cmd, factor);
-  if (cam < 0) return;
+  if (cam < 0) {
+    ((SetFn)cfx_orig_set_zoom_private)(self, _cmd, factor);
+    return;
+  }
+  ((SetFn)cfx_orig_set_zoom_private)(self, _cmd, cfx_zoom_clamp_internal(factor));
   atomic_fetch_add_explicit(&cfx_ramp_generation[cam], 1, memory_order_acq_rel);
   atomic_store_explicit(&cfx_ramp_active[cam], 0, memory_order_relaxed);
-  cfx_zoom_store(cam, cfx_zoom_read_original(self), "set-private");
+  cfx_zoom_store(cam, factor, "set-private");
 }
 
 static void cfx_ramp_zoom_hook(id self, SEL _cmd, double factor, double rate) {
@@ -204,9 +215,6 @@ static void cfx_ramp_zoom_hook(id self, SEL _cmd, double factor, double rate) {
   });
 }
 
-// Camera.app drives pinch and the zoom buttons through this private
-// AVFoundation entry point rather than the public ramp/setter (observed on
-// iOS 27.3: public hooks saw nothing while the UI zoom indicator changed).
 // Type encoding: v44@0:8d16f24d28i36i40.
 static void cfx_private_ramp_zoom_hook(id self, SEL _cmd, double factor, float rate,
                                        double duration, int rampType, int rampTuning) {
@@ -251,6 +259,28 @@ static BOOL cfx_is_ramping_zoom_hook(id self, SEL _cmd) {
   return NO;
 }
 
+static double cfx_get_zoom_hook(id self, SEL _cmd) {
+  int cam = cfx_zoom_camera_index(self);
+  if (cam >= 0) return cfx_device_zoom_for_camera(cam);
+  if (!cfx_orig_get_zoom) return CFX_ZOOM_DEFAULT;
+  typedef double (*GetFn)(id, SEL);
+  return ((GetFn)cfx_orig_get_zoom)(self, _cmd);
+}
+
+static double cfx_min_zoom_hook(id self, SEL _cmd) {
+  if (cfx_zoom_camera_index(self) >= 0) return CFX_ZOOM_MIN;
+  if (!cfx_orig_min_zoom) return CFX_ZOOM_INTERNAL_MIN;
+  typedef double (*GetFn)(id, SEL);
+  return ((GetFn)cfx_orig_min_zoom)(self, _cmd);
+}
+
+static double cfx_max_zoom_hook(id self, SEL _cmd) {
+  if (cfx_zoom_camera_index(self) >= 0) return CFX_ZOOM_MAX;
+  if (!cfx_orig_max_zoom) return CFX_ZOOM_INTERNAL_MAX;
+  typedef double (*GetFn)(id, SEL);
+  return ((GetFn)cfx_orig_max_zoom)(self, _cmd);
+}
+
 void cfx_zoom_note_device(id device) {
   int cam = cfx_zoom_camera_index(device);
   if (cam < 0) return;
@@ -264,22 +294,30 @@ void cfx_install_zoom_hooks(void) {
     return;
   }
   Method mGet = class_getInstanceMethod(cls, @selector(videoZoomFactor));
-  if (mGet) cfx_orig_get_zoom = method_getImplementation(mGet);
+  if (mGet) {
+    cfx_orig_get_zoom = method_getImplementation(mGet);
+    method_setImplementation(mGet, (IMP)cfx_get_zoom_hook);
+  }
+  Method mMin = class_getInstanceMethod(cls, @selector(minAvailableVideoZoomFactor));
+  if (mMin) {
+    cfx_orig_min_zoom = method_getImplementation(mMin);
+    method_setImplementation(mMin, (IMP)cfx_min_zoom_hook);
+  }
+  Method mMax = class_getInstanceMethod(cls, @selector(maxAvailableVideoZoomFactor));
+  if (mMax) {
+    cfx_orig_max_zoom = method_getImplementation(mMax);
+    method_setImplementation(mMax, (IMP)cfx_max_zoom_hook);
+  }
 
   Method mSet = class_getInstanceMethod(cls, @selector(setVideoZoomFactor:));
   if (mSet) {
     cfx_orig_set_zoom = method_setImplementation(mSet, (IMP)cfx_set_zoom_hook);
-    cfxlog(@"[zoom] installed setVideoZoomFactor: hook (orig=%p)", cfx_orig_set_zoom);
   }
   SEL privateSel = NSSelectorFromString(@"_setVideoZoomFactor:");
   Method mSetPrivate = class_getInstanceMethod(cls, privateSel);
   if (mSetPrivate) {
     cfx_orig_set_zoom_private =
         method_setImplementation(mSetPrivate, (IMP)cfx_set_zoom_private_hook);
-    cfxlog(@"[zoom] installed _setVideoZoomFactor: hook (orig=%p)",
-           cfx_orig_set_zoom_private);
-  } else {
-    cfxlog(@"[zoom] _setVideoZoomFactor: not found");
   }
   SEL privateRampSel =
       NSSelectorFromString(@"_rampToVideoZoomFactor:withRate:duration:rampType:rampTuning:");
@@ -287,31 +325,21 @@ void cfx_install_zoom_hooks(void) {
   if (mRampPrivate) {
     cfx_orig_private_ramp =
         method_setImplementation(mRampPrivate, (IMP)cfx_private_ramp_zoom_hook);
-    cfxlog(@"[zoom] installed private ramp hook (orig=%p)", cfx_orig_private_ramp);
-  } else {
-    cfxlog(@"[zoom] private ramp method not found");
   }
   Method mRamp = class_getInstanceMethod(cls, @selector(rampToVideoZoomFactor:withRate:));
   if (mRamp) {
     cfx_orig_ramp_zoom = method_setImplementation(mRamp, (IMP)cfx_ramp_zoom_hook);
-    cfxlog(@"[zoom] installed rampToVideoZoomFactor:withRate: hook (orig=%p)",
-           cfx_orig_ramp_zoom);
   }
   Method mCancel = class_getInstanceMethod(cls, @selector(cancelVideoZoomRamp));
   if (mCancel) {
     cfx_orig_cancel_ramp = method_setImplementation(mCancel, (IMP)cfx_cancel_zoom_ramp_hook);
-    cfxlog(@"[zoom] installed cancelVideoZoomRamp hook (orig=%p)", cfx_orig_cancel_ramp);
   }
   Method mRamping = class_getInstanceMethod(cls, @selector(isRampingVideoZoom));
   if (mRamping) {
     cfx_orig_ramping_zoom =
         method_setImplementation(mRamping, (IMP)cfx_is_ramping_zoom_hook);
-    cfxlog(@"[zoom] installed isRampingVideoZoom hook (orig=%p)", cfx_orig_ramping_zoom);
-  } else {
-    cfxlog(@"[zoom] isRampingVideoZoom not found");
   }
-  if (!mGet || !mSet || !mRamp || !mCancel) {
-    cfxlog(@"[zoom] incomplete runtime surface: get=%p set=%p ramp=%p cancel=%p",
-           mGet, mSet, mRamp, mCancel);
-  }
+  cfxlog(@"[zoom] installed range %.1f..%.1f get=%p set=%p privateSet=%p privateRamp=%p ramp=%p cancel=%p ramping=%p",
+         CFX_ZOOM_MIN, CFX_ZOOM_MAX, mGet, mSet, mSetPrivate, mRampPrivate, mRamp, mCancel,
+         mRamping);
 }
