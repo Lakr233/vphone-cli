@@ -174,6 +174,11 @@ static vcc_timing_state_t *cfx_delivery_timing_locked(int cam) {
 
 CMSampleBufferRef cfx_build_cmsb(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
+  // Keep the legacy single-camera photo path consistent with device zoom.
+  double zoom = cfx_device_zoom_for_camera(cam);
+  if (zoom > 1.0 + 1e-4) {
+    return cfx_build_oriented_cmsb(cam, VCC_FMT_BGRA, 0, 0, 0, zoom, 0, NO, NULL, NULL);
+  }
   vcc_frame_desc_t frame;
   if (!cfx_shm_snapshot(cam, &frame, YES)) return NULL;
 
@@ -358,10 +363,38 @@ NSData *cfx_jpeg_from_cgimage(CGImageRef img) {
   return ok ? data : nil;
 }
 
+// Snapshot a frame as packed BGRA and apply the virtual camera's current
+// digital zoom, keeping the frame's original dimensions (a centre crop
+// scaled back to the full output size). Photos and the preview fallback use
+// this, so AVCaptureDevice.videoZoomFactor changes what the user sees.
+static uint8_t *cfx_bgra_zoomed_from_shm(int cam, uint32_t *outW, uint32_t *outH) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
+  uint32_t fw = 0, fh = 0;
+  uint8_t *frame_px = cfx_bgra_from_shm(cam, &fw, &fh);
+  if (!frame_px) return NULL;
+  double zoom = cfx_device_zoom_for_camera(cam);
+  if (zoom <= 1.0 + 1e-4) {
+    if (outW) *outW = fw;
+    if (outH) *outH = fh;
+    return frame_px;
+  }
+  cfx_frame_plan_t plan;
+  uint32_t w = 0, h = 0;
+  uint8_t *px = NULL;
+  if (cfx_frame_plan(fw, fh, fw, fh, 0, zoom, &plan) == 0) {
+    px = cfx_bgra_shape(frame_px, fw, &plan, 0, NO, &w, &h);
+  }
+  free(frame_px);
+  if (!px) return NULL;
+  if (outW) *outW = w;
+  if (outH) *outH = h;
+  return px;
+}
+
 CGImageRef cfx_build_cgimage_from_shm(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   uint32_t w = 0, h = 0;
-  uint8_t *bgra = cfx_bgra_from_shm(cam, &w, &h);
+  uint8_t *bgra = cfx_bgra_zoomed_from_shm(cam, &w, &h);
   if (!bgra) return NULL;
   size_t len = (size_t)w * 4 * h;
   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -390,7 +423,7 @@ CGImageRef cfx_build_cgimage_from_shm(int cam) {
 IOSurfaceRef cfx_build_iosurface_from_shm(int cam, uint32_t *outW, uint32_t *outH) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   uint32_t w = 0, h = 0;
-  uint8_t *bgra = cfx_bgra_from_shm(cam, &w, &h);
+  uint8_t *bgra = cfx_bgra_zoomed_from_shm(cam, &w, &h);
   if (!bgra) return NULL;
   size_t len = (size_t)w * 4 * h;
   NSDictionary *props = @{

@@ -120,9 +120,12 @@ static id cfx_first_video_connection(id out) {
 BOOL cfx_output_frame_size(id out, uint32_t *w, uint32_t *h) {
   uint32_t pw = 0, ph = 0, fw = 0, fh = 0;
   cfx_preset_size(out, &pw, &ph);
-  if (!cfx_shm_frame_size(cfx_output_vcam_index(out), &fw, &fh)) return NO;
+  int cam = cfx_output_vcam_index(out);
+  if (cam < 0 || !cfx_shm_frame_size(cam, &fw, &fh)) return NO;
   cfx_frame_plan_t plan;
-  double zoom = [cfx_overrides()[@"zoom"] doubleValue];
+  double extra = [cfx_overrides()[@"zoom"] doubleValue];
+  if (!(extra >= 1.0)) extra = 1.0;
+  double zoom = cfx_device_zoom_for_camera(cam) * extra;
   if (cfx_frame_plan(fw, fh, pw, ph, cfx_connection_angle(cfx_first_video_connection(out)),
                      zoom, &plan) != 0) {
     return NO;
@@ -140,7 +143,9 @@ static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
   @try { mirror = [[conn valueForKey:@"videoMirrored"] boolValue]; } @catch (NSException *e) {}
   if (ov[@"mirror"]) mirror = [ov[@"mirror"] boolValue];
   int turns = [ov[@"turns"] intValue];
-  double zoom = [ov[@"zoom"] doubleValue];
+  double extra = [ov[@"zoom"] doubleValue];
+  if (!(extra >= 1.0)) extra = 1.0;
+  double zoom = cfx_device_zoom_for_camera(cam) * extra;
   uint32_t pw = 0, ph = 0;
   cfx_preset_size(out, &pw, &ph);
 
@@ -157,14 +162,16 @@ static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
     [jpg writeToFile:@VPHONE_VCAM_DIRECTORY "/delivered.jpg" atomically:YES];
   }
   static uint64_t shapeKey = 0;
+  int zoomKey = (int)lround(zoom * 100.0);
   uint64_t key = ((uint64_t)fmt << 32) ^ ((uint64_t)(angle & 0x3ff) << 20) ^
                  ((uint64_t)(turns & 3) << 16) ^ ((uint64_t)mirror << 15) ^
+                 ((uint64_t)(zoomKey & 0x3ff) << 25) ^
                  ((uint64_t)w << 40) ^ (uint64_t)h;
   if (sb && key != shapeKey) {
     shapeKey = key;
-    cfxlog(@"[video delivery] shape fmt=%.4s preset=%ux%u angle=%d turns=%d mirror=%d -> %ux%u",
+    cfxlog(@"[video delivery] shape fmt=%.4s preset=%ux%u angle=%d turns=%d mirror=%d zoom=%.2f -> %ux%u",
            (char *)&(uint32_t){CFSwapInt32HostToBig(fmt)}, pw, ph, angle, turns & 3, mirror,
-           w, h);
+           zoom, w, h);
   }
   return sb;
 }

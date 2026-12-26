@@ -30,6 +30,9 @@ static void cfx_setActiveFormat_hook(id self, SEL _cmd, id fmt,
   }
   typedef void (*OrigFn)(id, SEL, id, BOOL, NSString *);
   ((OrigFn)cfx_orig_setActiveFormat)(self, _cmd, fmt, resetZoomAndFrameRates, preset);
+  // The original resets zoom and frame durations when asked; keep the
+  // virtual-camera zoom state aligned with the device's new value.
+  if (resetZoomAndFrameRates) cfx_zoom_note_device(self);
 }
 
 void cfx_install_setActiveFormat_hook(void) {
