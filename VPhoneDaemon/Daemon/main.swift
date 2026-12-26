@@ -111,7 +111,12 @@ do {
                 },
             )
             return channel.pipeline.addHandler(GuestVsockWriteLimiter(), position: .first).flatMap {
+                // Disable HTTPServerPipelineHandler read-pausing so EVFILT_READ stays
+                // registered while a request executes: XNU delivers AF_VSOCK peer EOF
+                // only through read events, which lets channel.isActive flip promptly
+                // when an HTTP client disconnects mid-request.
                 channel.pipeline.configureHTTPServerPipeline(
+                    withPipeliningAssistance: false,
                     withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in }),
                 )
             }.flatMap { channel.pipeline.addHandler(http) }
