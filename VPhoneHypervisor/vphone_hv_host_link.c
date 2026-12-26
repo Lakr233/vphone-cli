@@ -35,6 +35,8 @@
  *
  * One thread does everything: the sockets, the USB/IP protocol and the switch. The adapter is
  * the device side of CDC-ECM: one frame per bulk transfer, link state on the interrupt endpoint.
+ * A short read ends a frame; one that fills a read in whole packets is ended by an empty read, the
+ * zero-length packet a USB device sends.
  */
 
 enum {
@@ -51,6 +53,7 @@ enum {
     EP_NOTIFY          = 0x81,
     EP_DATA_IN         = 0x82,
     EP_DATA_OUT        = 0x02,
+    EP_DATA_PACKET     = 512,             /* the bulk endpoints' wMaxPacketSize */
 };
 
 static const uint8_t k_gateway_mac[6]  = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01}; /* VPhoneMACAddress.gateway */
@@ -144,6 +147,7 @@ typedef struct {
     uint32_t         queue_head;
     uint32_t         queue_count;
     uint32_t         queue_off;       /* bytes of the first frame already read */
+    bool             zero_length_due; /* the last frame filled a read in whole packets */
     uint64_t         queue_full_since_ns;
     uint8_t         *stack_hold;      /* a frame from the userspace network the guest has no room for yet */
     uint32_t         stack_hold_len;
@@ -211,6 +215,7 @@ static void forget_state(host_link_t *l) {
     l->data_alt = 0;
     l->notices_head = l->notices_count = 0;
     l->queue_head = l->queue_count = l->queue_off = 0;
+    l->zero_length_due = false;
     l->queue_full_since_ns = 0;
 }
 
@@ -259,7 +264,12 @@ static void deliver(host_link_t *l) {
         l->notices_count--;
         finish_transfer(&l->notify_read, VPHONE_USB_IP_MOVED, n);
     }
-    while (l->data_read.busy && l->queue_count) {
+    while (l->data_read.busy && (l->queue_count || l->zero_length_due)) {
+        if (l->zero_length_due) {
+            l->zero_length_due = false;
+            finish_transfer(&l->data_read, VPHONE_USB_IP_MOVED, 0);
+            continue;
+        }
         link_frame_t *frame = &l->queue[l->queue_head];
         uint32_t rest = frame->length - l->queue_off;
         uint32_t n = rest < l->data_read.length ? rest : l->data_read.length;
@@ -270,6 +280,7 @@ static void deliver(host_link_t *l) {
             l->queue_count--;
             l->queue_off = 0;
             l->to_mac++;
+            l->zero_length_due = n == l->data_read.length && n % EP_DATA_PACKET == 0;
         }
         finish_transfer(&l->data_read, VPHONE_USB_IP_MOVED, n);
     }
@@ -448,6 +459,7 @@ static bool set_interface(host_link_t *l, uint16_t interface, uint16_t alt) {
         if (l->data_read.busy) finish_transfer(&l->data_read, VPHONE_USB_IP_ABORTED, 0);
         if (l->data_write.busy) finish_transfer(&l->data_write, VPHONE_USB_IP_ABORTED, 0);
         l->queue_head = l->queue_count = l->queue_off = 0;
+        l->zero_length_due = false;
         return true;
     }
     /* NETWORK_CONNECTION (connected), then CONNECTION_SPEED_CHANGE, as Linux's ECM function sends them. */
@@ -790,12 +802,19 @@ static void *link_main(void *arg) {
     return NULL;
 }
 
-static host_link_t *link_start(uint16_t port) {
+static host_link_t *link_start(uint16_t port, const uint8_t guest_mac[6]) {
     host_link_t *l = calloc(1, sizeof(*l));
     if (!l) return NULL;
     l->queue = calloc(LINK_QUEUE_FRAMES, sizeof(*l->queue));
     l->stack_hold = malloc(LINK_HOLD_MAX);
     l->port = port;
+    /* The adapter's MAC follows the guest's, which is the machine's own: two machines' adapters
+     * differ. Locally administered and unicast, and never the guest's or the gateway's. Set before
+     * the thread starts, which reads it. */
+    memcpy(l->adapter_mac, guest_mac, 6);
+    l->adapter_mac[0] = (uint8_t)((l->adapter_mac[0] | 0x02) & ~0x01);
+    l->adapter_mac[5] ^= 0x01;
+    if (memcmp(l->adapter_mac, k_gateway_mac, 6) == 0) l->adapter_mac[5] ^= 0x02;
     l->next_stack_fd = l->next_guest_fd = l->stack_fd = l->guest_fd = l->client_fd = -1;
     l->wake_pipe[0] = l->wake_pipe[1] = -1;
     pthread_mutex_init(&l->lock, NULL);
@@ -857,7 +876,7 @@ static void hand_over(host_link_t *l, int stack_fd, int guest_fd, const uint8_t 
 
 int vphone_host_link_attach(int stack_fd, const uint8_t guest_mac[6], const vphone_host_link_config_t *cfg) {
     if (!cfg || cfg->port == 0 || stack_fd < 0) return -1;
-    if (cfg->prefix_length < 8 || cfg->prefix_length > 30 || !cfg->mac_address || !cfg->server_address) {
+    if (cfg->prefix_length < 8 || cfg->prefix_length > 29 || !cfg->mac_address || !cfg->server_address) {
         fprintf(stderr, "[host-link] no usable addresses for the Mac; the host link is off\n");
         return -1;
     }
@@ -868,14 +887,7 @@ int vphone_host_link_attach(int stack_fd, const uint8_t guest_mac[6], const vpho
 
     pthread_mutex_lock(&g_link_lock);
     if (!g_link) {
-        g_link = link_start(cfg->port);
-        /* The adapter's MAC follows the guest's, which is the machine's own: two machines' adapters
-         * differ. Locally administered and unicast, and never the guest's. */
-        if (g_link) {
-            memcpy(g_link->adapter_mac, guest_mac, 6);
-            g_link->adapter_mac[0] = (uint8_t)((g_link->adapter_mac[0] | 0x02) & ~0x01);
-            g_link->adapter_mac[5] ^= 0x01;
-        }
+        g_link = link_start(cfg->port, guest_mac);
     } else if (g_link->port != cfg->port) {
         fprintf(stderr, "[host-link] still on port %u until vphone-hv restarts\n", (unsigned)g_link->port);
     }
@@ -896,6 +908,13 @@ int vphone_host_link_attach(int stack_fd, const uint8_t guest_mac[6], const vpho
     (void)fcntl(stack, F_SETFD, FD_CLOEXEC);
     hand_over(l, stack, pair[0], guest_mac, &addresses);
     return pair[1];
+}
+
+uint16_t vphone_host_link_port(void) {
+    pthread_mutex_lock(&g_link_lock);
+    uint16_t port = g_link ? g_link->port : 0;
+    pthread_mutex_unlock(&g_link_lock);
+    return port;
 }
 
 void vphone_host_link_detach(void) {

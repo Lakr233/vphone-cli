@@ -46,7 +46,15 @@ virtio-net itself is unchanged and the link is absent without a port.
   never verified and the Mac's default route stays where it was (checked with
   `netstat -rn` on both links).
 - The adapter's MAC is the guest's with the low bit of the last octet flipped
-  and the local bit set, so two machines' adapters differ.
+  and the local bit set, so two machines' adapters differ. When that is the
+  gateway's `02:00:00:00:00:01` (a guest MAC of `02:00:00:00:00:00`), the next
+  bit is flipped too: the switch sends frames for the adapter's MAC to the Mac
+  only, so the guest's frames for the gateway would never reach the userspace
+  network. The MAC is set before the switch's thread starts, which reads it.
+- A frame for the Mac ends with a short bulk IN read. One that fills a read in
+  whole 512-byte packets is followed by an empty read, the zero-length packet a
+  USB device sends; without it the frame could not be told from the first part
+  of a longer one.
 - One thread runs the sockets, the protocol and the switch. The adapter
   survives a guest reboot: `vphone_host_link_detach()` and the next attach swap
   the switch's sockets while the USB/IP client stays connected.
@@ -73,6 +81,20 @@ pinned in one place. The client is started suspended
 The adapter lives as long as the engine, and so does the client: there is one
 for the process, kept through `teardownForRestart`. A client that exits is
 started again after 5 s, doubling up to 60 s while clients keep exiting at once.
+
+A client starts only on the port the switch listens on, which
+`vphone_hv_session_host_link_port` reports. If another process holds the port,
+for example a second machine given the same `--host-link`, the switch logs
+`cannot listen`, the machine runs without the link, and no client starts: one
+would take the other machine's adapter, and stopping this machine would unplug
+it. The next attach, after a guest restart or a mode switch, tries the port
+again.
+
+The exit handler signals the client's pid under a lock. The thread that waits
+for the client waits with `waitid(…, WNOWAIT)`, clears the pid under the lock,
+and only then reaps it, so the handler never signals a pid the system has given
+to another process. `applicationWillTerminate` stops the client and its retries
+before it turns the run loop to finish recordings and memory dumps.
 Its output goes to the machine's log, the file `vm launch` opened as vphone-hv's
 standard output.
 

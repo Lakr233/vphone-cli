@@ -29,6 +29,13 @@ typedef struct {
 int  vphone_host_link_attach(int stack_fd, const uint8_t guest_mac[6], const vphone_host_link_config_t *cfg);
 void vphone_host_link_detach(void);
 
+/*
+ * The port the link listens on, or 0 while it listens on none: before the first attach, or when the
+ * port was taken, in which case the next attach tries again. A USB/IP client belongs on this port
+ * only; on a port another process listens on it would take that process's adapter.
+ */
+uint16_t vphone_host_link_port(void);
+
 #ifdef __cplusplus
 }
 #endif

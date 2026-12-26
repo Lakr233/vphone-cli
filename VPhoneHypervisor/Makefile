@@ -231,6 +231,9 @@ test-host-link:
 	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
 		Tests/HostLinkTests.c $(USB_SRCS) -lpthread -o $(OUT)/HostLinkTests
 	@$(OUT)/HostLinkTests
+	$(CC) -Wall -Wextra -Werror -fsanitize=thread -g -O1 -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/HostLinkTests.c $(USB_SRCS) -lpthread -o $(OUT)/HostLinkTests-tsan
+	@$(OUT)/HostLinkTests-tsan
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \

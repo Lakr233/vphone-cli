@@ -410,6 +410,14 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
     }
 
+    /// The port on 127.0.0.1 the host link listens on, or nil while it listens
+    /// on none: no host link, or another process had the port.
+    var hostLinkPort: UInt16? {
+        guard let session = activeSession else { return nil }
+        let port = vphone_hv_session_host_link_port(session)
+        return port == 0 ? nil : port
+    }
+
     /// Points the guest's NIC at another datagram socket (or none, with nil)
     /// without detaching the device, so a running guest can change networks.
     /// With `hostLink` the NIC talks to the host link's switch, and the switch

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import VPhoneCoreKit
 
 // MARK: - Host Link Client
@@ -16,7 +17,8 @@ import VPhoneCoreKit
 /// through `teardownForRestart`, and `start` again for the next session does
 /// nothing. A client that exits while vphone-hv runs is started again, after
 /// a delay that grows while clients keep exiting at once, so a failing
-/// client does not spin. It ends when vphone-hv does.
+/// client does not spin. `stop` ends it when the app quits, and the exit
+/// handler when vphone-hv exits without quitting.
 @MainActor
 final class VPhoneHostLinkClient {
     static let shared = VPhoneHostLinkClient()
@@ -34,13 +36,18 @@ final class VPhoneHostLinkClient {
     private var retryTask: Task<Void, Never>?
     private var retryDelay: Duration = .zero
     private var reportedMissingClient = false
+    private var stopped = false
 
     private init() {
         _ = registerExitCleanup
     }
 
     /// Starts the client for the adapter on `port`, unless it runs already.
+    /// `port` is the one the engine listens on (`hostLinkPort`): on a port
+    /// another process listens on, the client would take that process's
+    /// adapter, and stopping this machine would unplug it.
     func start(port: UInt16) {
+        guard !stopped else { return }
         if self.port == nil {
             self.port = port
         }
@@ -48,10 +55,21 @@ final class VPhoneHostLinkClient {
         launch()
     }
 
+    /// Ends the client and starts no other: the app is quitting. A guest
+    /// restart keeps the client (`teardownForRestart` does not call this).
+    func stop() {
+        stopped = true
+        retryTask?.cancel()
+        retryTask = nil
+        hostLinkClientPID.withLock { pid in
+            if pid > 0 { kill(pid, SIGTERM) }
+        }
+    }
+
     // MARK: - Session
 
     private func launch() {
-        guard let port else { return }
+        guard !stopped, let port else { return }
         let identity = VPhoneUSBClientIdentity.current
         let version = VPhoneUSBClientRelease.current.version
         let apps = VPhoneUSBClientLocation.apps(named: identity.appName)
@@ -91,8 +109,14 @@ final class VPhoneHostLinkClient {
         kill(pid, SIGCONT)
         session = pid
         sessionStart = .now
-        hostLinkClientPID = pid
+        hostLinkClientPID.withLock { $0 = pid }
         Thread.detachNewThread {
+            // Waits without reaping, so the pid stays the client's until it is
+            // cleared: the exit handler never signals a pid the system has
+            // given to another process.
+            var info = siginfo_t()
+            while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1, errno == EINTR {}
+            hostLinkClientPID.withLock { if $0 == pid { $0 = 0 } }
             var status: Int32 = 0
             while waitpid(pid, &status, 0) == -1, errno == EINTR {}
             let ended = status
@@ -104,10 +128,10 @@ final class VPhoneHostLinkClient {
     private func sessionDidEnd(_ pid: pid_t, status: Int32) {
         guard session == pid else { return }
         session = nil
-        hostLinkClientPID = 0
         let ranFor = sessionStart.map { ContinuousClock.now - $0 } ?? .zero
         let signal = status & 0x7F
         print("[host-link] usbip-macos exited with \(signal == 0 ? "status \((status >> 8) & 0xFF)" : "signal \(signal)")")
+        guard !stopped else { return }
         scheduleRetry(ranFor: ranFor)
     }
 
@@ -144,15 +168,17 @@ final class VPhoneHostLinkClient {
 
 // MARK: - Exit Cleanup
 
-/// The running client's pid. The guest's stop ends vphone-hv with `exit()`,
-/// which skips `applicationWillTerminate` but runs atexit handlers. A client
+/// The running client's pid, or 0. The guest's stop ends vphone-hv with
+/// `exit()`, which skips `applicationWillTerminate` but runs atexit handlers,
+/// on whichever thread called `exit()`. The handler signals under the lock,
+/// and the reaper clears the pid under it before reaping the client. A client
 /// left behind would end on its own once the adapter's connection closes.
-private nonisolated(unsafe) var hostLinkClientPID: pid_t = 0
+private let hostLinkClientPID = OSAllocatedUnfairLock<pid_t>(initialState: 0)
 
 private let registerExitCleanup: Void = {
     atexit {
-        if hostLinkClientPID > 0 {
-            kill(hostLinkClientPID, SIGTERM)
+        hostLinkClientPID.withLock { pid in
+            if pid > 0 { kill(pid, SIGTERM) }
         }
     }
 }()

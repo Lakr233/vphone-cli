@@ -137,6 +137,9 @@ int                  vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd
  * vphone_hv_config_t (port 0: none). The link keeps the port it first listened on. */
 void                 vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint32_t mac_address,
                                                      uint32_t server_address, uint8_t prefix_length);
+/* The port on 127.0.0.1 the host link listens on, 0 while it listens on none (no link, or the port
+ * was taken). Start a USB/IP client for the adapter on this port only. */
+uint16_t             vphone_hv_session_host_link_port(vphone_hv_session_t *s);
 
 /* Synthetic battery / power source (AvpPowerSourceDevice 0x106b:0x1a07) */
 void                 vphone_hv_session_set_battery(

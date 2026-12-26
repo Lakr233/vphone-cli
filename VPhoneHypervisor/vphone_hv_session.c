@@ -449,6 +449,10 @@ void vphone_hv_session_set_host_link(vphone_hv_session_t *s, uint16_t port, uint
     };
 }
 
+uint16_t vphone_hv_session_host_link_port(vphone_hv_session_t *s) {
+    return s ? vphone_host_link_port() : 0;
+}
+
 void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,
                                    bool external_power, bool is_charging) {
     if (s && vphone_hv_g_power) {

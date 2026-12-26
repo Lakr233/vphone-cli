@@ -46,6 +46,7 @@ Every VM starts on `192.168.127.0/24`. To use the host link on two VMs at once, 
 - The guest reaches the Mac at the Mac's address on the link, as well as through the gateway.
 - Like `vm usbip`, the adapter listens on `127.0.0.1` only and accepts only clients that run as the same user.
 - The port must not be a TCP forward's port on `127.0.0.1` or `0.0.0.0`.
+- If another process already listens on the port, the VM starts without the host link: its log says `cannot listen on 127.0.0.1:<port>`, and no client is started for it.
 
 ## Compared with other ways in
 

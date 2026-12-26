@@ -165,6 +165,46 @@ static void test_switch(void) {
     world_free(&w);
 }
 
+/* A frame that fills a read in whole packets is ended by an empty read, and nothing else is. */
+static void test_zero_length(void) {
+    world_t w;
+    world_init(&w, 127, 0);
+    host_link_t *l = &w.l;
+    uint8_t f[1024], small[60] = {0}, in[2048];
+    memset(f, 0x5a, sizeof(f)); memcpy(f, k_adapter, 6); memcpy(f + 6, k_guest, 6);
+    memcpy(small, k_adapter, 6); memcpy(small + 6, k_guest, 6);
+
+    /* one read of the frame's own length, then an empty one, then the next frame */
+    from_guest(l, f, sizeof(f));
+    from_guest(l, small, sizeof(small));
+    CHECK(device_transfer(l, EP_DATA_IN, in, 1024, on_done, NULL)); deliver(l);
+    CHECK(g_done_len == 1024 && l->queue_count == 1);
+    CHECK(device_transfer(l, EP_DATA_IN, in, 1024, on_done, NULL)); deliver(l);
+    CHECK(g_done_result == VPHONE_USB_IP_MOVED && g_done_len == 0 && l->queue_count == 1);
+    CHECK(device_transfer(l, EP_DATA_IN, in, 1024, on_done, NULL)); deliver(l);
+    CHECK(g_done_len == 60 && l->queue_count == 0);
+
+    /* split across full reads: the empty read comes after the last part */
+    from_guest(l, f, sizeof(f));
+    CHECK(device_transfer(l, EP_DATA_IN, in, 512, on_done, NULL)); deliver(l);
+    CHECK(g_done_len == 512 && l->queue_count == 1);
+    CHECK(device_transfer(l, EP_DATA_IN, in, 512, on_done, NULL)); deliver(l);
+    CHECK(g_done_len == 512 && l->queue_count == 0 && l->zero_length_due);
+    g_dones = 0;
+    CHECK(device_transfer(l, EP_DATA_IN, in, 512, on_done, NULL)); deliver(l);
+    CHECK(g_dones == 1 && g_done_len == 0 && !l->zero_length_due);
+
+    /* a read longer than the frame ends short: nothing more */
+    from_guest(l, f, sizeof(f));
+    CHECK(device_transfer(l, EP_DATA_IN, in, sizeof(in), on_done, NULL)); deliver(l);
+    CHECK(g_done_len == 1024 && !l->zero_length_due);
+    g_dones = 0;
+    CHECK(device_transfer(l, EP_DATA_IN, in, sizeof(in), on_done, NULL)); deliver(l);
+    CHECK(g_dones == 0 && l->data_read.busy);
+    CHECK(set_interface(l, 1, 0) && !l->data_read.busy); /* macOS turns the adapter off: the read ends */
+    world_free(&w);
+}
+
 static void test_adapter_requests(void) {
     world_t w;
     world_init(&w, 127, 0);
@@ -260,12 +300,48 @@ static void test_guest_backpressure(void) {
     world_free(&w);
 }
 
+/* A client belongs only on a port the link listens on. */
+static void test_listener(void) {
+    /* another process listens on the port: no link and no port to report */
+    int taken = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = { .sin_len = sizeof(a), .sin_family = AF_INET };
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t a_len = sizeof(a);
+    CHECK(taken >= 0 && bind(taken, (struct sockaddr *)&a, sizeof(a)) == 0 && listen(taken, 1) == 0);
+    CHECK(getsockname(taken, (struct sockaddr *)&a, &a_len) == 0);
+    int network[2];
+    CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, network) == 0);
+    static const uint8_t guest[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+    vphone_host_link_config_t cfg = { ntohs(a.sin_port), (192U << 24) | (168U << 16) | (127U << 8) | 2U,
+                                      (192U << 24) | (168U << 16) | (127U << 8) | 1U, 24 };
+    CHECK(vphone_host_link_port() == 0);
+    CHECK(vphone_host_link_attach(network[0], guest, &cfg) == -1);
+    CHECK(vphone_host_link_port() == 0);
+
+    /* once it is free, the next attach listens on it */
+    close(taken);
+    int link_fd = vphone_host_link_attach(network[0], guest, &cfg);
+    CHECK(link_fd >= 0 && vphone_host_link_port() == cfg.port);
+    /* the guest's MAC with the last bit flipped would be the gateway's */
+    CHECK(memcmp(g_link->adapter_mac, (uint8_t[]){0x02, 0x00, 0x00, 0x00, 0x00, 0x03}, 6) == 0);
+
+    /* a /30 has no address for the Mac beside the gateway and the guest */
+    cfg.prefix_length = 30;
+    CHECK(vphone_host_link_attach(network[0], guest, &cfg) == -1);
+    vphone_host_link_detach();
+    close(link_fd);
+    close(network[0]);
+    close(network[1]);
+}
+
 int main(void) {
     test_dhcp();
     test_switch();
+    test_zero_length();
     test_adapter_requests();
     test_mac_backpressure();
     test_guest_backpressure();
+    test_listener();
     printf("host link tests passed\n");
     return 0;
 }
