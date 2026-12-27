@@ -414,6 +414,9 @@ static void stress_once(uint32_t features, int fault, uint32_t conns, uint16_t s
     st.rng ^= rng();
     fake_server_t *a = fake_server_start(&st, tmp_path("a.sock"), server_flags, 300U);
     fake_server_t *b = fake_server_start(&st, tmp_path("b.sock"), server_flags, 300U);
+    extern bool g_structured_stress;
+    atomic_store(&a->structured_reply, g_structured_stress);
+    atomic_store(&b->structured_reply, g_structured_stress);
     if (fault == FAULT_FAILOVER) fake_server_kill(b, false, true);
     char url[600];
     bool two = fault == FAULT_FAILOVER || fault == FAULT_STORAGE;
@@ -1945,6 +1948,7 @@ static void test_kick_batches_requests(void) {
     fake_server_t *s = fake_server_start(&st, tmp_path("batch.sock"), FAKE_FLAGS_ALL, 0U);
     vphone_blkio_options_t o = { .nbd_connections = 1U, .no_memory_cache = true };
     vphone_blkio_t *e = open_engine(s->url, &o);
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0ULL, NULL, 0U) == 0, "session up");
 
     /* 32 non-adjacent 4 KiB reads submitted before a single kick must leave in one writev(). */
     enum { N = 32 };
@@ -1990,6 +1994,69 @@ static void test_kick_batches_requests(void) {
     fake_server_stop(s);
     (void)unlink(tmp_path("batch.sock"));
     fake_store_free(&st);
+}
+
+bool g_structured_stress;
+
+static void test_structured_replies(void) {
+    fake_store_t st;
+    fake_store_init(&st, 8U << 20);
+    /* Sparse layout: mostly holes with scattered non-zero islands across 64 KiB chunk boundaries. */
+    pattern(st.vol + 4096U, 4096U, 8192U, 11U);
+    pattern(st.vol + 60U * 1024U, 60U * 1024U, 16384U, 22U);
+    pattern(st.vol + 192U * 1024U, 192U * 1024U, 4096U, 33U);
+    memcpy(st.stable, st.vol, 8U << 20);
+
+    fake_server_t *s = fake_server_start(&st, tmp_path("sr.sock"), FAKE_FLAGS_ALL, 25U);
+    atomic_store(&s->structured_reply, true);
+    vphone_blkio_options_t o = { .nbd_connections = 3U, .no_memory_cache = true, .reconnect_timeout_s = 10U };
+    vphone_blkio_t *e = open_engine(s->url, &o);
+
+    static uint8_t rbuf[512U * 1024U];
+    memset(rbuf, 0xa5, sizeof(rbuf)); /* Non-zero poison to prove OFFSET_HOLE zeroes every hole byte */
+    CHECK(io(e, VPHONE_BLKIO_READ, 0ULL, rbuf, sizeof(rbuf)) == 0, "sparse read");
+    CHECK(memcmp(rbuf, st.vol, sizeof(rbuf)) == 0, "sparse read mismatch");
+    CHECK(atomic_load(&s->hole_chunks) >= 3ULL && atomic_load(&s->data_chunks) >= 3ULL,
+          "expected hole & data chunks (holes=%llu data=%llu)",
+          (unsigned long long)atomic_load(&s->hole_chunks), (unsigned long long)atomic_load(&s->data_chunks));
+    CHECK(atomic_load(&s->wire_read_bytes) < 64U * 1024U,
+          "512 KiB sparse read sent %llu wire bytes", (unsigned long long)atomic_load(&s->wire_read_bytes));
+
+    /* Out-of-order structured chunks (descending offsets) must reassemble identically. */
+    atomic_store(&s->sr_reverse_chunks, true);
+    memset(rbuf, 0x5a, 256U * 1024U);
+    CHECK(io(e, VPHONE_BLKIO_READ, 0ULL, rbuf, 256U * 1024U) == 0, "reverse-chunk read");
+    CHECK(memcmp(rbuf, st.vol, 256U * 1024U) == 0, "reverse-chunk mismatch");
+    atomic_store(&s->sr_reverse_chunks, false);
+
+    /* Structured error chunk (NBD_REPLY_TYPE_ERROR) surfaces the exact errno without breaking the session. */
+    atomic_store(&s->fail_read, 28); /* NBD_ENOSPC -> ENOSPC */
+    CHECK(io(e, VPHONE_BLKIO_READ, 0ULL, rbuf, 4096U) == ENOSPC, "structured error errno");
+    CHECK(stats(e).reconnects == 0ULL, "single-endpoint structured error caused reconnect");
+
+    /* Malformed structured chunks (incomplete coverage, overlapping chunks, out-of-bounds) must trigger reconnect
+     * rather than returning uninitialized or corrupted buffers. */
+    static const int k_bad_sr[] = { FAKE_SR_TRUNCATED_COVER, FAKE_SR_OVERLAP, FAKE_SR_OUT_OF_BOUNDS };
+    for (uint32_t i = 0; i < sizeof(k_bad_sr) / sizeof(k_bad_sr[0]); i++) {
+        uint64_t before = stats(e).reconnects;
+        atomic_store(&s->mode_once, k_bad_sr[i]);
+        memset(rbuf, 0xcc, 65536U);
+        CHECK(io(e, VPHONE_BLKIO_READ, 0ULL, rbuf, 65536U) == 0, "recover from bad sr mode %d", k_bad_sr[i]);
+        CHECK(memcmp(rbuf, st.vol, 65536U) == 0, "data after bad sr mode %d", k_bad_sr[i]);
+        CHECK(stats(e).reconnects > before, "bad sr mode %d went unnoticed", k_bad_sr[i]);
+    }
+
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    fake_server_stop(s);
+    (void)unlink(tmp_path("sr.sock"));
+    fake_store_free(&st);
+
+    g_structured_stress = true;
+    for (int fault = 0; fault < FAULT_KINDS; fault++) {
+        stress_once(F_ALL, fault, 3U, FAKE_FLAGS_ALL, stress_ops() / 2U);
+        stress_once(0U, fault, 3U, FAKE_FLAGS_ALL, stress_ops() / 2U);
+    }
+    g_structured_stress = false;
 }
 
 static void test_options(void) {
@@ -2092,7 +2159,7 @@ static const struct { const char *name; void (*fn)(void); } k_tests[] = {
     T(storage_cache_after_failure), T(storage_error_timeout), T(storage_error_recovers), T(storage_refuses_trims),
     T(storage_error_at_close), T(storage_stall_moves_on), T(storage_stall_timeout), T(storage_slow_servers), T(stall_one_endpoint),
     T(storage_flush_cover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
-    T(read_ahead), T(boot_set), T(trace_and_injection), T(kick_batches_requests), T(qemu_nbd),
+    T(read_ahead), T(boot_set), T(trace_and_injection), T(kick_batches_requests), T(structured_replies), T(qemu_nbd),
 };
 
 int main(int argc, char **argv) {

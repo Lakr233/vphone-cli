@@ -32,6 +32,7 @@ enum {
     /* Replies */
     FAKE_BAD_MAGIC, FAKE_BAD_SERIAL, FAKE_BAD_SLOT, FAKE_DUPLICATE, FAKE_STRUCTURED, FAKE_GARBAGE,
     FAKE_TRUNCATED, FAKE_SHUTDOWN_ERROR, FAKE_HANG,
+    FAKE_SR_TRUNCATED_COVER, FAKE_SR_OVERLAP, FAKE_SR_OUT_OF_BOUNDS,
     /* Handshake */
     FAKE_HS_BAD_MAGIC, FAKE_HS_HUGE_REPLY, FAKE_HS_NO_EXPORT, FAKE_HS_REFUSED, FAKE_HS_TINY, FAKE_HS_OTHER_SIZE,
     FAKE_HS_ENDLESS, FAKE_HS_BLOCK_4K, FAKE_HS_CLOSE, FAKE_HS_NO_FLUSH, FAKE_HS_BAD_INFO,
@@ -46,6 +47,8 @@ struct fake_server {
     int             lfd;
     uint16_t        flags;     /* Transmission flags to advertise */
     uint32_t        delay_us;  /* Upper bound of the random delays around each operation */
+    _Atomic bool    structured_reply, sr_reverse_chunks;
+    _Atomic uint64_t hole_chunks, data_chunks, wire_read_bytes;
     _Atomic int     mode;      /* FAKE_*; applies to every connection until changed */
     _Atomic int     mode_once; /* Same, but reset to FAKE_OK after one use */
     _Atomic int     fail_read, fail_write, fail_flush, fail_trim; /* NBD error for the next operation, one shot */

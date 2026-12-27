@@ -33,7 +33,7 @@ struct fake_conn {
     STAILQ_HEAD(, fake_op) ops;
     uint8_t           rbuf[65536];
     size_t            rhead, rtail;
-    bool              eof;
+    bool              eof, structured;
     _Atomic bool      dead;
 };
 
@@ -103,13 +103,17 @@ static int take_mode(fake_server_t *s, int lo, int hi) {
     return FAKE_OK;
 }
 
-static bool opt_reply(int fd, uint32_t type, const void *data, uint32_t len, uint32_t claim) {
+static bool opt_reply_ex(int fd, uint32_t opt_code, uint32_t type, const void *data, uint32_t len, uint32_t claim) {
     uint8_t h[20];
     p64(h, 0x0003e889045565a9ULL);
-    p32(h + 8, 7U);
+    p32(h + 8, opt_code);
     p32(h + 12, type);
     p32(h + 16, claim);
     return wr(fd, h, sizeof(h)) && wr(fd, data, len);
+}
+
+static bool opt_reply(int fd, uint32_t type, const void *data, uint32_t len, uint32_t claim) {
+    return opt_reply_ex(fd, 7U, type, data, len, claim);
 }
 
 static bool handshake(struct fake_conn *c) {
@@ -120,11 +124,22 @@ static bool handshake(struct fake_conn *c) {
     p64(b, m == FAKE_HS_BAD_MAGIC ? 0x1122334455667788ULL : 0x4e42444d41474943ULL);
     p64(b + 8, 0x49484156454f5054ULL);
     p16(b + 16, 3U);
-    if (!wr(c->fd, b, 18) || !rd(c->fd, b, 4) || !rd(c->fd, b, 16)) return false;
-    uint32_t len = g32(b + 12);
-    if (g64(b) != 0x49484156454f5054ULL || g32(b + 8) != 7U || len > 4096U) return false;
+    if (!wr(c->fd, b, 18) || !rd(c->fd, b, 4)) return false;
     uint8_t opt[4096];
-    if (!rd(c->fd, opt, len)) return false;
+    for (;;) {
+        if (!rd(c->fd, b, 16)) return false;
+        uint32_t code = g32(b + 8), len = g32(b + 12);
+        if (g64(b) != 0x49484156454f5054ULL || len > 4096U) return false;
+        if (!rd(c->fd, opt, len)) return false;
+        if (code == 8U) {
+            bool ack = len == 0U && atomic_load(&s->structured_reply);
+            if (!opt_reply_ex(c->fd, 8U, ack ? 1U : 0x80000001U, "", 0, 0)) return false;
+            c->structured = ack;
+            continue;
+        }
+        if (code != 7U) return false;
+        break;
+    }
     if (m == FAKE_HS_REFUSED) {
         (void)opt_reply(c->fd, 0x80000006U, "", 0, 0);
         return false;
@@ -246,11 +261,123 @@ static void unbusy(fake_store_t *st, struct fake_op *op) {
     op->busy_slot = -1;
 }
 
+static bool is_zero_block(const uint8_t *p, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++) {
+        if (p[i] != 0U) return false;
+    }
+    return true;
+}
+
+static bool send_sr_chunk(int fd, uint16_t flags, uint16_t type, uint64_t cookie, const void *hdr_ext, uint32_t ext_len,
+                          const void *payload, uint32_t plen) {
+    uint8_t h[20];
+    p32(h, 0x668e33efU);
+    p16(h + 4, flags);
+    p16(h + 6, type);
+    p64(h + 8, cookie);
+    p32(h + 16, ext_len + plen);
+    return wr(fd, h, sizeof(h)) && (!ext_len || wr(fd, hdr_ext, ext_len)) && (!plen || wr(fd, payload, plen));
+}
+
+static void reply_structured(struct fake_conn *c, struct fake_op *op, uint32_t err, int m) {
+    uint64_t cookie = op->cookie;
+    pthread_mutex_lock(&c->wlock);
+    if (err != 0U) {
+        uint8_t eb[6];
+        p32(eb, err);
+        p16(eb + 4, 0U);
+        (void)send_sr_chunk(c->fd, 1U, (1U << 15) | 1U, cookie, eb, sizeof(eb), NULL, 0U);
+        pthread_mutex_unlock(&c->wlock);
+        return;
+    }
+    if (op->type != 0U || op->len == 0U) {
+        /* Alternate between NONE structured replies and simple replies for non-READ commands. */
+        if (cookie & 1ULL) {
+            (void)send_sr_chunk(c->fd, 1U, 0U, cookie, NULL, 0U, NULL, 0U);
+        } else {
+            uint8_t sh[16];
+            p32(sh, 0x67446698U);
+            p32(sh + 4, 0U);
+            p64(sh + 8, cookie);
+            (void)wr(c->fd, sh, sizeof(sh));
+        }
+        pthread_mutex_unlock(&c->wlock);
+        return;
+    }
+    if (m == FAKE_SR_TRUNCATED_COVER) {
+        uint8_t ext[12];
+        p64(ext, op->off);
+        p32(ext + 8, op->len > 512U ? op->len - 512U : op->len);
+        if (op->len > 512U) (void)send_sr_chunk(c->fd, 1U, 2U, cookie, ext, sizeof(ext), NULL, 0U);
+        else (void)send_sr_chunk(c->fd, 1U, 0U, cookie, NULL, 0U, NULL, 0U);
+        pthread_mutex_unlock(&c->wlock);
+        return;
+    }
+    if (m == FAKE_SR_OVERLAP) {
+        uint32_t half = op->len >= 1024U ? op->len / 2U : op->len;
+        uint8_t ext[12];
+        p64(ext, op->off);
+        p32(ext + 8, half);
+        (void)send_sr_chunk(c->fd, 0U, 2U, cookie, ext, sizeof(ext), NULL, 0U);
+        (void)send_sr_chunk(c->fd, 1U, 2U, cookie, ext, sizeof(ext), NULL, 0U);
+        pthread_mutex_unlock(&c->wlock);
+        return;
+    }
+    if (m == FAKE_SR_OUT_OF_BOUNDS) {
+        uint8_t ext[12];
+        p64(ext, op->off + 512U);
+        p32(ext + 8, op->len);
+        (void)send_sr_chunk(c->fd, 1U, 2U, cookie, ext, sizeof(ext), NULL, 0U);
+        pthread_mutex_unlock(&c->wlock);
+        return;
+    }
+
+    /* Partition [0, op->len) into maximal runs of 4 KiB zero holes vs data chunks. */
+    struct sr_seg { uint32_t off, len; bool hole; } segs[1024];
+    uint32_t nsegs = 0U, pos = 0U;
+    while (pos < op->len) {
+        uint32_t step = op->len - pos >= 4096U ? 4096U : op->len - pos;
+        bool hole = is_zero_block(op->data + pos, step);
+        if (nsegs > 0U && segs[nsegs - 1U].hole == hole && nsegs < 1024U) {
+            segs[nsegs - 1U].len += step;
+        } else {
+            segs[nsegs++] = (struct sr_seg){ pos, step, hole };
+        }
+        pos += step;
+    }
+    bool rev = atomic_load(&c->s->sr_reverse_chunks);
+    for (uint32_t k = 0U; k < nsegs; k++) {
+        uint32_t idx = rev ? (nsegs - 1U - k) : k;
+        uint16_t flags = k + 1U == nsegs ? 1U : 0U;
+        if (segs[idx].hole) {
+            uint8_t ext[12];
+            p64(ext, op->off + segs[idx].off);
+            p32(ext + 8, segs[idx].len);
+            atomic_fetch_add(&c->s->hole_chunks, 1U);
+            atomic_fetch_add(&c->s->wire_read_bytes, sizeof(ext));
+            if (!send_sr_chunk(c->fd, flags, 2U, cookie, ext, sizeof(ext), NULL, 0U)) break;
+        } else {
+            uint8_t ext[8];
+            p64(ext, op->off + segs[idx].off);
+            atomic_fetch_add(&c->s->data_chunks, 1U);
+            atomic_fetch_add(&c->s->wire_read_bytes, sizeof(ext) + segs[idx].len);
+            if (!send_sr_chunk(c->fd, flags, 1U, cookie, ext, sizeof(ext), op->data + segs[idx].off, segs[idx].len)) {
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&c->wlock);
+}
+
 static void reply(struct fake_conn *c, struct fake_op *op, uint32_t err) {
-    int m = take_mode(c->s, FAKE_BAD_MAGIC, FAKE_HANG);
+    int m = take_mode(c->s, FAKE_BAD_MAGIC, FAKE_SR_OUT_OF_BOUNDS);
     uint8_t h[16];
     uint64_t cookie = op->cookie;
     if (m == FAKE_HANG) return;
+    if (c->structured && (m == FAKE_OK || (m >= FAKE_SR_TRUNCATED_COVER && m <= FAKE_SR_OUT_OF_BOUNDS))) {
+        reply_structured(c, op, err, m);
+        return;
+    }
     if (m == FAKE_BAD_SERIAL) cookie ^= 1ULL << 40;
     if (m == FAKE_BAD_SLOT) cookie |= 0xffffff00ULL;
     p32(h, m == FAKE_BAD_MAGIC ? 0x12345678U : m == FAKE_STRUCTURED ? 0x668e33efU : 0x67446698U);
