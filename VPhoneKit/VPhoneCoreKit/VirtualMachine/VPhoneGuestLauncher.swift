@@ -49,8 +49,10 @@ public struct VPhoneGuestLaunchPlanner: Sendable {
         try self.init(executable: VPhoneResources.siblingExecutable(Self.executableName))
     }
 
-    init(executable: URL) throws {
-        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+    /// Use a trusted file URL for `vphone-hv` when it lives outside the
+    /// caller's executable directory. The same entitlement check applies.
+    public init(executable: URL) throws {
+        guard executable.isFileURL, FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw VPhoneGuestLaunchError.missingCompanion(
                 name: Self.executableName,
                 expectedAt: executable,
