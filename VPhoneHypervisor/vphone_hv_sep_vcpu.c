@@ -503,7 +503,8 @@ static int sep_do_load_snapshot(sep_child_t *c, hv_vcpu_t v) {
         if (!gic_buf || fread(gic_buf, 1, hdr->gic_size, f) != hdr->gic_size) ok = false;
     }
     if (ok) ok = (fread(c->ram, 1, SEP_RAM_SIZE, f) == SEP_RAM_SIZE);
-    if (ok) ok = (fread(c->tz0, 1, SEP_TZ0_SIZE, f) == SEP_TZ0_SIZE);
+    /* Restore runs once at worker startup, before the vCPU touches its anonymous mapping. */
+    if (ok) ok = vphone_snap_read_fresh_ram(f, c->tz0, SEP_TZ0_SIZE);
     fclose(f);
     if (!ok) { free(gic_buf); free(hdr); return -1; }
 

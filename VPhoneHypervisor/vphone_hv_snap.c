@@ -11,6 +11,26 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+bool vphone_snap_read_fresh_ram(FILE *file, uint8_t *dst, size_t len) {
+    /* A single nonzero byte requires a private page. Keep zero pages untouched
+     * so the host can leave their backing storage unallocated. */
+    static const uint8_t zeros[16384] = {0};
+    uint8_t buffer[4 * sizeof(zeros)];
+    while (len) {
+        size_t bytes = len < sizeof(buffer) ? len : sizeof(buffer);
+        if (fread(buffer, 1, bytes, file) != bytes) return false;
+        for (size_t offset = 0; offset < bytes; offset += sizeof(zeros)) {
+            size_t size = bytes - offset;
+            if (size > sizeof(zeros)) size = sizeof(zeros);
+            if (memcmp(buffer + offset, zeros, size) != 0)
+                memcpy(dst + offset, buffer + offset, size);
+        }
+        dst += bytes;
+        len -= bytes;
+    }
+    return true;
+}
+
 int vphone_snap_write_file_0600(const char *path, const void *data, size_t len) {
     if (!path || (!data && len > 0)) return -1;
     int fd = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);

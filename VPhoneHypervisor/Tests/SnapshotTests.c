@@ -1242,7 +1242,34 @@ static void test_vsock_restore_port_counter(void) {
     printf("[PASS] test_vsock_restore_port_counter\n");
 }
 
+static void test_read_fresh_ram(void) {
+    const size_t page = 16384;
+    const size_t size = 9 * page + 21;
+    uint8_t *src = calloc(1, size), *dst = calloc(1, size + 1);
+    FILE *f = tmpfile();
+    assert(f && src && dst);
+    src[page - 1] = 1;
+    src[4 * page] = 2;
+    src[size - 1] = 3;
+    assert(fputc('x', f) != EOF);
+    assert(fwrite(src, 1, size, f) == size);
+    rewind(f);
+    assert(fgetc(f) == 'x');
+    assert(vphone_snap_read_fresh_ram(f, dst, 0));
+    assert(vphone_snap_read_fresh_ram(f, dst, size));
+    assert(memcmp(src, dst, size) == 0);
+    rewind(f);
+    assert(fgetc(f) == 'x');
+    memset(dst, 0, size);
+    assert(!vphone_snap_read_fresh_ram(f, dst, size + 1));
+    fclose(f);
+    free(src);
+    free(dst);
+    printf("[PASS] test_read_fresh_ram\n");
+}
+
 int main(void) {
+    test_read_fresh_ram();
     test_vsock_restore_port_counter();
     test_write_clone_and_permissions();
     test_nbd_rejection();
