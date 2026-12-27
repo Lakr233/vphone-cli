@@ -72,12 +72,24 @@ int main(void) {
   p = plan(1280, 720, 0, 0, 0, 1);
   CHECK(p.out_w == 1280 && p.out_h == 720, "no-preset landscape %ux%u", p.out_w, p.out_h);
 
-  // Zoom crops further in around the centre; below 1 counts as 1.
+  // Zoom crops further in around the centre; below 1 keeps the full frame
+  // (the renderer letterboxes it at the normal output size).
   p = plan(1280, 720, 640, 480, 90, 2);
   CHECK(p.crop_w == 270 && p.crop_h == 360 && p.crop_x == 504 && p.crop_y == 180,
         "zoom 2 crop %ux%u@%u,%u", p.crop_w, p.crop_h, p.crop_x, p.crop_y);
   CHECK(p.out_w == 480 && p.out_h == 640, "zoom keeps the delivered size");
-  CHECK(plan(1280, 720, 640, 480, 90, 0.5).crop_w == 540, "zoom below 1");
+  CHECK(p.zoom == 2.0, "zoom recorded in plan");
+  p = plan(1280, 720, 640, 480, 90, 0.5);
+  CHECK(p.crop_w == 540 && p.crop_h == 720, "zoom below 1 keeps full crop");
+  CHECK(p.out_w == 480 && p.out_h == 640 && p.zoom == 0.5, "zoom-out plan");
+  p = plan(1280, 720, 1280, 720, 0, 0.5);
+  CHECK(p.crop_w == 1280 && p.crop_h == 720 && p.out_w == 1280 && p.out_h == 720 &&
+            p.zoom == 0.5,
+        "0.5x landscape plan");
+  p = plan(1280, 720, 1280, 720, 0, 25);
+  CHECK(p.zoom == 25.0 && p.crop_w < 100 && p.crop_h < 100, "25x crop %ux%u", p.crop_w,
+        p.crop_h);
+  CHECK(plan(1280, 720, 1280, 720, 0, 0.1).zoom == 0.5, "zoom-out floor 0.5x");
 
   // Odd frame sizes stay even and inside.
   for (uint32_t w = 101; w < 140; w += 7) {

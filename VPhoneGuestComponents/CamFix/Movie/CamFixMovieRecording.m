@@ -106,8 +106,18 @@ static void cfx_recorder_stop_audio(CfxMovieRecorder *r);
 static void cfx_recorder_tick(CfxMovieRecorder *r) {
   if (r.stopping) return;
   uint32_t w = 0, h = 0;
+  // Render at the SHM frame's even dimensions and use the 420v pixel-buffer
+  // path: AVAssetWriter encodes 420v H.264 directly and avoids carrying
+  // 32-bit BGRA frames through the adaptor (including at 1.0x).
+  uint32_t pw = 0, ph = 0;
+  double zoom = 1.0;
+  if (cfx_shm_frame_size(r.cam, &pw, &ph)) {
+    pw &= ~1u;
+    ph &= ~1u;
+    zoom = cfx_device_zoom_for_camera(r.cam);
+  }
   CMSampleBufferRef sb =
-      cfx_build_oriented_cmsb(r.cam, VCC_FMT_420V, 0, 0, 0, 1.0, 0, NO, &w, &h);
+      cfx_build_oriented_cmsb(r.cam, VCC_FMT_420V, pw, ph, 0, zoom, 0, NO, &w, &h);
   if (!sb) return;
   CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
   if (!pb) {
@@ -163,7 +173,12 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
     }
     r.adaptor = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
-                                   sourcePixelBufferAttributes:nil];
+                                   sourcePixelBufferAttributes:@{
+                                     (NSString *)kCVPixelBufferPixelFormatTypeKey:
+                                         @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+                                     (NSString *)kCVPixelBufferWidthKey: @(w),
+                                     (NSString *)kCVPixelBufferHeightKey: @(h),
+                                   }];
     if (![writer startWriting]) {
       CFRelease(sb);
       cfxlog(@"[movie] startWriting failed: %@", writer.error);
@@ -177,8 +192,8 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
     r.writer = writer;
     r.input = input;
     r.startNs = cfx_now_ns();
-    cfxlog(@"[movie] writing %ux%u H.264%@ to %@", w, h, r.audioInput ? @" + AAC" : @"",
-           r.url.path);
+    cfxlog(@"[movie] writing %ux%u H.264 (420v source, zoom=%.2f)%@ to %@", w, h, zoom,
+           r.audioInput ? @" + AAC" : @"", r.url.path);
   }
   CMTime t = CMTimeMake((int64_t)((cfx_now_ns() - r.startNs) / 1000000ull), 1000);
   if (r.frames == 0 || CMTimeCompare(t, r.lastTime) > 0) {

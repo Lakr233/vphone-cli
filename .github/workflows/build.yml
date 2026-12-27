@@ -462,6 +462,7 @@ jobs:
             test-vcam-cameras \
             test-camfix-geometry \
             test-camfix-session-reference \
+            test-camfix-zoom \
             test-video-decode-flow \
             test-video-decode-hooks \
             test-paravirt-encoder \

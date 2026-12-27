@@ -26,10 +26,12 @@ int cfx_frame_plan(uint32_t frame_w, uint32_t frame_h, uint32_t preset_w,
   }
 
   // Largest aw:ah rectangle inside the frame, shrunk by zoom, kept even for
-  // 4:2:0 output and centred.
-  if (zoom < 1) zoom = 1;
+  // 4:2:0 output and centred. Zoom below 1 keeps the whole frame and is
+  // rendered as a scaled-down picture on a black canvas of out_w x out_h.
+  if (zoom < 0.5) zoom = 0.5;
+  double crop_zoom = zoom < 1.0 ? 1.0 : zoom;
   double sx = (double)frame_w / aw, sy = (double)frame_h / ah;
-  double s = (sx < sy ? sx : sy) / zoom;
+  double s = (sx < sy ? sx : sy) / crop_zoom;
   uint32_t cw = (uint32_t)(aw * s) & ~1u;
   uint32_t ch = (uint32_t)(ah * s) & ~1u;
   if (cw < 2) cw = 2;
@@ -44,5 +46,6 @@ int cfx_frame_plan(uint32_t frame_w, uint32_t frame_h, uint32_t preset_w,
   plan->out_w = preset_w ? (portrait ? preset_h : preset_w) : cw;
   plan->out_h = preset_h ? (portrait ? preset_w : preset_h) : ch;
   plan->turns = (a >= 180) ? 2 : 0;
+  plan->zoom = zoom;
   return 0;
 }

@@ -967,6 +967,16 @@ test-camfix-session-reference:
 build-camfix-session-reproducer:
 	zsh Tests/CameraSessionReproducer/build.zsh "$(OUT)/camera-session-reproducer"
 
+# Host proof harness for device zoom state, ramps and passthrough in libcamfix.
+.PHONY: test-camfix-zoom
+test-camfix-zoom:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -O1 -fsanitize=address,undefined \
+		-Wall -Wextra -Wno-unused-parameter -Werror \
+		-ICamFix -IVCamCaptured -IVCamDataPlane -framework Foundation \
+		-o $(OUT)/CamFixZoomTests Tests/CamFixZoomTests.m CamFix/Device/CamFixZoom.m
+	@$(OUT)/CamFixZoomTests
+
 # Host proof harness for the crop, size and turn plan libcamfix uses for
 # AVCaptureVideoDataOutput frames.
 .PHONY: test-camfix-geometry

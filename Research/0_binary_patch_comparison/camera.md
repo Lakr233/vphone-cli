@@ -96,3 +96,16 @@ and nothing is written. The synthetic device and stream override only methods
 that CMCapture's classes have, with the types they have there. Sites, reasons
 and tests:
 [`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#the-clock-check-and-the-property-overrides-2026-12-25).
+
+## Camera hook: video zoom across capture paths (2026-12-26)
+
+no new patch and no
+new library; `libcamfix.dylib` changes behaviour only. The synthetic device
+now keeps a per-camera logical video zoom in the advertised 0.5x...25x
+range and applies it to preview, photos, movie recording and
+`AVCaptureVideoDataOutput`. Public and private zoom setters and ramps are
+hooked on `AVCaptureFigVideoDevice`; a ramp runs on the main queue and is
+cancelled by a newer set/ramp, `cancelVideoZoomRamp`, or
+`setActiveFormat:resetZoomAndFrameRates:`. Non-virtual cameras pass through
+to AVFoundation. Details and validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#video-zoom-across-capture-paths-2026-12-26).

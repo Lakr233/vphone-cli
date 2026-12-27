@@ -94,6 +94,7 @@ static void cfx_install_all_hooks(void) {
            NSProcessInfo.processInfo.processName ?: @"?", getpid());
     cfx_install_setActiveFormat_hook();
     cfx_install_exposure_hooks();
+    cfx_install_zoom_hooks();
     cfx_install_asset_writer_settings();
     cfx_install_capturePhoto_hook();
     cfx_install_moment_capture_hooks();

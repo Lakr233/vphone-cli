@@ -514,3 +514,58 @@ both sides:
 
 These sessions never made the synthetic device or stream, so the overrides above
 are covered by their test alone. Not run in a guest: 26.6.2 and 27.2.
+
+## Video zoom across capture paths (2026-12-26)
+
+The synthetic camera exposed `videoZoomFactor`, min/max and ramp APIs, but
+`libcamfix` ignored them when serving frames: changing zoom moved the
+Camera.app indicator while preview, photos, movie recordings and
+`AVCaptureVideoDataOutput` stayed unzoomed.
+
+`CamFix/Device/CamFixZoom.m` keeps a logical zoom per virtual camera in the
+advertised 0.5x...25x range. It hooks `AVCaptureFigVideoDevice`'s
+`videoZoomFactor`, `minAvailableVideoZoomFactor`, `maxAvailableVideoZoomFactor`,
+`setVideoZoomFactor:`, `_setVideoZoomFactor:`,
+`rampToVideoZoomFactor:withRate:`, the private
+`_rampToVideoZoomFactor:withRate:duration:rampType:rampTuning:`,
+`cancelVideoZoomRamp` and `isRampingVideoZoom`. The original object keeps its
+1x...24x internal zoom. A public or private ramp runs on the main queue at
+60 Hz with an ease-in-out curve and is bounded to 60 seconds; a newer set,
+ramp, cancel or reset bumps the per-camera generation so queued ticks do
+nothing. The private ramp hook is installed only when its method signature
+matches `v @ : d f d i i`; invalid public ramp arguments take the original
+AVFoundation path so its exceptions are preserved. Non-virtual devices pass
+through every hook unchanged. `cfx_zoom_note_device`, called from the
+`_setActiveFormat:resetZoomAndFrameRates:` hook, cancels an active ramp and
+reads the reset zoom back from the device.
+
+`cfx_frame_plan` adds the zoom to the crop plan: above 1x it takes a centre
+crop scaled back to the output size; below 1x it renders the whole frame
+scaled down inside a black canvas of the normal output size. Rotated or
+mirrored connections are handled by the same shape. Preview, photo CGImage
+and IOSurface builders take the device zoom through `cfx_build_cgimage_from_shm`
+and `cfx_build_iosurface_from_shm`; `AVCaptureVideoDataOutput` frames use the
+connection's zoom override times the device zoom. Movie recording keeps the
+SHM frame's even dimensions, converts the zoomed frame to `VCC_FMT_420V` and
+writes H.264 through `AVAssetWriter`, including zoom-out below 1x. The shape
+log no longer includes the continuously changing zoom value, so it is written
+once per output shape rather than every tick of a ramp.
+
+Validation on iPhone17,3 with iOS 27.3 (24C69), bundle 3.4.0-local:
+
+- host tests: `make -C VPhoneGuestComponents test-camfix-zoom` covers 0.5x...25x
+  clamping, independent cameras, public/private ramp progression, cancellation,
+  `cfx_zoom_note_device` cancelling a ramped reset, invalid-rate fallback and
+  non-vcam passthrough (56 checks); `test-camfix-geometry` passes 1191 checks
+  and `test-vcam-graph` passes 548.
+- CameraProbe (sandboxed third-party AVFoundation app): two virtual cameras,
+  1280x720 BGRA at 30 fps, photo, zoomed movie at 0.5x (letterboxed) and 2x
+  (centre crop, H.264 1280x720 + AAC) both finish without error, and the
+  public 2x-to-4x ramp reaches 4x in two seconds.
+- Camera.app: zoom indicator, preview, photo and movie followed the requested
+  zoom in the earlier guest runs; with the signature guard added, the iOS 27.3
+  private ramp selector is accepted and its hook installs (no `unexpected
+  types` log).
+
+Tests: `make -C VPhoneGuestComponents test-camfix-zoom`. CI runs it with the
+other guest-component host tests.
