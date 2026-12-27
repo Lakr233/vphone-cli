@@ -690,15 +690,25 @@ int vphone_sep_save_snapshot(vphone_sep_t *s, const char *snap_dir) {
          ? atomic_load_explicit(&s->shm->snap_rc, memory_order_acquire) : -1;
 }
 
-int vphone_sep_load_snapshot(vphone_sep_t *s, const char *snap_dir) {
+int vphone_sep_begin_load_snapshot(vphone_sep_t *s, const char *snap_dir) {
     if (!s || !s->shm || !snap_dir) return -1;
-    ap_ensure_evt_thread(s);
     snprintf(s->shm->snap_dir, sizeof(s->shm->snap_dir), "%s", snap_dir);
     atomic_store_explicit(&s->shm->snap_done, 0, memory_order_release);
     atomic_store_explicit(&s->shm->snap_rc, -1, memory_order_release);
     poke_fd(s->cmd_wr, 'L');
+    return 0;
+}
+
+int vphone_sep_finish_load_snapshot(vphone_sep_t *s) {
+    if (!s || !s->shm) return -1;
+    ap_ensure_evt_thread(s);
     for (int i = 0; i < 600 && !atomic_load_explicit(&s->shm->snap_done, memory_order_acquire); i++)
         usleep(5000);
     return atomic_load_explicit(&s->shm->snap_done, memory_order_acquire)
          ? atomic_load_explicit(&s->shm->snap_rc, memory_order_acquire) : -1;
+}
+
+int vphone_sep_load_snapshot(vphone_sep_t *s, const char *snap_dir) {
+    if (vphone_sep_begin_load_snapshot(s, snap_dir) != 0) return -1;
+    return vphone_sep_finish_load_snapshot(s);
 }

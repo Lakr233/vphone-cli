@@ -1008,6 +1008,15 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             }
         }
     }
+    /* Preflight already checked the SEP configuration. Command L restores the
+     * worker's private state and leaves its vCPU paused. Overlap this I/O with
+     * display setup, keeping event delivery and the completion check after AP
+     * restore. The common failure path stops and joins the worker. */
+    if (vphone_hv_g_snap_restoring && vphone_hv_g_sep && atomic_load(&vphone_hv_g_use_sep) &&
+        vphone_sep_begin_load_snapshot(vphone_hv_g_sep, vphone_hv_g_snapshot_load_dir) != 0) {
+        vphone_hv_set_err(err_buf, err_cap, "vphone_sep_begin_load_snapshot failed");
+        goto fail;
+    }
     if (vphone_hv_g_use_pg) {
         if (vphone_hv_g_snap_restoring) {
             char pgp[1024], iop[1024];
@@ -1090,7 +1099,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
         if (vphone_hv_g_sep && atomic_load(&vphone_hv_g_use_sep) != 0) {
             atomic_store(&vphone_hv_g_use_sep, 1);
-            if (vphone_sep_load_snapshot(vphone_hv_g_sep, vphone_hv_g_snapshot_load_dir) != 0) {
+            if (vphone_sep_finish_load_snapshot(vphone_hv_g_sep) != 0) {
                 vphone_hv_set_err(err_buf, err_cap, "vphone_sep_load_snapshot failed");
                 goto fail;
             }
