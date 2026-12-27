@@ -19,11 +19,40 @@ static CTCellularDataRestrictedState (*nativeRestrictedState)(id, SEL);
 static void (*nativeSetRestrictionNotifier)(id, SEL, CellularDataRestrictionDidUpdateNotifier);
 static NSDictionary *(*nativeSubscriberProviders)(id, SEL);
 static id (*nativeSubscriberProvider)(id, SEL);
-static BOOL (*nativeGetCarrierName)(id, SEL, NSString *__autoreleasing *, id, NSError *__autoreleasing *);
-static BOOL (*nativeGetMobileCountryCode)(id, SEL, NSString *__autoreleasing *, NSString *__autoreleasing *, id, NSError *__autoreleasing *);
-static BOOL (*nativeGetMobileNetworkCode)(id, SEL, NSString *__autoreleasing *, id, NSError *__autoreleasing *);
+static BOOL (*nativeGetCarrierName)(id, SEL, NSMutableString *, id, NSError *__autoreleasing *);
+static BOOL (*nativeGetMobileCountryCode)(id, SEL, NSMutableString *, NSMutableString *, id, NSError *__autoreleasing *);
+static BOOL (*nativeGetMobileNetworkCode)(id, SEL, NSMutableString *, id, NSError *__autoreleasing *);
 static BOOL (*nativeGetAllowsVOIP)(id, SEL, BOOL *, id, NSError *__autoreleasing *);
 extern NSString *const kCTSIMSupportSIMStatusReady;
+
+static NSDictionary *cachedSubscriberProfile;
+
+static NSLock *subscriberProfileCacheLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+void VPCellularReloadSubscriberProfile(void) {
+    NSDictionary *profile = VPCellularReadSubscriberProfileUncached();
+    NSLock *lock = subscriberProfileCacheLock();
+    [lock lock];
+    cachedSubscriberProfile = profile;
+    [lock unlock];
+}
+
+NSDictionary *VPCellularCachedSubscriberProfile(void) {
+    NSLock *lock = subscriberProfileCacheLock();
+    [lock lock];
+    NSDictionary *profile = cachedSubscriberProfile;
+    if (!profile) {
+        profile = VPCellularReadSubscriberProfileUncached();
+        cachedSubscriberProfile = profile;
+    }
+    [lock unlock];
+    return profile;
+}
 
 static NSString *service(unsigned line) {
     return VPCellularServiceIdentifier(line);
@@ -89,64 +118,87 @@ static void setRestrictionNotifier(CTCellularData *data, SEL cmd, CellularDataRe
 }
 
 static NSDictionary *subscriberProfileForState(VPCellularState state) {
-    NSDictionary *profile = VPCellularReadSubscriberProfile();
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
     return VPCellularProfileMatchesState(profile, state) ? profile : nil;
 }
 
-static NSDictionary *subscriberProvidersForProfile(NSDictionary *profile) {
-    id carrier = VPCellularCreateCarrier(profile);
-    NSString *identifier = VPCellularServiceIdentifier([profile[@"line"] unsignedIntValue]);
-    if (!carrier || !identifier) return nil;
-    return @{identifier: carrier};
+static NSDictionary *subscriberProvidersForProfile(NSDictionary *profile, VPCellularState state) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (unsigned line = 1; line <= 2; line++) {
+        if (VPCellularRadio(state, line - 1) == 0) continue;
+        id carrier = VPCellularCreateCarrierForLine(profile, line);
+        NSString *identifier = VPCellularServiceIdentifier(line);
+        if (carrier && identifier) result[identifier] = carrier;
+    }
+    return result.count ? [result copy] : nil;
 }
 
 static NSDictionary *subscriberProviders(CTTelephonyNetworkInfo *info, SEL cmd) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    NSDictionary *result = profile ? subscriberProvidersForProfile(profile) : nil;
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = subscriberProfileForState(state);
+    NSDictionary *result = profile ? subscriberProvidersForProfile(profile, state) : nil;
     if (result) return result;
     return nativeSubscriberProviders ? nativeSubscriberProviders(info, cmd) : nil;
 }
 
 static id subscriberProvider(CTTelephonyNetworkInfo *info, SEL cmd) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    id carrier = profile ? VPCellularCreateCarrier(profile) : nil;
-    if (carrier) return carrier;
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = subscriberProfileForState(state);
+    if (profile) {
+        id carrier = VPCellularCreateCarrierForLine(profile, VPCellularPrimaryLine(state));
+        if (carrier) return carrier;
+    }
     return nativeSubscriberProvider ? nativeSubscriberProvider(info, cmd) : nil;
 }
 
-static BOOL getCarrierName(CTTelephonyNetworkInfo *info, SEL cmd, NSString *__autoreleasing *name,
+static BOOL getCarrierName(CTTelephonyNetworkInfo *info, SEL cmd, NSMutableString *name,
                            id context, NSError *__autoreleasing *error) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    if (!profile) return nativeGetCarrierName ? nativeGetCarrierName(info, cmd, name, context, error) : NO;
-    if (name) *name = profile[@"carrierName"];
-    if (error) *error = nil;
-    return YES;
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    if (VPCellularProfileMatchesContext(profile, state, context) &&
+        [name respondsToSelector:@selector(setString:)]) {
+        [name setString:profile[@"carrierName"]];
+        if (error) *error = nil;
+        return YES;
+    }
+    return nativeGetCarrierName ? nativeGetCarrierName(info, cmd, name, context, error) : NO;
 }
 
-static BOOL getMobileCountryCode(CTTelephonyNetworkInfo *info, SEL cmd, NSString *__autoreleasing *mcc,
-                                 NSString *__autoreleasing *iso, id context, NSError *__autoreleasing *error) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    if (!profile)
-        return nativeGetMobileCountryCode ? nativeGetMobileCountryCode(info, cmd, mcc, iso, context, error) : NO;
-    if (mcc) *mcc = profile[@"mcc"];
-    if (iso) *iso = profile[@"isoCountryCode"];
-    if (error) *error = nil;
-    return YES;
+static BOOL getMobileCountryCode(CTTelephonyNetworkInfo *info, SEL cmd, NSMutableString *mcc,
+                                 NSMutableString *iso, id context, NSError *__autoreleasing *error) {
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    if (VPCellularProfileMatchesContext(profile, state, context) &&
+        [mcc respondsToSelector:@selector(setString:)] && [iso respondsToSelector:@selector(setString:)]) {
+        [mcc setString:profile[@"mcc"]];
+        [iso setString:profile[@"isoCountryCode"]];
+        if (error) *error = nil;
+        return YES;
+    }
+    return nativeGetMobileCountryCode
+               ? nativeGetMobileCountryCode(info, cmd, mcc, iso, context, error)
+               : NO;
 }
 
-static BOOL getMobileNetworkCode(CTTelephonyNetworkInfo *info, SEL cmd, NSString *__autoreleasing *mnc,
+static BOOL getMobileNetworkCode(CTTelephonyNetworkInfo *info, SEL cmd, NSMutableString *mnc,
                                  id context, NSError *__autoreleasing *error) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    if (!profile) return nativeGetMobileNetworkCode ? nativeGetMobileNetworkCode(info, cmd, mnc, context, error) : NO;
-    if (mnc) *mnc = profile[@"mnc"];
-    if (error) *error = nil;
-    return YES;
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    if (VPCellularProfileMatchesContext(profile, state, context) &&
+        [mnc respondsToSelector:@selector(setString:)]) {
+        [mnc setString:profile[@"mnc"]];
+        if (error) *error = nil;
+        return YES;
+    }
+    return nativeGetMobileNetworkCode ? nativeGetMobileNetworkCode(info, cmd, mnc, context, error) : NO;
 }
 
 static BOOL getAllowsVOIP(CTTelephonyNetworkInfo *info, SEL cmd, BOOL *allows,
                           id context, NSError *__autoreleasing *error) {
-    NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-    if (!profile) return nativeGetAllowsVOIP ? nativeGetAllowsVOIP(info, cmd, allows, context, error) : NO;
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    if (!VPCellularProfileMatchesContext(profile, state, context))
+        return nativeGetAllowsVOIP ? nativeGetAllowsVOIP(info, cmd, allows, context, error) : NO;
     if (allows) *allows = [profile[@"allowsVOIP"] boolValue];
     if (error) *error = nil;
     return YES;
@@ -155,19 +207,19 @@ static BOOL getAllowsVOIP(CTTelephonyNetworkInfo *info, SEL cmd, BOOL *allows,
 static void swizzleNetworkInfoGetters(Class cls) {
     SEL sel = @selector(getCarrierName:forContext:withError:);
     Method m = class_getInstanceMethod(cls, sel);
-    if (m && strcmp(method_getTypeEncoding(m), "B40@0:8^@16@24^@32") == 0) {
+    if (m && strcmp(method_getTypeEncoding(m), "B40@0:8@16@24^@32") == 0) {
         nativeGetCarrierName = (void *)method_getImplementation(m);
         method_setImplementation(m, (IMP)getCarrierName);
     }
     sel = @selector(getMobileCountryCode:andIsoCountryCode:forContext:withError:);
     m = class_getInstanceMethod(cls, sel);
-    if (m && strcmp(method_getTypeEncoding(m), "B48@0:8^@16^@24@32^@40") == 0) {
+    if (m && strcmp(method_getTypeEncoding(m), "B48@0:8@16@24@32^@40") == 0) {
         nativeGetMobileCountryCode = (void *)method_getImplementation(m);
         method_setImplementation(m, (IMP)getMobileCountryCode);
     }
     sel = @selector(getMobileNetworkCode:forContext:withError:);
     m = class_getInstanceMethod(cls, sel);
-    if (m && strcmp(method_getTypeEncoding(m), "B40@0:8^@16@24^@32") == 0) {
+    if (m && strcmp(method_getTypeEncoding(m), "B40@0:8@16@24^@32") == 0) {
         nativeGetMobileNetworkCode = (void *)method_getImplementation(m);
         method_setImplementation(m, (IMP)getMobileNetworkCode);
     }
@@ -185,8 +237,9 @@ static void swizzleClientObjectGetter(Class cls, NSString *name, id (^value)(NSD
     if (!m || strcmp(method_getTypeEncoding(m), "@32@0:8@16^@24") != 0) return;
     IMP original = method_getImplementation(m);
     method_setImplementation(m, imp_implementationWithBlock(^id(id obj, id context, NSError *__autoreleasing *error) {
-        NSDictionary *profile = subscriberProfileForState(VPCellularUnpack(atomic_load(&current)));
-        if (profile) {
+        VPCellularState state = VPCellularUnpack(atomic_load(&current));
+        NSDictionary *profile = VPCellularCachedSubscriberProfile();
+        if (VPCellularProfileMatchesContext(profile, state, context)) {
             id result = value(profile);
             if (result) {
                 if (error) *error = nil;
@@ -333,12 +386,14 @@ __attribute__((constructor)) static void installCellular(void) {
         dispatch_queue_t queue = dispatch_queue_create("com.vphone.cellular", DISPATCH_QUEUE_SERIAL_INACTIVE);
         int token;
         if (notify_register_dispatch(VP_CELLULAR_NOTIFICATION, &token, queue, ^(int t) {
+            VPCellularReloadSubscriberProfile();
             refresh(t, true);
         }) != NOTIFY_STATUS_OK) {
             dispatch_activate(queue);
             return;
         }
         observers = [NSHashTable weakObjectsHashTable];
+        VPCellularReloadSubscriberProfile();
         refresh(token, false);
         nativeRadios = (void *)method_getImplementation(r);
         if (c) nativeCurrentRadio = (void *)method_getImplementation(c);

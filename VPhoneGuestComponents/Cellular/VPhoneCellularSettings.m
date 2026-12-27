@@ -118,8 +118,11 @@ static void vpSafeSetValue(id target, id value, NSString *key) {
 - (instancetype)initWithState:(VPCellularState)state {
     if (!(self = [super init])) return nil;
     _state = state;
-    _carriers = [VPCellularReadCarriers() copy];
-    NSDictionary *profile = VPCellularReadSubscriberProfile();
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    NSArray<NSString *> *carriers = profile[@"carriers"];
+    _carriers = [carriers isKindOfClass:NSArray.class] && carriers.count == 2
+                    ? [carriers copy]
+                    : [VPCellularReadCarriers() copy];
     BOOL profileActive = VPCellularProfileMatchesState(profile, state);
     unsigned profileLine = [profile[@"line"] unsignedIntValue];
     Class labelCls = NSClassFromString(@"CTUserLabel");
@@ -443,7 +446,7 @@ static void installGroups(Class cls) {
 }
 
 static NSDictionary *vpSubscriberProfileForSettings(VPCellularState state) {
-    NSDictionary *profile = VPCellularReadSubscriberProfile();
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
     return VPCellularProfileMatchesState(profile, state) ? profile : nil;
 }
 
@@ -508,21 +511,10 @@ static void vpInstallSubscriberHooks(void) {
         if (!dlopen(pb, RTLD_LAZY)) {
             (void)[[NSBundle bundleWithPath:@"/System/Library/PreferenceBundles/PhonebookTelephonySettings.bundle"] load];
         }
-        int count = objc_getClassList(NULL, 0);
-        if (count <= 0) return;
-        Class __unsafe_unretained *classes = (__unsafe_unretained Class *)malloc((size_t)count * sizeof(Class));
-        if (!classes) return;
-        count = objc_getClassList(classes, count);
-        for (int i = 0; i < count; i++) {
-            Class cls = classes[i];
-            const char *name = class_getName(cls);
-            if (strcmp(name, "TPSPhonebookTelephonyController") == 0) {
-                vpInstallPhonebookTelephonyHooks(cls);
-            } else if (strcmp(name, "TPSPhonebookController") == 0) {
-                vpInstallPhonebookControllerHooks(cls);
-            }
-        }
-        free(classes);
+        Class telephony = NSClassFromString(@"TPSPhonebookTelephonyController");
+        if (telephony) vpInstallPhonebookTelephonyHooks(telephony);
+        Class controller = NSClassFromString(@"TPSPhonebookController");
+        if (controller) vpInstallPhonebookControllerHooks(controller);
     });
 }
 
@@ -638,8 +630,10 @@ static BOOL ensurePageInstalled(void) {
 }
 
 void VPInstallCellularSettings(void) {
+    VPCellularReloadSubscriberProfile();
     if (notify_register_check(VP_CELLULAR_REQUEST, &requestToken) != NOTIFY_STATUS_OK) return;
     if (notify_register_dispatch(VP_CELLULAR_NOTIFICATION, &stateToken, dispatch_get_main_queue(), ^(__unused int token) {
+        VPCellularReloadSubscriberProfile();
         if (showCellular || configuration().enabled) {
             showCellular = true;
             if (!ensurePageInstalled()) refresh();
