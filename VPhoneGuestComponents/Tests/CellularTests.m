@@ -200,6 +200,151 @@ static void testNotifySeeding(void) {
     notify_cancel(token);
 }
 
+static void testSubscriberProfileValidationAndDefaults(void) {
+    // Phone number: ASCII digits and cosmetic separators, 7..32 characters.
+    assert([VPCellularValidatedPhoneNumber(@" +1 (555) 010-0199 ") isEqualToString:@"+1 (555) 010-0199"]);
+    assert([VPCellularValidatedPhoneNumber(@"1234567") isEqualToString:@"1234567"]);
+    assert([VPCellularValidatedPhoneNumber(@"123456") isEqualToString:@""]);
+    assert([VPCellularValidatedPhoneNumber(@"+1 (555) 010-0199x") isEqualToString:@""]);
+    assert([VPCellularValidatedPhoneNumber(@"+1\t555 010 0199") isEqualToString:@""]);
+    assert([VPCellularValidatedPhoneNumber([@"+1 (555) 010-0199" stringByAppendingString:@"12345678901234567890"]) isEqualToString:@""]);
+    assert([VPCellularValidatedPhoneNumber(@42) isEqualToString:@""]);
+    assert([VPCellularValidatedPhoneNumber(nil) isEqualToString:@""]);
+
+    // MCC (3 digits), MNC (2 or 3 digits), and neutral ISO test fallback.
+    assert([VPCellularValidatedDigits(@"001", 3, 3, @"fallback") isEqualToString:@"001"]);
+    assert([VPCellularValidatedDigits(@" 01 ", 2, 3, @"fallback") isEqualToString:@"01"]);
+    assert([VPCellularValidatedDigits(@"720", 2, 3, @"fallback") isEqualToString:@"720"]);
+    assert([VPCellularValidatedDigits(@"0001", 3, 3, @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedDigits(@"0a1", 3, 3, @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedDigits(@1, 2, 3, @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedISO(@"CA", @"zz") isEqualToString:@"ca"]);
+    assert([VPCellularValidatedISO(@"ca", @"zz") isEqualToString:@"ca"]);
+    assert([VPCellularValidatedISO(@"zz", @"fallback") isEqualToString:@"zz"]);
+    assert([VPCellularValidatedISO(@"c", @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedISO(@"c1", @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedISO(@42, @"fallback") isEqualToString:@"fallback"]);
+
+    // Display label: trimmed, length-bounded, no embedded controls.
+    assert([VPCellularValidatedText(@"  mobile  ", 32, @"fallback") isEqualToString:@"mobile"]);
+    assert([VPCellularValidatedText(@"mo\nbile", 32, @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedText(@"   ", 32, @"fallback") isEqualToString:@"fallback"]);
+    assert([VPCellularValidatedText(@42, 32, @"fallback") isEqualToString:@"fallback"]);
+    NSString *tooLong = [@"a" stringByPaddingToLength:33 withString:@"a" startingAtIndex:0];
+    assert([VPCellularValidatedText(tooLong, 32, @"fallback") isEqualToString:@"fallback"]);
+
+    // Minimal profile uses neutral test-network defaults and the first carrier.
+    NSDictionary *minimal = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"+1 (555) 010-0199"}, @[@"Test Carrier", @"Second Line"]);
+    assert([minimal[@"phoneNumber"] isEqualToString:@"+1 (555) 010-0199"]);
+    assert([minimal[@"label"] isEqualToString:@"mobile"]);
+    assert([minimal[@"carrierName"] isEqualToString:@"Test Carrier"]);
+    assert([minimal[@"mcc"] isEqualToString:@"001"]);
+    assert([minimal[@"mnc"] isEqualToString:@"01"]);
+    assert([minimal[@"isoCountryCode"] isEqualToString:@"zz"]);
+    assert([minimal[@"allowsVOIP"] boolValue]);
+    assert([minimal[@"line"] unsignedIntValue] == 1);
+    assert([minimal[@"carriers"] isEqualToArray:(@[@"Test Carrier", @"Second Line"])]);
+
+    // Explicit profile values, Line 2 fallback carrier, and validation fallbacks.
+    NSDictionary *full = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"+1 (555) 010-0199", @"label": @"work", @"carrierName": @"Sim Carrier",
+          @"mcc": @"302", @"mnc": @"720", @"isoCountryCode": @"CA", @"allowsVOIP": @NO, @"line": @2},
+        @[@"First Line", @"Second Carrier"]);
+    assert([full[@"label"] isEqualToString:@"work"]);
+    assert([full[@"carrierName"] isEqualToString:@"Sim Carrier"]);
+    assert([full[@"mcc"] isEqualToString:@"302"]);
+    assert([full[@"mnc"] isEqualToString:@"720"]);
+    assert([full[@"isoCountryCode"] isEqualToString:@"ca"]);
+    assert(![full[@"allowsVOIP"] boolValue]);
+    assert([full[@"line"] unsignedIntValue] == 2);
+    NSDictionary *line2 = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"+1 (555) 010-0199", @"line": @2}, @[@"First Line", @"Second Carrier"]);
+    assert([line2[@"carrierName"] isEqualToString:@"Second Carrier"]);
+
+    NSDictionary *invalid = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"bad", @"label": @"bad\nlabel", @"carrierName": @" bad ",
+          @"mcc": @"30", @"mnc": @"7200", @"isoCountryCode": @"c1", @"line": @3},
+        @[@"Valid One", @"Valid Two"]);
+    assert([invalid[@"phoneNumber"] isEqualToString:@""]);
+    assert([invalid[@"label"] isEqualToString:@"mobile"]);
+    assert([invalid[@"carrierName"] isEqualToString:@"Valid One"]);
+    assert([invalid[@"mcc"] isEqualToString:@"001"]);
+    assert([invalid[@"mnc"] isEqualToString:@"01"]);
+    assert([invalid[@"isoCountryCode"] isEqualToString:@"zz"]);
+    assert([invalid[@"line"] unsignedIntValue] == 1);
+
+    NSDictionary *empty = VPCellularBuildSubscriberProfile(nil, nil);
+    assert([empty[@"phoneNumber"] isEqualToString:@""]);
+    assert([empty[@"carriers"] isEqualToArray:(@[VP_CELLULAR_DEFAULT_CARRIER_1, VP_CELLULAR_DEFAULT_CARRIER_2])]);
+}
+
+static void testSubscriberProfileMatchingAndContexts(void) {
+    NSDictionary *profile1 = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"+1 (555) 010-0199", @"line": @1}, nil);
+    NSDictionary *profile2 = VPCellularBuildSubscriberProfile(
+        @{@"phoneNumber": @"+1 (555) 010-0199", @"line": @2}, nil);
+    NSDictionary *empty = VPCellularBuildSubscriberProfile(nil, nil);
+
+    VPCellularState single = {true, {4, 0}, 1, 0, 1};
+    VPCellularState dualData1 = {true, {4, 4}, 1, 0, 1};
+    VPCellularState dualData2 = {true, {4, 4}, 2, 0, 1};
+    VPCellularState line1Off = {true, {4, 4}, 2, 1, 2};
+    VPCellularState voice2 = {true, {4, 4}, 0, 0, 2};
+    VPCellularState disabled = {false, {4, 0}, 1, 0, 1};
+
+    assert(VPCellularProfileMatchesState(profile1, single));
+    assert(!VPCellularProfileMatchesState(profile2, single));
+    assert(VPCellularProfileMatchesState(profile2, dualData1));
+    assert(VPCellularProfileMatchesState(profile1, line1Off) == false);
+    assert(VPCellularProfileMatchesState(profile2, line1Off));
+    assert(!VPCellularProfileMatchesState(empty, single));
+    assert(!VPCellularProfileMatchesState(profile1, disabled));
+
+    assert(VPCellularPrimaryLine(single) == 1);
+    assert(VPCellularPrimaryLine(dualData1) == 1);
+    assert(VPCellularPrimaryLine(dualData2) == 2);
+    assert(VPCellularPrimaryLine(voice2) == 2);
+    assert(VPCellularPrimaryLine(disabled) == 1);
+
+    VPMockCellularObject *slot1 = [VPMockCellularObject new];
+    slot1.slotID = 1;
+    VPMockCellularObject *slot2 = [VPMockCellularObject new];
+    slot2.slotID = 2;
+    VPMockCellularObject *slot3 = [VPMockCellularObject new];
+    slot3.slotID = 3;
+    VPMockCellularObject *uuid1 = [VPMockCellularObject new];
+    uuid1.uuid = @"00000001-0000-4000-8000-000000000001";
+    VPMockCellularObject *uuid2 = [VPMockCellularObject new];
+    uuid2.uuid = @"00000002-0000-4000-8000-000000000002".lowercaseString;
+
+    assert(VPCellularContextLine(nil, dualData1) == 1);
+    assert(VPCellularContextLine(nil, dualData2) == 2);
+    assert(VPCellularContextLine(slot1, dualData2) == 1);
+    assert(VPCellularContextLine(slot2, dualData1) == 2);
+    assert(VPCellularContextLine(uuid1, dualData1) == 1);
+    assert(VPCellularContextLine(uuid2, dualData1) == 2);
+    assert(VPCellularContextLine(slot3, dualData1) == 0);
+    assert(VPCellularContextLine([NSObject new], dualData1) == 0);
+
+    // The configured line matches its own context, and nil context uses the
+    // primary active line. Other slots never receive the profile.
+    assert(VPCellularProfileMatchesContext(profile1, single, nil));
+    assert(VPCellularProfileMatchesContext(profile1, dualData1, nil));
+    assert(!VPCellularProfileMatchesContext(profile1, dualData2, nil));
+    assert(VPCellularProfileMatchesContext(profile1, dualData2, slot1));
+    assert(VPCellularProfileMatchesContext(profile1, dualData1, slot1));
+    assert(!VPCellularProfileMatchesContext(profile1, dualData1, slot2));
+    assert(VPCellularProfileMatchesContext(profile2, dualData1, slot2));
+    assert(VPCellularProfileMatchesContext(profile2, dualData2, nil));
+    assert(!VPCellularProfileMatchesContext(profile2, single, slot2));
+    assert(VPCellularProfileMatchesContext(profile1, dualData1, uuid1));
+    assert(!VPCellularProfileMatchesContext(profile1, dualData1, uuid2));
+    assert(!VPCellularProfileMatchesContext(profile1, dualData1, slot3));
+    assert(!VPCellularProfileMatchesContext(profile1, dualData1, [NSObject new]));
+    assert(!VPCellularProfileMatchesContext(empty, dualData1, slot1));
+}
+
 int main(void) {
     unsigned valid = 0;
     for (unsigned bits = 0; bits <= VP_CELLULAR_MASK; bits++) {
@@ -259,6 +404,8 @@ int main(void) {
     assert(!VPCellularAcceptEdit(dual, request & ~(1ULL << VP_CELLULAR_BITS), &next));
     testIdentifiersAndMatching();
     testMachineClassificationAndDefaults();
+    testSubscriberProfileValidationAndDefaults();
+    testSubscriberProfileMatchingAndContexts();
     testNotifySeeding();
     return 0;
 }

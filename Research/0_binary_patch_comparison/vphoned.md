@@ -71,6 +71,68 @@ data and voice selections; carrier names are status bar labels. Relaunch
 Settings to refresh the root list. The modem, provisioning and network
 routing remain unchanged.
 
+`libvphonecellular.dylib` also reads an optional, cosmetic subscriber profile
+from `VPhoneCellularSubscriber` in the same mobile preferences domain. The
+stored dictionary accepts `phoneNumber`, `label`, `carrierName`, `mcc`, `mnc`,
+`isoCountryCode`, `allowsVOIP`, and `line` (1 or 2). The phone number is
+limited to 32 characters with ASCII digits and `+ ( ) - space` separators and
+at least seven digits; the label and carrier name are limited to 32 characters;
+MCC is three digits, MNC is two or three digits, and ISO is two Latin letters.
+Missing or invalid fields use neutral ITU test-network defaults (`001` / `01`)
+and the user-assigned `zz` country code; the carrier name falls back to the
+line's `VPhoneCellularCarriers` value. An empty number keeps the original
+no-number behavior.
+
+When the profile line is powered and the simulation is enabled, the hook
+constructs synthetic `CTCarrier` objects for every active simulated line in
+`CTTelephonyNetworkInfo.serviceSubscriberCellularProviders`; other active lines
+use their own display carrier name and the neutral test-network codes.
+`subscriberCellularProvider` follows the active data line, then voice line,
+then the first active line. Context-scoped `CTTelephonyNetworkInfo` getters and
+the `CoreTelephonyClient` hooks answer from the profile only when the supplied
+`CTXPCServiceSubscriptionContext` resolves to the profile's line (`slotID` or
+the synthetic line UUID); a nil context resolves to the active service. Other
+contexts fall through to the original implementation.
+
+Settings obtains the same profile for `CTCellularPlanItem` phone-number fields,
+`TPSPhonebookTelephonyController.phoneNumberInfo`, and
+`TPSPhonebookController.localizedSubscriptionTelephoneNumber` /
+`subscriptionISOCountryCode`; the `TelephonyPreferences` and
+`PhonebookTelephonySettings` classes are looked up directly via
+`NSClassFromString` after loading those images. My Number is display-only:
+`CTPhoneNumberInfo` reports `isEditable = NO` and `isSubscriptionEditable`
+returns `NO`. The phone number and carrier are cosmetic labels; no modem, SIM,
+calls, SMS, or cellular data are created.
+
+The resolved profile and both carrier names are cached per process, with
+synchronous reads limited to initial load and refresh. `libvphonecellular`
+reloads the cache when `com.vphone.cellular.changed` fires, both in ordinary
+application processes and in Settings.
+
+For example, a synthetic profile can be set with:
+
+```sh
+vphone-launchpad-cli guest rpc <vm> settings.set '{
+  "domain": "com.apple.backboardd",
+  "key": "VPhoneCellularSubscriber",
+  "type": "json",
+  "value": {
+    "phoneNumber": "+1 (555) 010-0199",
+    "label": "mobile",
+    "carrierName": "Test Carrier",
+    "mcc": "001",
+    "mnc": "01",
+    "isoCountryCode": "zz",
+    "allowsVOIP": true,
+    "line": 1
+  }
+}'
+```
+
+`cellular.set` posts the notification and refreshes the display carrier; a
+profile-only change requires a notification (or relaunch) after cfprefsd has
+persisted the preference. The host cellular panel remains unchanged.
+
 ## vphoned paravirtual user-client entitlements (2026-11-01)
 
 No binary change. `VPhoneDaemon.entitlements` adds four classes to

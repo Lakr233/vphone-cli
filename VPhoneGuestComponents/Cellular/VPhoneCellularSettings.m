@@ -118,7 +118,13 @@ static void vpSafeSetValue(id target, id value, NSString *key) {
 - (instancetype)initWithState:(VPCellularState)state {
     if (!(self = [super init])) return nil;
     _state = state;
-    _carriers = [VPCellularReadCarriers() copy];
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    NSArray<NSString *> *carriers = profile[@"carriers"];
+    _carriers = [carriers isKindOfClass:NSArray.class] && carriers.count == 2
+                    ? [carriers copy]
+                    : [VPCellularReadCarriers() copy];
+    BOOL profileActive = VPCellularProfileMatchesState(profile, state);
+    unsigned profileLine = [profile[@"line"] unsignedIntValue];
     Class labelCls = NSClassFromString(@"CTUserLabel");
     Class planCls = NSClassFromString(@"CTCellularPlanItem");
     Class ctxCls = NSClassFromString(@"CTXPCServiceSubscriptionContext");
@@ -142,17 +148,18 @@ static void vpSafeSetValue(id target, id value, NSString *key) {
                 vpSafeSetValue(label, title, @"label");
             }
         }
+        NSString *lineNumber = (profileActive && profileLine == i + 1) ? profile[@"phoneNumber"] : nil;
         id item = nil;
         if ([planCls instancesRespondToSelector:init12]) {
             item = [(id<VPPlan>)[planCls alloc]
                 initWithIccid:iccid uuid:uuid.UUIDString name:title
-                phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
+                phoneNumber:lineNumber cachedPhoneNumber:lineNumber label:label isLocalTransferToeSIMSupported:NO
                 isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil
                 supportedTransferOption:0 settingsMode:0];
         } else if ([planCls instancesRespondToSelector:init11]) {
             item = [(id<VPPlan>)[planCls alloc]
                 initWithIccid:iccid uuid:uuid.UUIDString name:title
-                phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
+                phoneNumber:lineNumber cachedPhoneNumber:lineNumber label:label isLocalTransferToeSIMSupported:NO
                 isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil
                 settingsMode:0];
         } else {
@@ -191,6 +198,14 @@ static void vpSafeSetValue(id target, id value, NSString *key) {
         vpSafeSetValue(context, @(state.voice == i + 1), @"userDefaultVoice");
 
         if (!item || !context) return nil;
+        if (lineNumber) {
+            vpSafeSetValue(item, lineNumber, @"phoneNumber");
+            vpSafeSetValue(item, lineNumber, @"cachedPhoneNumber");
+            vpSafeSetValue(item, lineNumber, @"_phoneNumber");
+            vpSafeSetValue(item, lineNumber, @"_cachedPhoneNumber");
+            vpSafeSetValue(context, lineNumber, @"phoneNumber");
+            vpSafeSetValue(context, lineNumber, @"_phoneNumber");
+        }
         if (powered) [activeContexts addObject:context];
         if (state.voice == i + 1) _voice = context;
         if (active) { _data = context; _selected = item; }
@@ -430,6 +445,79 @@ static void installGroups(Class cls) {
     }));
 }
 
+static NSDictionary *vpSubscriberProfileForSettings(VPCellularState state) {
+    NSDictionary *profile = VPCellularCachedSubscriberProfile();
+    return VPCellularProfileMatchesState(profile, state) ? profile : nil;
+}
+
+static void vpSwizzleObjectGetter(Class cls, NSString *name, id (^value)(NSDictionary *)) {
+    SEL sel = NSSelectorFromString(name);
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8") != 0) return;
+    IMP original = method_getImplementation(method);
+    IMP replacement = imp_implementationWithBlock(^id(id obj) {
+        NSDictionary *profile = vpSubscriberProfileForSettings(configuration());
+        if (profile) {
+            id result = value(profile);
+            if (result) return result;
+        }
+        return ((id (*)(id, SEL))original)(obj, sel);
+    });
+    method_setImplementation(method, replacement);
+}
+
+static void vpSwizzleBoolGetter(Class cls, NSString *name, BOOL (^value)(NSDictionary *)) {
+    SEL sel = NSSelectorFromString(name);
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method || strcmp(method_getTypeEncoding(method), "B16@0:8") != 0) return;
+    IMP original = method_getImplementation(method);
+    IMP replacement = imp_implementationWithBlock(^BOOL(id obj) {
+        NSDictionary *profile = vpSubscriberProfileForSettings(configuration());
+        if (profile) return value(profile);
+        return ((BOOL (*)(id, SEL))original)(obj, sel);
+    });
+    method_setImplementation(method, replacement);
+}
+
+static void vpInstallPhonebookTelephonyHooks(Class cls) {
+    vpSwizzleObjectGetter(cls, @"phoneNumberInfo", ^id(NSDictionary *profile) {
+        return VPCellularCreatePhoneNumberInfo(profile);
+    });
+    vpSwizzleObjectGetter(cls, @"getPhoneNumberInfo", ^id(NSDictionary *profile) {
+        return VPCellularCreatePhoneNumberInfo(profile);
+    });
+}
+
+static void vpInstallPhonebookControllerHooks(Class cls) {
+    vpSwizzleObjectGetter(cls, @"localizedSubscriptionTelephoneNumber", ^id(NSDictionary *profile) {
+        return profile[@"phoneNumber"];
+    });
+    vpSwizzleObjectGetter(cls, @"subscriptionISOCountryCode", ^id(NSDictionary *profile) {
+        return [(NSString *)profile[@"isoCountryCode"] uppercaseString];
+    });
+    vpSwizzleBoolGetter(cls, @"isSubscriptionEditable", ^BOOL(__unused NSDictionary *profile) {
+        return NO;
+    });
+}
+
+static void vpInstallSubscriberHooks(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *tp = "/System/Library/PrivateFrameworks/TelephonyPreferences.framework/TelephonyPreferences";
+        const char *pb = "/System/Library/PreferenceBundles/PhonebookTelephonySettings.bundle/PhonebookTelephonySettings";
+        if (!dlopen(tp, RTLD_LAZY)) {
+            (void)[[NSBundle bundleWithPath:@"/System/Library/PrivateFrameworks/TelephonyPreferences.framework"] load];
+        }
+        if (!dlopen(pb, RTLD_LAZY)) {
+            (void)[[NSBundle bundleWithPath:@"/System/Library/PreferenceBundles/PhonebookTelephonySettings.bundle"] load];
+        }
+        Class telephony = NSClassFromString(@"TPSPhonebookTelephonyController");
+        if (telephony) vpInstallPhonebookTelephonyHooks(telephony);
+        Class controller = NSClassFromString(@"TPSPhonebookController");
+        if (controller) vpInstallPhonebookControllerHooks(controller);
+    });
+}
+
 static void installPage(void) {
     Class cls = NSClassFromString(@"PSUICellularController");
     Class cache = NSClassFromString(@"PSUICellularPlanManagerCache");
@@ -535,14 +623,17 @@ static BOOL ensurePageInstalled(void) {
         dlopen("/System/Library/PrivateFrameworks/SettingsCellular.framework/SettingsCellular", RTLD_LAZY);
         dlopen("/System/Library/PrivateFrameworks/SettingsCellularUI.framework/SettingsCellularUI", RTLD_LAZY);
         installPage();
+        vpInstallSubscriberHooks();
         installedNow = YES;
     });
     return installedNow;
 }
 
 void VPInstallCellularSettings(void) {
+    VPCellularReloadSubscriberProfile();
     if (notify_register_check(VP_CELLULAR_REQUEST, &requestToken) != NOTIFY_STATUS_OK) return;
     if (notify_register_dispatch(VP_CELLULAR_NOTIFICATION, &stateToken, dispatch_get_main_queue(), ^(__unused int token) {
+        VPCellularReloadSubscriberProfile();
         if (showCellular || configuration().enabled) {
             showCellular = true;
             if (!ensurePageInstalled()) refresh();
