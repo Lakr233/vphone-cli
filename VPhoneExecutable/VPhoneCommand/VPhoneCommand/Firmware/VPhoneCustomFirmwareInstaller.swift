@@ -437,6 +437,14 @@ struct VPhoneCustomFirmwareInstaller {
             guard let tree = try Self.firmwareOriginalsDeviceTreeStatic(in: bundleDirectory, guestDevice: device) else { return false }
             return try DeviceTreePatcher.neuralEngineType(from: tree.directory.readData(tree.path)) != nil
         }
+        // The iPhone's own product-id, whose type apps are told; read only when
+        // that patch is installed.
+        let iPhoneProductID = {
+            guard let boardDeviceTree else {
+                throw ValidationError("The app product type needs the iPhone's own board device tree in FirmwareOriginals. Recover it from this VM's IPSW before updating the environment.")
+            }
+            return try DeviceTreePatcher.iPhoneProductID(from: Data(contentsOf: boardDeviceTree))
+        }
 
         // Work on an APFS clone of Disk.img in the private folder, then rename
         // it over the original: nothing is attached from the caller's folder,
@@ -677,6 +685,7 @@ struct VPhoneCustomFirmwareInstaller {
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
                     hasNeuralEngine: hasNeuralEngine,
+                    iPhoneProductID: iPhoneProductID,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
@@ -708,6 +717,7 @@ struct VPhoneCustomFirmwareInstaller {
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
                     hasNeuralEngine: hasNeuralEngine,
+                    iPhoneProductID: iPhoneProductID,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
@@ -2236,6 +2246,7 @@ struct VPhoneCustomFirmwareInstaller {
         otaUserland: VPhoneConfinedDirectory?,
         homePodDisplay: Data?,
         hasNeuralEngine: () throws -> Bool,
+        iPhoneProductID: () throws -> Data,
         plan: VPhoneVirtualMachinePatchPlan?,
         priorGuest: Set<String>,
         notApplicable: inout Set<String>,
@@ -2277,6 +2288,7 @@ struct VPhoneCustomFirmwareInstaller {
                     && identifier != FirmwareGuestSystemPatchSet.attitude
                     && identifier != FirmwareGuestSystemPatchSet.cellular
                     && identifier != FirmwareGuestSystemPatchSet.memoryWarning
+                    && identifier != FirmwareGuestSystemPatchSet.productType
                     && identifier != FirmwareGuestSystemPatchSet.hinge
                     && identifier != FirmwareGuestSystemPatchSet.bluetoothHCITransport
                     && identifier != FirmwareGuestSystemPatchSet.homeViewCampoDisplay
@@ -2945,6 +2957,30 @@ struct VPhoneCustomFirmwareInstaller {
                     // Removing vphone's added library reverts its injection.
                     try system.removeItem(path)
                 }
+            }
+        }
+
+        // The iPhone's product type for apps: the hook, and the type it answers
+        // with from MobileGestalt's table in this guest's own cache. Without the
+        // configuration the hook changes nothing, so it goes in first and out last.
+        let productType = FirmwareGuestSystemPatchSet.productType
+        let productTypeConfig = String(FirmwareGuestSystemPatchSet.productTypeConfigPath.dropFirst())
+        isolate([productType]) {
+            if on(productType), guestDevice.family == .iPhone, !Self.isFoldable(guestDevice) {
+                let productID = try iPhoneProductID()
+                let type = try CustomFirmwareProductType.type(
+                    of: productID, in: DyldSharedCacheChunkSet(directory: URL(fileURLWithPath: dsc)),
+                )
+                try system.writeFile(productTypeConfig, contents: CustomFirmwareProductType.configuration(type: type, productID: productID),
+                                     mode: 0o644, owner: Self.guestOwner)
+                try system.replaceFile("usr/lib/libvphoneproducttype.dylib",
+                                       fromFileAt: VPhoneGuestBinaries.resolve("libvphoneproducttype.dylib"),
+                                       mode: 0o755, owner: Self.guestOwner)
+                live.insert(productType)
+                print("  [+] \(productType): apps are told product type 0x\(String(type, radix: 16))")
+            } else {
+                try system.removeItem("usr/lib/libvphoneproducttype.dylib")
+                try system.removeItem(productTypeConfig)
             }
         }
 

@@ -505,6 +505,50 @@ extension DeviceTreePatcher {
         return (nil, value)
     }
 
+    // MARK: - iPhone product type
+
+    /// The 20-byte product token of an iPhone's own tree. MobileGestalt's
+    /// product table gives it the product type the UI frameworks lay
+    /// themselves out by; libvphoneproducttype answers apps with that type
+    /// while the guest's tree keeps the VM platform's token. Accept a retained
+    /// board IM4P or its decoded flat payload, never a token invented from the
+    /// product name.
+    public static func iPhoneProductID(from data: Data) throws -> Data {
+        let payload: Data
+        if let im4p = try? IM4P(data) {
+            guard im4p.fourcc == "dtre", !im4p.isEncrypted else {
+                throw PatcherError.invalidFormat("iPhone product: expected an unencrypted dtre IM4P")
+            }
+            payload = try im4p.payload()
+        } else {
+            payload = data
+        }
+        let parser = DeviceTreePatcher(data: payload, verbose: false)
+        return try iPhoneProductID(from: parser.parsePayload(payload))
+    }
+
+    static func iPhoneProductID(from source: DTNode) throws -> Data {
+        let models = source.properties.filter { $0.name == "model" }
+        guard models.count == 1, let model = models.first, model.flags == 0,
+              String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self).hasPrefix("iPhone")
+        else {
+            throw PatcherError.invalidFormat("iPhone product: expected an iPhone board tree")
+        }
+        let product = try child(of: source, named: "product")
+        let properties = product.properties.filter { $0.name == "product-id" }
+        guard properties.count == 1, let property = properties.first,
+              property.flags == 0, property.value.count == 20
+        else {
+            throw PatcherError.invalidFormat("iPhone product: board product-id must be one concrete 20-byte value")
+        }
+        // The guest's own tree names the VM platform, whose type is the one
+        // the frameworks do not know.
+        guard property.value != CustomFirmwareVisionOSVirtualProduct.virtualMachineProductID else {
+            throw PatcherError.invalidFormat("iPhone product: the tree presents the virtual machine's product, not the iPhone's")
+        }
+        return property.value
+    }
+
     /// Give a foldable guest's `/product` the board's panel nodes.
     ///
     /// A foldable board describes each panel in a `/product` child carrying

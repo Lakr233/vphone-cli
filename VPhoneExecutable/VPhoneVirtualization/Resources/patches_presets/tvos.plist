@@ -207,6 +207,7 @@
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-cellular</string>
 			<string>system-apps-cfw-memory_warning</string>
+			<string>system-apps-cfw-product_type</string>
 			<string>system-apps-cfw-signin_sheets</string>
 			<string>system-preferences-cfw-followup_groups</string>
 			<string>system-backboardd-boot-wirelessperception_lookup</string>

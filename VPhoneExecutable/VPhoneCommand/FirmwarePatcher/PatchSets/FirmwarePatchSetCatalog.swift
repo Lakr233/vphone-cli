@@ -348,6 +348,7 @@ public enum FirmwarePatchSetCatalog {
         "system-apps-cfw-attitude",
         "system-apps-cfw-cellular",
         "system-apps-cfw-memory_warning",
+        "system-apps-cfw-product_type",
         FirmwareGuestSystemPatchSet.signInSheets,
         FirmwareGuestSystemPatchSet.followUpGroups,
         "system-backboardd-boot-wirelessperception_lookup",

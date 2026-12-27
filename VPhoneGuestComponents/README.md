@@ -23,6 +23,7 @@ hook and MISFix filter plists, and the GPU provenance note:
 | Foldable SpringBoard guard | `foldguard/libvphonefoldguard.dylib` |
 | Foldable inner display | `folddisplay/libvphonefolddisplay.dylib` |
 | Device attitude | `attitude/libvphoneattitude.dylib` |
+| iPhone product type for apps | `producttype/libvphoneproducttype.dylib` |
 | UIKit memory warning | `memorywarning/libvphonememorywarning.dylib` |
 | Cellular services | `cellular/libvphonecellular.dylib` |
 | HomePod display identity | `homepoddisplay/libvphonehomepoddisplay.dylib` |
@@ -153,6 +154,17 @@ gyroscope and magnetometer streams. It also checks barometric pressure and
 per-session relative altitude. On iOS 27.2 with PV3, phyphox received
 updates from all three panels at launch and during recording. See
 `Research/Guest/virtual_attitude.md` for the manual checks.
+`system-apps-cfw-product_type` installs `libvphoneproducttype.dylib`, loaded by
+SystemHook into the same apps as the attitude hook and into SpringBoard and
+backboardd, and `/usr/lib/libvphoneproducttype.plist` beside it. There it detours
+MobileGestalt's `MGGetProductType` with MISFixDetour to answer the type
+`cfw install` read from MobileGestalt's own product table for the iPhone's
+product-id. The guest's device tree keeps the VM's product-id, whose type the UI
+frameworks do not know, so the Phone keypad and other layouts fell back to their
+smallest size; presenting the iPhone's product-id in the tree instead crash-loops
+backboardd on the secure indicator. Without the plist the dylib changes nothing.
+`make test-product-type` checks how the plist is read. See
+`Research/Guest/iphone_product_type.md`.
 
 The virtio sound plugin is the CoreAudio half of the VM's virtio-snd device,
 which iOS ships no driver for. audiomxd loads it when the kernel publishes
