@@ -142,10 +142,110 @@ static void test_device_shader_cache(uint8_t *ram) {
     CHECK([files removeItemAtPath:cacheDir error:nil]);
 }
 
+static IOSurfaceRef make_test_surface(uint32_t w, uint32_t h, uint32_t bpr, uint32_t fmt) {
+    NSDictionary *props = @{
+        (id)kIOSurfaceWidth: @(w),
+        (id)kIOSurfaceHeight: @(h),
+        (id)kIOSurfaceBytesPerElement: @4,
+        (id)kIOSurfaceBytesPerRow: @(bpr),
+        (id)kIOSurfaceAllocSize: @((size_t)bpr * (size_t)h),
+        (id)kIOSurfacePixelFormat: @(fmt),
+    };
+    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
+}
+
+static IOSurfaceRef make_planar_surface(uint32_t w, uint32_t h) {
+    uint32_t y_bpr = (w + 63U) & ~63U;
+    uint32_t uv_bpr = (w + 63U) & ~63U;
+    NSArray *planes = @[
+        @{
+            (id)kIOSurfacePlaneWidth: @(w),
+            (id)kIOSurfacePlaneHeight: @(h),
+            (id)kIOSurfacePlaneBytesPerRow: @(y_bpr),
+            (id)kIOSurfacePlaneBytesPerElement: @1,
+            (id)kIOSurfacePlaneOffset: @0,
+            (id)kIOSurfacePlaneSize: @((size_t)y_bpr * h),
+        },
+        @{
+            (id)kIOSurfacePlaneWidth: @(w / 2U),
+            (id)kIOSurfacePlaneHeight: @(h / 2U),
+            (id)kIOSurfacePlaneBytesPerRow: @(uv_bpr),
+            (id)kIOSurfacePlaneBytesPerElement: @2,
+            (id)kIOSurfacePlaneOffset: @((size_t)y_bpr * h),
+            (id)kIOSurfacePlaneSize: @((size_t)uv_bpr * (h / 2U)),
+        },
+    ];
+    NSDictionary *props = @{
+        (id)kIOSurfaceWidth: @(w),
+        (id)kIOSurfaceHeight: @(h),
+        (id)kIOSurfacePixelFormat: @((uint32_t)'420v'),
+        (id)kIOSurfacePlaneInfo: planes,
+    };
+    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
+}
+
+static void test_render_iosurface_null_guards(void) {
+    CHECK(!vphone_pg_render_iosurface(NULL, NULL));
+    IOSurfaceRef surf = make_test_surface(64U, 64U, 256U, (uint32_t)'BGRA');
+    CHECK(surf != NULL);
+    CHECK(!vphone_pg_render_iosurface(NULL, surf));
+    CFRelease(surf);
+}
+
+static void test_render_iosurface_device_guards(uint8_t *ram) {
+    /* 1206 * 4 = 4824 is intentionally not a multiple of 64 to exercise alignment rejection. */
+    const uint32_t w = 1206U, h = 2622U;
+    vphone_pg_bridge_t *pg = vphone_pg_create(ram, RAM_BASE, RAM_PAGES * PAGE, w, h, NULL, NULL);
+    CHECK(pg);
+
+    /* NULL surface */
+    CHECK(!vphone_pg_render_iosurface(pg, NULL));
+
+    /* Non-BGRA pixel format */
+    IOSurfaceRef rgba = make_test_surface(w, h, (w * 4U + 63U) & ~63U, (uint32_t)'RGBA');
+    CHECK(rgba != NULL);
+    CHECK(!vphone_pg_render_iosurface(pg, rgba));
+    CFRelease(rgba);
+
+    /* Planar surface */
+    IOSurfaceRef planar = make_planar_surface(w, h);
+    CHECK(planar != NULL);
+    CHECK(!vphone_pg_render_iosurface(pg, planar));
+    CFRelease(planar);
+
+    /* Dimension mismatch */
+    IOSurfaceRef wrong_dim = make_test_surface(64U, 64U, 256U, (uint32_t)'BGRA');
+    CHECK(wrong_dim != NULL);
+    CHECK(!vphone_pg_render_iosurface(pg, wrong_dim));
+    CFRelease(wrong_dim);
+
+    /* Unaligned bytesPerRow for odd display width */
+    NSUInteger align = [pg_obj(pg)->_mtlDevice minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm];
+    if (align > 1U && ((w * 4U) % align) != 0U) {
+        IOSurfaceRef unaligned = make_test_surface(w, h, w * 4U, (uint32_t)'BGRA');
+        if (unaligned) {
+            if ((IOSurfaceGetBytesPerRow(unaligned) % align) != 0U) {
+                CHECK(!vphone_pg_render_iosurface(pg, unaligned));
+            }
+            CFRelease(unaligned);
+        }
+    }
+
+    /* Valid aligned BGRA surface succeeds */
+    uint32_t aligned_bpr = (uint32_t)((align > 1U) ? (((size_t)w * 4U + align - 1U) & ~(align - 1U)) : ((size_t)w * 4U));
+    IOSurfaceRef good = make_test_surface(w, h, aligned_bpr, (uint32_t)'BGRA');
+    CHECK(good != NULL);
+    CHECK(vphone_pg_render_iosurface(pg, good));
+    CFRelease(good);
+
+    vphone_pg_destroy(pg);
+}
+
 int main(void) {
     @autoreleasepool {
         test_framework_without_service();
         test_cache_path_descriptor();
+        test_render_iosurface_null_guards();
         if (!MTLCreateSystemDefaultDevice()) {
             printf("GpuTaskTests: no GPU here, the device was not tested\n");
             return 0;
@@ -154,6 +254,7 @@ int main(void) {
         CHECK(ram != MAP_FAILED);
         test_device(ram);
         test_device_shader_cache(ram);
+        test_render_iosurface_device_guards(ram);
     }
     printf("GpuTaskTests: ok\n");
     return 0;
