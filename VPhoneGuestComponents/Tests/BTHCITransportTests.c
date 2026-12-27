@@ -228,6 +228,88 @@ static void locatorTests(void) {
     free(image.text);
 }
 
+// Sparse instruction windows from the 23G90 arm64e guest bluetoothd, at their unslid addresses.
+// Keep the branch and the next transport's similar store in the table window.
+#define SCO_STRINGS UINT64_C(0x10095f000)
+#define SCO_STRINGS_SIZE 0x26000
+static const uint32_t scoSend26[] = {
+    0xd503237f, [16] = 0xb00034a0, 0x911f0c00, [48] = 0x34000154, 0x8b1902e0, 0x97f4bef5};
+static const uint32_t scoCopy26[] = {0xd503237f, [28] = 0x90004a00, 0x91312400};
+static const uint32_t scoRead26[] = {
+    0xd503237f, [12] = 0xb00034a0, 0x91185400, [58] = 0xb00034a0, 0x91192800};
+static const uint32_t scoTable26[] = {
+    0xd00036c0, 0x9105a000, 0x9401ad64, 0x52800000, 0x90004548, 0x911fc108,
+    0xf9000288, 0x90004548, 0x911dc108, 0x14000014, 0xd00036c0, 0x91048800,
+    0x9401ad5a, 0x52800000, 0xd0004528, 0x91006108, 0xf9000288};
+
+static int locateSCO(Image *image, const uint8_t *strings, VPhoneBTHCISCOSites *sites) {
+    return VPhoneBTHCILocateSCO(image->text, TEXT_ADDRESS, TEXT_SIZE, strings, SCO_STRINGS,
+                               SCO_STRINGS_SIZE, sites);
+}
+
+static void scoLocatorTests(void) {
+    Image image = {.text = calloc(1, TEXT_SIZE)};
+    char *strings = calloc(1, SCO_STRINGS_SIZE);
+    VPhoneBTHCISCOSites sites = {0};
+    PUT(&image, UINT64_C(0x1002ef888), scoSend26);
+    PUT(&image, UINT64_C(0x10001f524), scoCopy26);
+    PUT(&image, UINT64_C(0x1002efd14), scoRead26);
+    PUT(&image, UINT64_C(0x100297bd8), scoTable26);
+    strcpy(strings + 0x257c3, "BTVirtual transport send packet type: 0x%x\n");
+    strcpy(strings + 0x00c49, "OI_HciIfc_CopyPayload: OI_HCIIfc_Send_Req not in progress");
+    strcpy(strings + 0x12168, "HCI Transport is set to virtual\n");
+    strcpy(strings + 0x25615, "BTVirtual handle_read type %u, status 0x%x, size %d\n");
+    strcpy(strings + 0x2564a, "BTVirtual handle_read OI_HCIIfc_DataReceived\n");
+    const uint8_t *bytes = (const uint8_t *)strings;
+    CHECK(locateSCO(&image, bytes, &sites) == 1);
+    CHECK(sites.virtTable == UINT64_C(0x100b3f7f0));
+    CHECK(sites.virtualSend == UINT64_C(0x1002ef888));
+    CHECK(sites.copyPayload == UINT64_C(0x10001f524));
+    CHECK(sites.handleRead == UINT64_C(0x1002efd14));
+
+    // Substitute the 26B131 arm64e.x1 destination calculation in the 23G90 call sequence.
+    uint32_t addpt = 0x9a1922c0; // addpt x0, x22, x25
+    put(&image, UINT64_C(0x1002ef94c), &addpt, 1);
+    sites.copyPayload = 0;
+    CHECK(locateSCO(&image, bytes, &sites) == 1);
+    CHECK(sites.copyPayload == UINT64_C(0x10001f524));
+    uint32_t wrongDest = 0x9a1922c1; // addpt x1, x22, x25
+    put(&image, UINT64_C(0x1002ef94c), &wrongDest, 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    uint32_t wrongOpcode = 0x9a1902c0; // adc x0, x22, x25
+    put(&image, UINT64_C(0x1002ef94c), &wrongOpcode, 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    PUT(&image, UINT64_C(0x1002ef888), scoSend26);
+
+    strcpy(strings, strings + 0x257c3);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    strings[0] = 0;
+
+    // A second store in the virtual path is ambiguous, even though the first one looks valid.
+    put(&image, UINT64_C(0x100297bfc), &scoTable26[6], 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    // The virtual path stores a different register. The PCIe case must not be a fallback.
+    PUT(&image, UINT64_C(0x100297bd8), scoTable26);
+    uint32_t wrongStore = 0xf9000289; // str x9, [x20] instead of x8
+    put(&image, UINT64_C(0x100297bf0), &wrongStore, 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    PUT(&image, UINT64_C(0x100297bd8), scoTable26);
+
+    uint32_t nop = 0xd503201f;
+    put(&image, UINT64_C(0x1002ef950), &nop, 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    PUT(&image, UINT64_C(0x1002ef888), scoSend26);
+
+    // Both receive strings must be referenced by the same function.
+    put(&image, UINT64_C(0x1002efdf8), &scoRead26[0], 1);
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    PUT(&image, UINT64_C(0x1002efd14), scoRead26);
+    strings[0x2564a] = 0;
+    CHECK(locateSCO(&image, bytes, &sites) == 0);
+    free(strings);
+    free(image.text);
+}
+
 static void stubSlotTests(void) {
     static const uint32_t authStub[4] = {0xd00015f1u, 0x911d0231u, 0xf9400230u, 0xd71f0a11u};
     static const uint32_t arm64Stub[3] = {0xd00003f0u, 0xf9442610u, 0xd61f0200u};
@@ -285,6 +367,7 @@ static void backoffTests(void) {
 
 int main(void) {
     locatorTests();
+    scoLocatorTests();
     stubSlotTests();
     queueTests();
     backoffTests();

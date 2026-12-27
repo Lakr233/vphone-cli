@@ -35,6 +35,7 @@ public struct VPhoneH4Framer: Sendable {
             case 0x01 where direction == .fromGuest: header = 4
             case 0x04 where direction == .fromController: header = 3
             case 0x02: header = 5
+            case 0x03: header = 4
             default: throw Failure.unknownIndicator(indicator)
             }
             guard buffer.count - offset >= header else { break }

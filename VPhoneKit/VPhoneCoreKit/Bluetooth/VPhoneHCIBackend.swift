@@ -6,7 +6,7 @@ import Foundation
     /// stop() or close() during start makes it throw.
     /// Deliver controller packets to `deliver` until stop(); call `closed` once if the controller goes away.
     func start(deliver: @escaping @MainActor (VPhoneH4Packet) -> Void, closed: @escaping @MainActor () -> Void) async throws
-    /// Send a 0x01 or 0x02 packet to the controller.
+    /// Send a command (0x01), ACL (0x02), or SCO (0x03) packet if the backend supports it.
     func send(_ packet: VPhoneH4Packet)
     /// The guest stream ended; keep the controller open.
     func stop()

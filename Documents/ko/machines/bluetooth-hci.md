@@ -1,10 +1,10 @@
 # Bluetooth HCI 전송
 
-하드웨어 Bluetooth는 게스트의 `bluetoothd`에 실제 Bluetooth 컨트롤러를 제공합니다. Mac에 꽂은 USB Bluetooth 동글을 실행 중인 가상 머신 한 대에 넘겨줍니다. 게스트는 그 동글의 무선으로 검색, 페어링, 연결을 합니다. Mac의 내장 Bluetooth는 사용할 수 없습니다. 헤드셋으로의 음악 스트리밍(A2DP)은 동작합니다. 통화나 헤드셋 마이크처럼 SCO 또는 아이소크로너스 링크를 쓰는 음성 오디오는 전달하지 않습니다.
+하드웨어 Bluetooth는 게스트의 `bluetoothd`를 컨트롤러에 연결합니다. 기본적으로 가상 머신 한 대가 Mac에 꽂은 USB Bluetooth 동글을 독점해 검색, 페어링, 연결을 수행합니다. Mac의 내장 Bluetooth는 사용할 수 없습니다. USB는 음악(A2DP)을 전송하지만 SCO 음성은 전송하지 않습니다. 게스트가 연결될 때마다 첫 SCO 패킷을 버릴 때 한 번만 로그를 남깁니다.
 
-게스트 앱은 게스트와 동글 사이의 연결에 접근할 수 없으며, 호스트 네트워크에도 아무것도 노출되지 않습니다.
+게스트 앱은 전송 소켓에 접근할 수 없습니다. USB 백엔드는 호스트 네트워크에 아무것도 노출하지 않습니다.
 
-iOS 26 이상의 iPhone 게스트와 표준 USB Bluetooth 동글이 필요합니다. 기본값은 꺼짐입니다.
+iOS 26 이상의 iPhone 게스트가 필요하며 기본값은 꺼짐입니다. USB 동글 대신 [TCP로 연결된 컨트롤러](#tcp로-연결된-컨트롤러-사용하기)를 사용할 수도 있습니다.
 
 `system-bluetoothd-cfw-btvc_le_connection`과 함께 선택할 수 없습니다. 설치 프로그램이 그 조합을 거부하므로, 필요 없는 쪽을 `fw set-patches`로 차단하세요.
 
@@ -20,7 +20,7 @@ vphone-cli vm config myphone --hardware-bluetooth
 
 마지막 명령 대신 `vm create`에 `--hardware-bluetooth`를 넘겨도 됩니다.
 
-동글을 꽂고 머신을 시작합니다. `vm info myphone`에 `hardware bluetooth: on`이 표시됩니다.
+USB를 사용하려면 동글을 꽂고 머신을 시작합니다. `vm info myphone`에 `hardware bluetooth: on`이 표시됩니다.
 
 ## 부팅할 때 동글 선택
 
@@ -58,7 +58,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 이 옵션은 이번 시작에만 적용됩니다. IPv6 주소는 `[::1]:6402`처럼 대괄호로 묶습니다.
 
 > [!WARNING]
-> 이 연결은 암호화되지 않으며 페어링 키도 전송됩니다. 이 Mac이나 신뢰하는 네트워크에 있는 컨트롤러를 사용하세요.
+> 이 연결은 암호화되지 않으며 페어링 키와 통화 음성이 전송될 수 있습니다. 이 Mac이나 신뢰하는 네트워크에 있는 컨트롤러를 사용하세요.
 
 컨트롤러에 연결할 수 없어도 게스트는 Bluetooth 없이 시작되며, `vphone-hv`가 계속 연결을 시도합니다. 창으로 알려 주지는 않습니다. 이유는 `vm launch`의 출력에 있으며, `--detach`를 사용하면 출력된 경로의 로그 파일에 있습니다.
 
@@ -66,7 +66,9 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 [bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
 ```
 
-같은 Mac에서 실행한 모의 컨트롤러로만 테스트했으며, 실제 컨트롤러로는 테스트하지 않았습니다. RootCanal은 그대로는 사용할 수 없습니다.
+TCP를 통한 H4 전송은 같은 Mac에서 실행한 호환 모의 컨트롤러로만 테스트했습니다. 실제 컨트롤러로는 테스트하지 않았습니다. 통화와 헤드셋 마이크용 실험적 양방향 H4 SCO(`0x03`) 전송은 iOS 26.6.2에서 `--bluetooth-tcp`를 사용한 경우에만 검증했습니다. iOS 27은 아직 테스트하지 않았습니다. 중계 테스트에서는 양방향 패킷 전송을 확인합니다. 실제 통화 음성은 게스트 OS 빌드, 컨트롤러, 헤드셋에도 영향을 받습니다.
+
+RootCanal을 사용하려면 변환 어댑터가 필요합니다. `--bluetooth-serial`을 통한 SCO 전송은 아직 테스트하지 않았습니다. USB로 연결하면 호스트가 SCO 패킷을 버립니다. H4 ISO(`0x05`)는 여전히 지원하지 않습니다.
 
 ## 캡처 파일
 
@@ -76,7 +78,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 vphone-cli vm config myphone --bluetooth-capture
 ```
 
-머신이 실행되는 동안 `vphone-hv`는 게스트와 동글 사이의 모든 패킷을 머신 폴더의 `bluetooth-hci.btsnoop`에 기록합니다. Wireshark로 열 수 있습니다. 이 파일에는 페어링 키와 암호화 키를 포함한 모든 HCI 트래픽이 담기므로, 머신을 시작한 사용자만 읽을 수 있습니다(모드 0600). 파일은 머신을 시작할 때마다 새로 만들어지고, 같은 실행 중 게스트를 재부팅해도 이어서 기록됩니다. 캡처는 `--no-bluetooth-capture`로 끕니다. 캡처가 꺼져 있으면 파일을 쓰지 않습니다.
+머신이 실행되는 동안 `vphone-hv`는 게스트 쪽에서 HCI 패킷을 캡처해 머신 폴더의 `bluetooth-hci.btsnoop`에 기록합니다. Wireshark로 열 수 있습니다. **캡처 파일에는 페어링 키와 암호화 키뿐 아니라 통화 음성도 포함될 수 있습니다.** 머신을 시작한 사용자만 읽을 수 있습니다(모드 0600). 파일은 머신을 시작할 때마다 새로 만들어지고, 같은 실행 중 게스트를 재부팅해도 이어서 기록됩니다. `--no-bluetooth-capture`로 캡처를 끄면 파일에 기록하지 않습니다.
 
 ## 끄기
 

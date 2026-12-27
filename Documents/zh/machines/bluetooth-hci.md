@@ -1,10 +1,10 @@
 # 蓝牙 HCI 传输
 
-硬件蓝牙为客户机的 `bluetoothd` 提供真实的蓝牙控制器：插在 Mac 上的 USB 蓝牙适配器，在虚拟机运行期间交给这一台虚拟机使用。客户机随后通过该适配器的无线电进行扫描、配对和连接。Mac 的内置蓝牙无法使用。向耳机的音乐流式传输（A2DP）可以正常工作。通话和耳机麦克风等经由 SCO 或等时链路的语音音频不传输。
+硬件蓝牙将客户机的 `bluetoothd` 连接到蓝牙控制器。默认情况下，一台虚拟机独占插在 Mac 上的 USB 蓝牙适配器，用于扫描、配对和连接。Mac 的内置蓝牙无法使用。USB 可以传输音乐（A2DP），不传输 SCO 语音。每次客户机建立连接后，首次丢弃 SCO 数据包时会记录一条日志。
 
-客户机中的 App 无法访问客户机与适配器之间的连接，也不会向宿主机网络暴露任何内容。
+客户机中的 App 无法访问传输套接字。USB 后端不会向宿主机网络暴露任何内容。
 
-它要求客户机是 iOS 26 或更高版本的 iPhone，并需要一个标准的 USB 蓝牙适配器。默认关闭。
+此功能要求使用 iOS 26 或更高版本的 iPhone 客户机，默认关闭。也可以[通过 TCP 使用控制器](#通过-tcp-使用控制器)，无需 USB 适配器。
 
 它不能与 `system-bluetoothd-cfw-btvc_le_connection` 同时选择；安装程序会拒绝这一组合，因此请用 `fw set-patches` 屏蔽不需要的那个。
 
@@ -20,7 +20,7 @@ vphone-cli vm config myphone --hardware-bluetooth
 
 也可以在 `vm create` 中传入 `--hardware-bluetooth`，代替最后一条命令。
 
-插入适配器并启动机器。`vm info myphone` 会显示 `hardware bluetooth: on`。
+使用 USB 时，插入适配器并启动机器。`vm info myphone` 会显示 `hardware bluetooth: on`。
 
 ## 启动时选择适配器
 
@@ -58,7 +58,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 该选项只对这一次启动有效。IPv6 地址要写在方括号中，例如 `[::1]:6402`。
 
 > [!WARNING]
-> 该连接不加密，并且会传输配对密钥。请使用这台 Mac 上或可信网络中的控制器。
+> 该连接不加密，可能传输配对密钥和通话音频。请使用这台 Mac 上或可信网络中的控制器。
 
 如果连不上控制器，客户机仍会启动，只是没有蓝牙，`vphone-hv` 会继续重试。不会有窗口提示。原因写在 `vm launch` 的输出中；使用 `--detach` 时，写在日志文件中，路径会打印出来：
 
@@ -66,7 +66,9 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 [bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
 ```
 
-这项功能只用同一台 Mac 上的模拟控制器测试过，没有用真实的控制器测试过。RootCanal 目前无法直接使用。
+TCP H4 仅使用同一台 Mac 上的兼容模拟控制器做过测试，尚未使用真实控制器测试。用于通话和耳机麦克风的实验性双向 H4 SCO（`0x03`）传输仅在 iOS 26.6.2 上通过 `--bluetooth-tcp` 验证过，iOS 27 尚未测试。转发测试检查两个方向的数据包传输。实际通话音频还取决于客户机系统版本、控制器和耳机。
+
+使用 RootCanal 需要额外的协议适配层。`--bluetooth-serial` 的 SCO 传输尚未测试。通过 USB 连接时，主机会丢弃 SCO 数据包。H4 ISO（`0x05`）仍不受支持。
 
 ## 捕获文件
 
@@ -76,7 +78,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 vphone-cli vm config myphone --bluetooth-capture
 ```
 
-机器运行期间，`vphone-hv` 把客户机与适配器之间的每个数据包写入机器文件夹中的 `bluetooth-hci.btsnoop`。可以用 Wireshark 打开。该文件包含全部 HCI 流量，包括配对密钥和加密密钥，因此只有启动机器的用户可以读取（权限 0600）。机器每次启动时都会重新创建该文件，同一次运行中客户机重启后会继续追加。用 `--no-bluetooth-capture` 关闭捕获；关闭捕获时不会写入任何文件。
+机器运行期间，`vphone-hv` 在客户机一侧捕获 HCI 数据包，写入机器文件夹中的 `bluetooth-hci.btsnoop`。可以用 Wireshark 打开。**捕获文件可能包含通话音频、配对密钥和加密密钥。** 只有启动机器的用户可以读取（权限 0600）。机器每次启动时都会重新创建该文件，同一次运行中客户机重启后会继续追加。用 `--no-bluetooth-capture` 关闭捕获即可停止写入。
 
 ## 关闭
 

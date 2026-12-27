@@ -319,6 +319,7 @@ enum HCIServerTests {
         await testTCPDisconnectWhileConnecting()
         await testTCPStopWhileConnecting()
         await testTCPConnectTimeout()
+        try await testTCPSCORelay()
         log("all HCI server tests passed")
     }
 
@@ -1008,6 +1009,59 @@ extension HCIServerTests {
         do { try await backend.start(deliver: { _ in }, closed: { closedCalls += 1 }) } catch { threw = true }
         let took = ContinuousClock.now - began
         expect(threw && closedCalls == 0 && took < .seconds(8), "an unanswered connect throws in bounded time")
+    }
+
+    @MainActor
+    static func testTCPSCORelay() async throws {
+        let (fd, port) = boundLoopback()
+        precondition(listen(fd, 4) == 0)
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var peers: [Peer] = []
+        var client: Int32 = -1
+        let server = tcpServer(port) { peers.append($0) }
+        defer {
+            server.stop()
+            if client >= 0 { Darwin.close(client) }
+            for peer in peers { Darwin.close(peer.fd) }
+            Darwin.close(fd)
+        }
+        server.guestDidConnect()
+        await waitFor("sco stream") { peers.count == 1 }
+        let peer = peers[0]
+        peer.write(await peer.upgradeReply())
+        await waitFor("controller accept") {
+            let accepted = Darwin.accept(fd, nil, nil)
+            guard accepted >= 0 else { return false }
+            _ = fcntl(accepted, F_SETFL, fcntl(accepted, F_GETFL) | O_NONBLOCK)
+            var noSigPipe: Int32 = 1
+            setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            client = accepted
+            return true
+        }
+        let scoTx: [UInt8] = [0x03, 0x00, 0x01, 0x03, 0x11, 0x22, 0x33]
+        let scoRx: [UInt8] = [0x03, 0x00, 0x01, 0x03, 0x44, 0x55, 0x66]
+        peer.write(serverFrame(opcode: 0x02, scoTx))
+        var receivedFromGuest: [UInt8] = []
+        await waitFor("guest SCO TX") {
+            var chunk = [UInt8](repeating: 0, count: 64)
+            while true {
+                let n = Darwin.read(client, &chunk, chunk.count)
+                if n > 0 {
+                    receivedFromGuest.append(contentsOf: chunk[0 ..< n])
+                } else {
+                    break
+                }
+            }
+            return receivedFromGuest.count >= scoTx.count
+        }
+        expect(receivedFromGuest == scoTx, "TCP relay forwards guest SCO packet intact")
+        let sent = scoRx.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+        expect(sent == scoRx.count, "controller SCO RX written")
+        await waitFor("guest SCO RX") {
+            peer.pump()
+            guard let payloads = clientBinaryPayloads(peer.received) else { return false }
+            return payloads.contains(Data(scoRx))
+        }
     }
 
     /// The controller goes away after start succeeded but before the server resumed.

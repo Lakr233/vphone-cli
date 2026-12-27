@@ -5,6 +5,7 @@ public struct VPhoneH4Packet: Sendable, Equatable {
     public enum Kind: UInt8, Sendable {
         case command = 0x01
         case acl = 0x02
+        case sco = 0x03
         case event = 0x04
     }
 

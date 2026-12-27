@@ -14,7 +14,7 @@ enum VPhoneHCIReconnect {
 /// The guest shim (libvphonebthci) listens on a guest UNIX socket that vphoned
 /// relays as `/v1/bluetooth-hci`. While the guest is connected, this server
 /// opens a guest stream to vphoned, upgrades it to a WebSocket on that route,
-/// and reads the shim's H4 command and ACL packets from its binary frames.
+/// and reads the shim's H4 command, ACL and SCO packets from its binary frames.
 /// Every packet passes through the packet stage, which records it to the
 /// capture writer when there is one; the backend's packets go back as binary
 /// frames. All I/O is non-blocking on the

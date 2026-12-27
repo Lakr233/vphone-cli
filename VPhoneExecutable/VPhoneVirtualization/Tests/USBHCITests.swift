@@ -110,6 +110,7 @@ enum USBHCITests {
         defer { try? FileManager.default.removeItem(at: outputURL) }
 
         try testSend()
+        try testSCODrop()
         try testReassembly()
         try testRemovalAndReopen()
         try testReopenThrows()
@@ -129,6 +130,23 @@ enum USBHCITests {
         expect(fixture.fake.commands == [Data([0x03, 0x0c, 0x00])], "a command reaches the control queue without its indicator")
         expect(fixture.fake.acl == [Data([0x01, 0x00, 0x01, 0x00, 0xff])], "an ACL packet reaches bulk OUT without its indicator")
         expect(fixture.fake.commands.count + fixture.fake.acl.count == 2, "an event packet is dropped")
+    }
+
+    @MainActor
+    static func testSCODrop() throws {
+        let fixture = Fixture()
+        let sco = packet([0x03, 0x01, 0x00, 0x01, 0xff])
+        _ = takeLines()
+        for _ in 0 ..< 2 {
+            try fixture.start()
+            fixture.backend.send(sco)
+            fixture.backend.send(sco)
+            expect(takeLines() == ["[bluetooth-hci] USB does not carry SCO; dropping audio packets"],
+                   "USB logs the first discarded SCO packet once per guest stream")
+            fixture.backend.stop()
+        }
+        expect(fixture.fake.commands.isEmpty && fixture.fake.acl.isEmpty && !fixture.fake.isClosed,
+               "discarding SCO leaves the USB pipes empty and the dongle open")
     }
 
     @MainActor

@@ -1,6 +1,7 @@
 // Drives the shim's send, flush, write and read paths through socketpairs and stub blocks, and its
 // listener through a UNIX socket under /tmp.
 // The shim source is included, not linked, so the file-static helpers are reachable.
+#include <fcntl.h>
 #include <os/log.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -48,6 +49,7 @@ static void reset(void) {
     vphoneQueue.length = 0;
     vphoneSocket = -1;
     pthread_mutex_unlock(&vphoneLock);
+    vphoneLoggedSCODrop = 0;
     writeStatus = -99;
     writeCalls = 0;
     receivedLength = 0;
@@ -58,6 +60,8 @@ static void reset(void) {
 static void makeSocketPair(int fds[2]) {
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
     CHECK(vphoneConfigureSocket(fds[0]) == 0);
+    struct timeval timeout = {.tv_sec = 2};
+    CHECK(setsockopt(fds[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     pthread_mutex_lock(&vphoneLock);
     vphoneSocket = fds[0];
     pthread_mutex_unlock(&vphoneLock);
@@ -302,6 +306,7 @@ static void listening(void) {
     CHECK(waitFor(packetReceived));
     CHECK(memcmp(received, stream + 1, 6) == 0);
     close(client);
+    CHECK(waitFor(socketIsClosed));
     CHECK(vphoneDestroy(&handle) == 1);
 }
 
@@ -451,8 +456,286 @@ static void stubTargetTests(void) {
     CHECK(vphoneCallTargetsSymbol(header, slide, baseUnslid, "pthread_mutex_lock") == 0);
 }
 
+static int origSendCalls;
+static uint32_t origSendType;
+static int origVirtualSendStub(uint32_t packetType, uint32_t hdrWord0, uint32_t payloadLen) {
+    (void)hdrWord0;
+    (void)payloadLen;
+    origSendCalls++;
+    origSendType = packetType;
+    return 0x271;
+}
+
+static uint8_t fakeCopySrc[255];
+static unsigned fakeCopyLen;
+static void copyPayloadStub(uint8_t *dst) {
+    memcpy(dst, fakeCopySrc, fakeCopyLen);
+}
+
+static void scoTableTests(void) {
+    // Use the test executable's real __data and __cstring sections with its ASLR slide.
+    static void *table[7] = {[1] = "VIRT", [6] = (void *)origVirtualSendStub};
+    const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(0);
+    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    VPhoneBTHCISCOSites sites = {
+        .virtTable = (uintptr_t)table - slide,
+        .virtualSend = (uintptr_t)ptrauth_strip(origVirtualSendStub, ptrauth_key_function_pointer) - slide,
+    };
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == &table[6]);
+    sites.virtTable++;
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == NULL);
+    sites.virtTable--;
+    sites.virtualSend += 4;
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == NULL);
+    sites.virtualSend -= 4;
+    table[1] = "VIRTUAL";
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == NULL);
+    char stackName[] = "VIRT";
+    table[1] = stackName;
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == NULL);
+    table[1] = (void *)1;
+    CHECK(vphoneSCOSendSlot(header, slide, &sites) == NULL);
+    table[1] = "VIRT";
+}
+
+static uint32_t scoRxType;
+static uint32_t scoRxStatus;
+static unsigned scoRxLen;
+static uint8_t scoRxBuf[260];
+static int scoRxStackDepth;
+static void handleReadStub(uint32_t type, uint32_t status, uint8_t *buffer, unsigned length) {
+    scoRxType = type;
+    scoRxStatus = status;
+    scoRxLen = length;
+    scoRxStackDepth = stackDepth;
+    if (buffer && length <= sizeof(scoRxBuf))
+        memcpy(scoRxBuf, buffer, length);
+    free(buffer);
+}
+
+static void scoTxAndRx(void) {
+    reset();
+    int fds[2];
+    makeSocketPair(fds);
+    origSendCalls = 0;
+    origSendType = 0;
+    scoRxLen = 0;
+    scoRxType = 0;
+    scoRxStatus = 99;
+    scoRxStackDepth = -1;
+    vphoneOrigVirtualSend = origVirtualSendStub;
+    vphoneCopyPayload = copyPayloadStub;
+    vphoneHandleRead = handleReadStub;
+    vphoneLoggedSCOTx = 0;
+    vphoneLoggedSCORx = 0;
+
+    // Non-SCO delegates to original send.
+    CHECK(vphoneVirtualSend(1, 0x0c03, 0) == 0x271);
+    CHECK(origSendCalls == 1 && origSendType == 1);
+
+    // SCO TX writes H4 0x03 without queuing.
+    fakeCopyLen = 4;
+    fakeCopySrc[0] = 0xde;
+    fakeCopySrc[1] = 0xad;
+    fakeCopySrc[2] = 0xbe;
+    fakeCopySrc[3] = 0xef;
+    // The first half of a split write carries bluetoothd's private 0x4000 marker.
+    CHECK(vphoneVirtualSend(3, 0x4100, 4) == 0x271);
+    uint8_t tx[8] = {0};
+    CHECK(read(fds[1], tx, sizeof(tx)) == (ssize_t)sizeof(tx));
+    const uint8_t expectTx[] = {0x03, 0x00, 0x01, 0x04, 0xde, 0xad, 0xbe, 0xef};
+    CHECK(memcmp(tx, expectTx, sizeof(expectTx)) == 0);
+    CHECK(vphoneQueue.length == 0);
+    CHECK(vphonePacketLength(expectTx, sizeof(expectTx)) == sizeof(expectTx));
+    CHECK(vphonePacketLength(expectTx, 3) == 0);
+
+    // Oversized or empty SCO TX returns 101.
+    CHECK(vphoneVirtualSend(3, 0x0100, 0) == 101);
+    CHECK(vphoneVirtualSend(3, 0x0100, 256) == 101);
+
+    // SCO RX calls handle_read(3, 0, buf, len) under stack lock and does not double-free.
+    const uint8_t rx[] = {0x03, 0x00, 0x01, 0x03, 0x12, 0x34, 0x56};
+    CHECK(write(fds[1], rx, sizeof(rx)) == (ssize_t)sizeof(rx));
+    CHECK(vphoneReadPacket(fds[0]) == 0);
+    CHECK(scoRxType == 3 && scoRxStatus == 0 && scoRxLen == 6);
+    CHECK(scoRxStackDepth == 1 && stackDepth == 0);
+    CHECK(memcmp(scoRxBuf, rx + 1, 6) == 0);
+
+    // A controller may report lost data with no payload. Preserve Packet_Status_Flag.
+    const uint8_t lost[] = {0x03, 0xab, 0x2c, 0};
+    CHECK(write(fds[1], lost, sizeof(lost)) == (ssize_t)sizeof(lost));
+    CHECK(vphoneReadPacket(fds[0]) == 0);
+    CHECK(scoRxStatus == 0 && scoRxLen == 3 && memcmp(scoRxBuf, lost + 1, 3) == 0);
+
+    uint8_t maximum[4 + 255] = {0x03, 0xab, 0x0c, 255};
+    fakeCopyLen = 255;
+    for (unsigned i = 0; i < fakeCopyLen; i++)
+        maximum[4 + i] = fakeCopySrc[i] = (uint8_t)i;
+    uint8_t sent[sizeof(maximum)];
+    CHECK(vphoneVirtualSend(3, 0xfcab, 255) == 0x271);
+    CHECK(vphoneReadFully(fds[1], sent, sizeof(sent)) == 0);
+    CHECK(memcmp(sent, maximum, sizeof(sent)) == 0);
+    maximum[2] |= 0x10;
+    CHECK(write(fds[1], maximum, sizeof(maximum)) == (ssize_t)sizeof(maximum));
+    CHECK(vphoneReadPacket(fds[0]) == 0);
+    CHECK(scoRxLen == sizeof(maximum) - 1 && memcmp(scoRxBuf, maximum + 1, scoRxLen) == 0);
+    fakeCopyLen = 4;
+
+    // No bypass of, append to, or damage to a pending boot packet.
+    CHECK(vphoneLoggedSCODrop == 0);
+    int drops = loggedCount("SCO TX dropped");
+    CHECK(VPhoneBTHCIQueueAppend(&vphoneQueue, packetOne, sizeof(packetOne)));
+    CHECK(vphoneVirtualSend(3, 0x0100, 4) == 101);
+    CHECK(vphoneLoggedSCODrop == 1);
+    CHECK(logged("SCO TX dropped: queue-pending"));
+    CHECK(vphoneQueue.length == sizeof(packetOne));
+    CHECK(memcmp(vphoneQueue.bytes, packetOne, sizeof(packetOne)) == 0);
+    vphoneFlush(write);
+    CHECK(vphoneReadFully(fds[1], sent, sizeof(packetOne)) == 0);
+    CHECK(memcmp(sent, packetOne, sizeof(packetOne)) == 0);
+
+    // When handle_read is NULL, SCO RX is dropped cleanly without closing the stream.
+    vphoneHandleRead = NULL;
+    scoRxLen = 0;
+    CHECK(write(fds[1], rx, sizeof(rx)) == (ssize_t)sizeof(rx));
+    CHECK(vphoneReadPacket(fds[0]) == 0);
+    CHECK(scoRxLen == 0);
+
+    // A truncated header cannot be delivered.
+    vphoneHandleRead = handleReadStub;
+    CHECK(write(fds[1], rx, 3) == 3);
+    CHECK(shutdown(fds[1], SHUT_WR) == 0);
+    CHECK(vphoneReadPacket(fds[0]) == -1 && scoRxLen == 0);
+
+    // Disconnected SCO TX returns 101 and does not pollute the boot command queue.
+    vphoneSocket = -1;
+    CHECK(vphoneVirtualSend(3, 0x0100, 4) == 101);
+    CHECK(loggedCount("SCO TX dropped") == drops + 1);
+    CHECK(vphoneQueue.length == 0);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void scoCongestion(void) {
+    reset();
+    CHECK(vphoneLoggedSCODrop == 0);
+    int fds[2];
+    makeSocketPair(fds);
+    // Fill the outgoing socket, then restore the shim's normal blocking descriptor.
+    int flags = fcntl(fds[0], F_GETFL);
+    CHECK(fcntl(fds[0], F_SETFL, flags | O_NONBLOCK) == 0);
+    uint8_t filler[1024] = {0};
+    size_t queued = 0;
+    ssize_t n;
+    while ((n = write(fds[0], filler, sizeof(filler))) > 0)
+        queued += (size_t)n;
+    CHECK(n == -1 && errno == EAGAIN && queued > 0);
+    CHECK(fcntl(fds[0], F_SETFL, flags) == 0);
+    vphoneCopyPayload = copyPayloadStub;
+    fakeCopyLen = 1;
+    fakeCopySrc[0] = 0xaa;
+    double start = now();
+    CHECK(vphoneVirtualSend(3, 0x0100, 1) == 101);
+    CHECK(now() - start < 0.5);
+    CHECK(vphoneLoggedSCODrop == 1);
+    CHECK(logged("SCO TX dropped: congested"));
+    CHECK(vphoneQueue.length == 0);
+
+    // Drain exactly the filler. A stray SCO prefix or a shutdown breaks the next frame.
+    while (queued) {
+        n = read(fds[1], filler, queued < sizeof(filler) ? queued : sizeof(filler));
+        if (n <= 0)
+            break;
+        queued -= (size_t)n;
+    }
+    CHECK(queued == 0);
+    CHECK(vphoneVirtualSend(3, 0x0100, 1) == 0x271);
+    const uint8_t expected[] = {0x03, 0, 1, 1, 0xaa};
+    CHECK(vphoneReadFully(fds[1], filler, sizeof(expected)) == 0);
+    CHECK(memcmp(filler, expected, sizeof(expected)) == 0);
+
+    // Max-size 255-byte SCO payload (259 B H4 frame) with only 258 B free must fail atomically,
+    // restore SO_SNDTIMEO to {1, 0}, and succeed once the final byte is drained.
+    vphoneLoggedSCODrop = 0;
+    CHECK(fcntl(fds[0], F_SETFL, flags | O_NONBLOCK) == 0);
+    queued = 0;
+    memset(filler, 0x55, sizeof(filler));
+    while ((n = write(fds[0], filler, 256)) > 0)
+        queued += (size_t)n;
+    while ((n = write(fds[0], filler, 1)) > 0)
+        queued += (size_t)n;
+    CHECK(n == -1 && errno == EAGAIN && queued >= 258);
+    CHECK(fcntl(fds[0], F_SETFL, flags) == 0);
+    uint8_t drained[259];
+    CHECK(vphoneReadFully(fds[1], drained, 258) == 0);
+    queued -= 258;
+    fakeCopyLen = 255;
+    for (size_t i = 0; i < 255; i++)
+        fakeCopySrc[i] = (uint8_t)(i ^ 0x3c);
+    start = now();
+    CHECK(vphoneVirtualSend(3, 0x0100, 255) == 101);
+    CHECK(now() - start < 0.5);
+    CHECK(vphoneLoggedSCODrop == 1);
+    struct timeval tv = {.tv_sec = 0, .tv_usec = 0};
+    socklen_t tvLen = sizeof(tv);
+    CHECK(getsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &tv, &tvLen) == 0 &&
+          tv.tv_sec == 1 && tv.tv_usec == 0);
+    CHECK(vphoneReadFully(fds[1], drained, 1) == 0);
+    queued -= 1;
+    CHECK(vphoneVirtualSend(3, 0x0100, 255) == 0x271);
+    while (queued) {
+        size_t chunk = queued < sizeof(filler) ? queued : sizeof(filler);
+        CHECK(vphoneReadFully(fds[1], filler, chunk) == 0);
+        for (size_t i = 0; i < chunk; i++)
+            CHECK(filler[i] == 0x55);
+        queued -= chunk;
+    }
+    uint8_t fullFrame[4 + 255];
+    CHECK(vphoneReadFully(fds[1], fullFrame, sizeof(fullFrame)) == 0);
+    CHECK(fullFrame[0] == 0x03 && fullFrame[1] == 0x00 && fullFrame[2] == 0x01 &&
+          fullFrame[3] == 255 && memcmp(fullFrame + 4, fakeCopySrc, 255) == 0);
+
+    // Closing the peer socket reports disconnected cleanly.
+    vphoneLoggedSCODrop = 0;
+    close(fds[1]);
+    fakeCopyLen = 1;
+    fakeCopySrc[0] = 0xbb;
+    CHECK(vphoneVirtualSend(3, 0x0100, 1) == 101);
+    CHECK(logged("SCO TX dropped: disconnected"));
+    close(fds[0]);
+}
+
+// Exercise the listener started by listening(). A partial payload dies with its connection.
+static void scoReconnect(void) {
+    const uint8_t frame[] = {0x03, 0x23, 0x01, 2, 0xaa, 0xbb};
+    vphoneHandleRead = handleReadStub;
+    vphoneCopyPayload = copyPayloadStub;
+    scoRxLen = 0;
+    int client = connectClient();
+    CHECK(waitFor(socketIsOpen));
+    CHECK(write(client, frame, 5) == 5);
+    close(client);
+    CHECK(waitFor(socketIsClosed));
+    CHECK(scoRxLen == 0);
+
+    client = connectClient();
+    CHECK(waitFor(socketIsOpen));
+    fakeCopyLen = 2;
+    memcpy(fakeCopySrc, frame + 4, 2);
+    CHECK(vphoneVirtualSend(3, 0x0123, 2) == 0x271);
+    uint8_t tx[sizeof(frame)];
+    CHECK(vphoneReadFully(client, tx, sizeof(tx)) == 0);
+    CHECK(memcmp(tx, frame, sizeof(frame)) == 0);
+    CHECK(write(client, frame, sizeof(frame)) == (ssize_t)sizeof(frame));
+    close(client);
+    CHECK(waitFor(socketIsClosed));
+    CHECK(scoRxLen == sizeof(frame) - 1 && memcmp(scoRxBuf, frame + 1, scoRxLen) == 0);
+}
+
 int main(void) {
     notBluetoothd();
+    scoTableTests();
     vphoneStackLock = stubStackLock;
     vphoneStackUnlock = stubStackUnlock;
     unreadingPeer();
@@ -461,10 +744,13 @@ int main(void) {
     fullQueue();
     failedFlush();
     listening();
+    scoReconnect();
     rejectedPeer();
     peerCheckOnPipe();
     bindFailure();
     aclAndLmp();
+    scoTxAndRx();
+    scoCongestion();
     invalidAfterDestroy();
     stubTargetTests();
     if (failures) {

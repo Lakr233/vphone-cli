@@ -77,4 +77,23 @@ struct VPhoneH4FramerTests {
             try framer.append(Data([indicator, 0x00, 0x00, 0x00]))
         }
     }
+
+    @Test(arguments: [VPhoneH4Framer.Direction.fromGuest, .fromController])
+    func `SCO packets frame in both directions including chunked, empty, and 255 byte payloads`(
+        direction: VPhoneH4Framer.Direction,
+    ) throws {
+        var framer = VPhoneH4Framer(direction: direction)
+        let empty: [UInt8] = [0x03, 0x00, 0x01, 0x00]
+        let full = [0x03, 0x01, 0x41, 0xff] + [UInt8](repeating: 0x3c, count: 255)
+        let sample: [UInt8] = [0x03, 0x00, 0x01, 0x03, 0xaa, 0xbb, 0xcc]
+        #expect(try framer.append(Data(sample.prefix(3))).isEmpty)
+        #expect(try framer.append(Data(sample.dropFirst(3) + empty + full.prefix(100))) == [
+            VPhoneH4Packet(Data(sample)),
+            VPhoneH4Packet(Data(empty)),
+        ])
+        let rest = try framer.append(Data(full.dropFirst(100)))
+        #expect(rest == [VPhoneH4Packet(Data(full))])
+        #expect(rest.first?.kind == .sco)
+        #expect(framer.bufferedByteCount == 0)
+    }
 }

@@ -1,11 +1,12 @@
 # Bluetooth HCI transport
 
 How a guest's bluetoothd can be given a raw-HCI transport that carries H4
-over a UNIX socket in the guest, through vphoned, to a USB Bluetooth dongle
-on the host, where `vphone-vm` can also record it to a BTSnoop file. Static
+over a UNIX socket in the guest, through vphoned, to a controller on USB,
+serial or TCP. The host can record the traffic to a BTSnoop file. Static
 analysis of the iOS 27.0.1 (24A446) `/usr/sbin/bluetoothd` from an iPhone
-guest, 2026-11-24, and live results from 2026-11-25. Addresses are VM
-addresses in that binary. Applies to iPhone guests on iOS 26 and later.
+guest, 2026-11-24, and live results from 2026-11-25. Addresses are unslid
+VM addresses for the indicated build. The separate SCO analysis uses iOS
+26.6.2 (23G90). Applies to iPhone guests on iOS 26 and later.
 
 ## Chipset site
 
@@ -112,6 +113,95 @@ path), staying inert on unexpected builds. The lock and unlock pointers are
 called as function pointers, so they are signed with a zero discriminator
 before use.
 
+## Experimental SCO over H4 TCP
+
+H4 type `0x03` means synchronous audio. Transport instance 3 in the five
+callbacks above carries ACL. The stock `BTVirtual_send` accepts HCI types 1
+and 2 and returns 101 for type 3 before calling the write callback. The shim
+therefore installs a separate send callback in the virtual transport table.
+If any SCO check fails, it leaves that table untouched, keeps the original
+five callbacks and consumes inbound SCO frames without delivering them.
+
+### Locating the SCO sites
+
+`VPhoneBTHCILocateSCO` requires one NUL-terminated copy of each anchor in
+`__TEXT,__cstring` and one same-register `adrp`/`add` reference in
+`__TEXT,__text`. It uses the prologues listed above.
+
+1. From `BTVirtual transport send packet type: 0x%x\n` walk back at most 24
+   words to `BTVirtual_send`.
+2. In the first 80 words of that function, before the next prologue, find
+   one `cbz wN; add x0, xA, xB; bl target` sequence. Also accept
+   `addpt x0, xA, xB` in place of `add`. The 26B131 `arm64e.x1` slice uses
+   `addpt x0, x22, x25` (`0x9a1922c0`) at `0x10026d82c`. The call target
+   must be the function starting at most 48 words before the reference to
+   `OI_HciIfc_CopyPayload: OI_HCIIfc_Send_Req not in progress`.
+3. After `HCI Transport is set to virtual\n` find exactly one
+   `adrp xA; add xA, xA, #off; str xA, [xB, #imm]` within the 16-word
+   window. Stop at an unconditional `b` or a new prologue. On 23G90 the
+   branch at `0x100297bfc` skips the adjacent PCIe transport case, which
+   also stores a table at `0x100297c18`.
+4. Locate `handle_read` within 24 words before the reference to
+   `BTVirtual handle_read type %u, status 0x%x, size %d\n`. The later
+   reference to `BTVirtual handle_read OI_HCIIfc_DataReceived\n` must
+   resolve back to that same prologue within 80 words.
+5. At runtime require an 8-byte aligned table with at least `0x38` bytes
+   inside `__DATA,__data`. Strip the function pointer at `+0x30` and
+   compare it with the slid send address first. Only then read the name
+   pointer at `+0x08`, check that all five bytes are in `__TEXT,__cstring`
+   and compare them with `VIRT\0`. Save the original send pointer and
+   replace only that slot. Its fixup uses IA with discriminator zero.
+
+| Binary (unslid) | VIRT table | `BTVirtual_send` | `OI_HciIfc_CopyPayload` | `handle_read` | `OI_HCI_Send` | First chunk `orr` |
+| --- | --- | --- | --- | --- | --- | --- |
+| iOS 26.6.2 23G90 (arm64e) | `0x100b3f7f0` | `0x1002ef888` | `0x10001f524` | `0x1002efd14` | `0x10001fc3c` | `0x1002598b8` |
+| macOS 27.2.1 26B131 (arm64e) | `0x100ba7d70` | `0x100271de4` | `0x100193210` | `0x1002720a0` | `0x1001930f4` | `0x1001ad8b4` |
+| macOS 27.2.1 26B131 (arm64e.x1) | `0x100b9bd70` | `0x10026d750` | `0x10018fcf0` | `0x10026da00` | `0x10018fbe0` | `0x1001a9d5c` |
+
+The iOS rows in the earlier callback section and the SCO results have
+different coverage. The SCO locator was run on the complete `/usr/sbin/bluetoothd`
+from a restored 23G90 guest system volume (SHA-256
+`a2a6065394e66cb91d637d6a480e1e07d8d3ed92f558ebbc4279bf8556517941`)
+and on both macOS slices. The macOS results are static cross-checks only.
+The 23G90 word fixture includes both transport cases and tests the X1
+`addpt` substitution. The SCO sites in the iOS 27 binaries (`24A446` and
+`24A94425`) and live calls on iOS 27 remain unverified.
+
+### Private ABI and ownership
+
+- `int BTVirtual_send(uint32_t type, uint32_t hdrWord0, uint32_t payloadLen)`
+  receives the first header word separately from the byte count. For types
+  other than 3 the shim delegates all arguments and the result to the saved
+  function. For type 3 it accepts 1–255 payload bytes, returning `0x271` on
+  a complete write or 101 on rejection.
+- Both builds compare the length with `0x100`. The long SCO path halves
+  the length, checks for `0xb4` bytes per half and executes
+  `orr w1, w8, #0x4000` before the first `OI_HCI_Send(3, ...)`. After
+  `0x271` it reloads the unmarked handle for the second call. Each call
+  produces its own H4 frame with little-endian `hdrWord0 & 0x0fff` and
+  one length byte. This TX mask does not apply to RX.
+- `void OI_HciIfc_CopyPayload(uint8_t *dst)` copies the pending request's
+  byte count from bluetoothd's current payload. Call it synchronously inside
+  send, while that request is valid. The shim owns the stack packet, passes
+  `packet + 4` as the destination and retains no pointer to the request.
+  SCO never enters the boot queue. A busy writer, pending boot traffic,
+  disconnect or insufficient space drops that packet. iOS `bluetoothd`'s
+  sandbox denies `poll(2)` with `EPERM`. Under `vphoneLock`, SCO TX sets
+  `SO_SNDTIMEO` to `1 us` to bound a single `write(2)`, then restores
+  `1 s`. Toggling `O_NONBLOCK` would also affect `vphoneReadPacket`.
+  On Darwin `AF_UNIX`, SCO frames (at most 259 B) fit within `SO_SNDLOWAT`
+  (2048 B), so under backpressure they write in full or return `EAGAIN`.
+  Any positive short write shuts down the stream so a committed H4 prefix
+  cannot corrupt subsequent frames.
+- `void handle_read(uint32_t type, uint32_t status, uint8_t *buf, unsigned length)`
+  takes ownership on the successful RX path. Under the stack lock, call
+  `handle_read(3, 0, buf, 3 + payloadLen)` with a heap copy of the three-byte
+  SCO header and payload, omitting the H4 indicator. Preserve the controller's
+  `Packet_Status_Flag` even for a zero-length payload. On 23G90 the normal
+  delivery call at `0x1002efe18` returns to a branch to the free path at
+  `0x1002efda4`. The shim frees only undelivered buffers, including truncated
+  packets, and starts the next connection at a fresh H4 indicator.
+
 ## USB transport
 
 The host gives the guest a real controller: a USB Bluetooth dongle of class
@@ -127,9 +217,9 @@ is reported as claimed and left alone. On the dongle's interface 0:
 | `02` ACL | both | Bulk IN and bulk OUT endpoints |
 
 USB transfers carry no H4 indicator; the host strips it going out and rebuilds
-whole packets from the event and ACL transfers coming in. There is no SCO and
-no isochronous endpoint, so SCO and isochronous voice audio (calls, a headset
-microphone) is not carried. A2DP music is ACL traffic and does pass: it played
+whole packets from the event and ACL transfers coming in. This backend opens
+no isochronous endpoint. It discards SCO, logging once per guest stream.
+A2DP music is ACL traffic and does pass. It played
 on a Soundcore Life Q20 through both the CSR8510 and the Actions dongle. The
 headset microphone (Voice Memos on the Actions dongle) did not work.
 
@@ -153,8 +243,8 @@ in vphoned, and `/v1/bluetooth-hci/x` or a `path` query is refused. Without an
 upgrade the route answers `426`. When nothing is listening, vphoned accepts
 the upgrade and closes the WebSocket with code 1011.
 
-Traffic is H4 in binary frames: `01` command and `02` ACL from the guest, `04`
-event and `02` ACL to it.
+Binary frames carry H4 commands (`01`) from the guest, events (`04`) to the
+guest, and ACL (`02`) and experimental SCO (`03`) in both directions.
 
 An earlier design used a TCP listener on the guest's loopback interface,
 relayed by vphoned's generic port tunnel. It was dropped for two reasons: any guest process,
@@ -222,10 +312,17 @@ guest stream reconnects reuse the controller, and releases them on `close()`. Co
 `VPhoneHCIPacketStage`; controller-specific workarounds (such as RootCanal
 quirks) are intentionally outside this transport.
 
-As with the USB and serial backends, SCO (`0x03`) and ISO (`0x05`) H4 packet
-types are unsupported and close the stream. H4-over-TCP is plaintext and
-carries pairing keys and decrypted ACL data; non-loopback endpoints log a
-warning and should only be used over a trusted network or tunnel.
+Experimental bidirectional SCO (`0x03`) has been validated only with
+`--bluetooth-tcp` and a compatible simulated controller on the same Mac.
+TCP H4 has not been tested with a real controller. RootCanal needs an adapter.
+`VPhoneSerialHCIBackend` shares the H4 framer, but SCO over
+`--bluetooth-serial` is untested. USB discards SCO on the host.
+ISO (`0x05`) still closes the stream. SCO has no flow control, so a prolonged
+downstream stall can fill the 64 KiB host write buffer
+(`VPhoneHCIWriteBuffer.limit`) and close the HCI stream.
+
+H4-over-TCP is plaintext and can carry pairing keys, decrypted ACL data and
+call audio. Use a trusted network or tunnel for non-loopback endpoints.
 
 ## Capture
 
@@ -233,7 +330,8 @@ When capture is on, the host records every packet at the guest edge to
 `bluetooth-hci.btsnoop` in the machine directory, as BTSnoop version 1 with
 datalink 1002 (HCI UART), so Wireshark opens it. The file is created afresh
 with mode 0600 and given to the invoking user. The internal 0x2003 exchange is
-not recorded; the capture shows what bluetoothd sent and received.
+not recorded. The capture shows what bluetoothd sent and received and may
+contain call audio, even when the backend discards outgoing SCO.
 
 ## Sandbox
 
@@ -257,7 +355,8 @@ Only root, in practice vphoned, can reach the socket. App sandboxes are denied
 by the platform profile before the shim sees a connection. Other root
 processes can still connect, which adds nothing: a root process can already
 read and write bluetoothd's memory. The host side reads all HCI commands and
-ACL data, pairing and encryption keys included. With the USB and serial
+ACL and SCO data, including pairing keys, encryption keys and potential
+call audio. With the USB and serial
 backends, nothing is exposed to the network. With `--bluetooth-tcp`, the host
 connects over plaintext TCP to the configured endpoint, so non-loopback targets
 should only be used over a trusted network or tunnel.
@@ -368,7 +467,7 @@ and the CSR8510 held by another guest:
 
 ## Verification
 
-The chipset site, the callback table and the locator results above were read
+The chipset site, five callback slots and stack lock results were read
 from the 24A446 (`arm64e`) and 24A94425 (`arm64e.x1`) binaries. The sandbox,
 channel and peer-check results were observed on a live 24A446 guest; on a live
 `iPhone19,4` 27.1 (`24A94425`, `arm64e.x1`) guest with a `CSR8510 A10`

@@ -48,6 +48,12 @@ static const char *vphoneSocketPath = "/private/var/mobile/vphone-bthci.sock";
 static uid_t vphoneRequiredPeerUID = 0;  // the only peer uid allowed; tests set their own
 static void (*vphoneStackLock)(void);
 static void (*vphoneStackUnlock)(void);
+static int (*vphoneOrigVirtualSend)(uint32_t packetType, uint32_t hdrWord0, uint32_t payloadLen);
+static void (*vphoneCopyPayload)(uint8_t *dst);
+static void (*vphoneHandleRead)(uint32_t type, uint32_t status, uint8_t *buffer, unsigned length);
+static int vphoneLoggedSCOTx;
+static int vphoneLoggedSCORx;
+static int vphoneLoggedSCODrop;
 
 __attribute__((format(printf, 1, 2))) static void vphoneLog(const char *format, ...) {
     char line[256];
@@ -60,10 +66,14 @@ __attribute__((format(printf, 1, 2))) static void vphoneLog(const char *format, 
 
 // MARK: - Socket
 
+static int vphoneSetSendTimeout(int fd, time_t sec, suseconds_t usec) {
+    struct timeval timeout = {.tv_sec = sec, .tv_usec = usec};
+    return setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+}
+
 static int vphoneConfigureSocket(int fd) {
-    struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
     int on = 1;
-    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
+    if (vphoneSetSendTimeout(fd, 1, 0) != 0)
         return -1;
     return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 }
@@ -121,13 +131,57 @@ static int vphoneReadFully(int fd, uint8_t *bytes, size_t length) {
 
 // MARK: - Sending
 
-/// Length of the H4 packet at the front of `bytes`, or 0 when it is not a whole command or ACL packet.
+/// Length of the H4 packet at the front of `bytes`, or 0 when it is not a whole command, ACL or SCO packet.
 static size_t vphonePacketLength(const uint8_t *bytes, size_t available) {
     if (available >= 4 && bytes[0] == 0x01)
         return 1 + 3 + (size_t)bytes[3];
     if (available >= 5 && bytes[0] == 0x02)
         return 1 + 4 + ((size_t)bytes[3] | (size_t)bytes[4] << 8);
+    if (available >= 4 && bytes[0] == 0x03)
+        return 1 + 3 + (size_t)bytes[3];
     return 0;
+}
+
+/// Returns NULL on a complete write, otherwise the reason the frame was dropped.
+static const char *vphoneSendSCOLocked(const uint8_t *bytes, size_t length) {
+    if (vphoneSocket < 0)
+        return "disconnected";
+    if (vphoneQueue.length)
+        return "queue-pending";
+    // bluetoothd's iOS sandbox denies poll(2) with EPERM, and Darwin AF_UNIX ignores
+    // MSG_DONTWAIT on a blocking socket. A 1 us SO_SNDTIMEO bounds write(2) without
+    // toggling O_NONBLOCK, which would also affect vphoneReadPacket. Under backpressure,
+    // frames within SO_SNDLOWAT (2048 B on Darwin AF_UNIX, at most 259 B per SCO frame)
+    // write in full or return EAGAIN. Shut down the stream on any positive short write
+    // so a committed H4 prefix cannot corrupt subsequent frames.
+    if (vphoneSetSendTimeout(vphoneSocket, 0, 1) != 0)
+        return "disconnected";
+    ssize_t n = write(vphoneSocket, bytes, length);
+    int error = errno;
+    if (vphoneSetSendTimeout(vphoneSocket, 1, 0) != 0)
+        shutdown(vphoneSocket, SHUT_RDWR);
+    if (n == (ssize_t)length)
+        return NULL;
+    if (n < 0 && (error == EAGAIN || error == EWOULDBLOCK || error == EINTR))
+        return "congested";
+    if (n < 0 && (error == EPIPE || error == ENOTCONN || error == ECONNRESET || error == EBADF))
+        return "disconnected";
+    if (n > 0)
+        shutdown(vphoneSocket, SHUT_RDWR);  // A committed H4 prefix cannot be dropped.
+    return "short-write";
+}
+
+/// Sends one SCO H4 packet directly without queuing it behind boot commands. 1 when sent, 0 otherwise.
+static int vphoneSendSCO(const uint8_t *bytes, size_t length) {
+    // A command write or boot flush may hold this lock for a full send timeout.
+    const char *reason = "lock-busy";
+    if (pthread_mutex_trylock(&vphoneLock) == 0) {
+        reason = vphoneSendSCOLocked(bytes, length);
+        pthread_mutex_unlock(&vphoneLock);
+    }
+    if (reason && !__sync_lock_test_and_set(&vphoneLoggedSCODrop, 1))
+        vphoneLog("SCO TX dropped: %s", reason);
+    return reason == NULL;
 }
 
 /// Sends one H4 packet or queues it while disconnected. 1 when sent or queued, 0 when dropped.
@@ -232,6 +286,26 @@ static int vphoneWrite(void *handle, uint8_t *buffer, unsigned length, unsigned 
     return 1;
 }
 
+static int vphoneVirtualSend(uint32_t packetType, uint32_t hdrWord0, uint32_t payloadLen) {
+    if (packetType != 3)
+        return vphoneOrigVirtualSend(packetType, hdrWord0, payloadLen);
+    if (payloadLen == 0 || payloadLen > 255 || !vphoneCopyPayload)
+        return 101;
+    // The first chunk of a split SCO send carries a private 0x4000 marker.
+    uint32_t handle = hdrWord0 & 0x0fffu;
+    uint8_t packet[4 + 255];
+    packet[0] = 0x03;
+    packet[1] = (uint8_t)handle;
+    packet[2] = (uint8_t)(handle >> 8);
+    packet[3] = (uint8_t)payloadLen;
+    vphoneCopyPayload(packet + 4);
+    if (!vphoneSendSCO(packet, 4 + (size_t)payloadLen))
+        return 101;
+    if (!__sync_lock_test_and_set(&vphoneLoggedSCOTx, 1))
+        vphoneLog("SCO TX active (first packet %u bytes)", payloadLen);
+    return 0x271;  // matches BTVirtual_send accepted/queued status for command and ACL
+}
+
 static int vphoneIsValid(void *handle) {
     int valid = 0;
     pthread_mutex_lock(&vphoneLock);
@@ -274,12 +348,17 @@ static int vphoneReadPacket(int fd) {
     } else if (indicator == 0x02) {
         headerLength = 4;
         type = 3;
+    } else if (indicator == 0x03) {
+        headerLength = 3;
+        type = 3;
     } else {
         return -1;
     }
     if (vphoneReadFully(fd, header, headerLength) != 0)
         return -1;
-    payloadLength = indicator == 0x04 ? header[1] : ((size_t)header[2] | (size_t)header[3] << 8);
+    payloadLength = indicator == 0x02 ? ((size_t)header[2] | (size_t)header[3] << 8)
+                    : indicator == 0x04 ? header[1]
+                                        : header[2];
     uint8_t *packet = malloc(headerLength + payloadLength);
     if (!packet)
         return -1;
@@ -287,6 +366,18 @@ static int vphoneReadPacket(int fd) {
     if (vphoneReadFully(fd, packet + headerLength, payloadLength) != 0) {
         free(packet);
         return -1;
+    }
+    if (indicator == 0x03) {
+        if (!vphoneHandleRead) {
+            free(packet);
+            return 0;
+        }
+        if (!__sync_lock_test_and_set(&vphoneLoggedSCORx, 1))
+            vphoneLog("SCO RX active (first packet %u bytes)", (unsigned)payloadLength);
+        vphoneStackLock();
+        vphoneHandleRead(3, 0, packet, (unsigned)(headerLength + payloadLength));
+        vphoneStackUnlock();
+        return 0;
     }
     vphoneDeliver(type, packet, (unsigned)(headerLength + payloadLength));
     return 0;
@@ -407,6 +498,25 @@ static int vphoneCallTargetsSymbol(const struct mach_header_64 *header, intptr_t
 
 // MARK: - Install
 
+static void **vphoneSCOSendSlot(const struct mach_header_64 *header, intptr_t slide,
+                                const VPhoneBTHCISCOSites *sco) {
+    if ((sco->virtTable & 7) != 0 ||
+        !vphoneSectionContains(header, slide, "__DATA", "__data", sco->virtTable, 0x38))
+        return NULL;
+    uintptr_t table = (uintptr_t)(sco->virtTable + (uint64_t)slide);
+    void **sendSlot = (void **)(table + 0x30);
+    void *expectedSend = (void *)(uintptr_t)(sco->virtualSend + (uint64_t)slide);
+    if (ptrauth_strip(*sendSlot, ptrauth_key_function_pointer) != expectedSend)
+        return NULL;
+
+    const char *tableName = *(const char *const *)(table + 0x08);
+    if (!vphoneSectionContains(header, slide, "__TEXT", "__cstring",
+                               (uint64_t)(uintptr_t)tableName - (uint64_t)slide, sizeof("VIRT")) ||
+        memcmp(tableName, "VIRT", sizeof("VIRT")) != 0)
+        return NULL;
+    return sendSlot;
+}
+
 __attribute__((constructor)) static void vphoneInstall(void) {
     static const char suffix[] = "/usr/sbin/bluetoothd";
     vphoneLogHandle = os_log_create("com.vphone.bthci", "transport");
@@ -457,6 +567,28 @@ __attribute__((constructor)) static void vphoneInstall(void) {
     slots[3] = (void *)vphoneWrite;
     slots[4] = (void *)vphoneIsValid;
     vphoneLog("callbacks installed");
+
+    VPhoneBTHCISCOSites sco;
+    if (VPhoneBTHCILocateSCO(text, (uint64_t)(uintptr_t)text - (uint64_t)slide, textSize, cstrings,
+                             (uint64_t)(uintptr_t)cstrings - (uint64_t)slide, cstringSize, &sco)) {
+        void **sendSlot = vphoneSCOSendSlot(header, slide, &sco);
+        if (!sendSlot) {
+            vphoneLog("SCO transport inert: VIRT table verification failed");
+        } else {
+            vphoneCopyPayload = ptrauth_sign_unauthenticated(
+                (void (*)(uint8_t *))(uintptr_t)(sco.copyPayload + (uint64_t)slide),
+                ptrauth_key_function_pointer, 0);
+            vphoneHandleRead = ptrauth_sign_unauthenticated(
+                (void (*)(uint32_t, uint32_t, uint8_t *, unsigned))(uintptr_t)(sco.handleRead +
+                                                                               (uint64_t)slide),
+                ptrauth_key_function_pointer, 0);
+            vphoneOrigVirtualSend = (int (*)(uint32_t, uint32_t, uint32_t))*sendSlot;
+            *sendSlot = (void *)vphoneVirtualSend;
+            vphoneLog("SCO transport installed");
+        }
+    } else {
+        vphoneLog("SCO transport inert: code locations not matched once");
+    }
 
     pthread_t thread;
     if (pthread_create(&thread, NULL, vphoneListenLoop, NULL) == 0)

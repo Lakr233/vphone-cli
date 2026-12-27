@@ -20,11 +20,13 @@ struct VPhoneBTSnoopWriterTests {
         try writer.record(VPhoneH4Packet(hex("01 03 0c 00")), direction: .sent)
         try writer.record(VPhoneH4Packet(hex("04 0e 04 01 03 0c 00")), direction: .received)
         try writer.record(VPhoneH4Packet(hex("02 01 00 01 00 ff")), direction: .sent)
+        try writer.record(VPhoneH4Packet(hex("03 00 01 02 aa bb")), direction: .received)
         writer.close()
         let expected = Self.header
             + hex("00 00 00 04 00 00 00 04 00 00 00 02 00 00 00 00 00 dc dd b3 0f 2f 80 00 01 03 0c 00")
             + hex("00 00 00 07 00 00 00 07 00 00 00 03 00 00 00 00 00 dc dd b3 0f 2f 80 00 04 0e 04 01 03 0c 00")
             + hex("00 00 00 06 00 00 00 06 00 00 00 00 00 00 00 00 00 dc dd b3 0f 2f 80 00 02 01 00 01 00 ff")
+            + hex("00 00 00 06 00 00 00 06 00 00 00 01 00 00 00 00 00 dc dd b3 0f 2f 80 00 03 00 01 02 aa bb")
         #expect(try Data(contentsOf: url) == expected)
     }
 

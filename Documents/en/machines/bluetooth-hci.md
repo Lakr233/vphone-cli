@@ -1,10 +1,10 @@
 # Bluetooth HCI Transport
 
-Hardware Bluetooth gives a guest's `bluetoothd` a real Bluetooth controller: a USB Bluetooth dongle plugged into the Mac, given to one VM while it runs. The guest then scans, pairs and connects with that dongle's radio. The Mac's built-in Bluetooth cannot be used. Music streaming (A2DP) to a headset works. Voice audio over SCO or isochronous links, such as calls and a headset microphone, is not carried.
+Hardware Bluetooth connects the guest's `bluetoothd` to a controller. By default, one VM uses a USB Bluetooth dongle plugged into the Mac to scan, pair and connect. The Mac's built-in Bluetooth cannot be used. USB carries music (A2DP) but no SCO voice audio. The first discarded SCO packet is logged once per guest connection.
 
-Guest apps cannot reach the connection between the guest and the dongle, and nothing is exposed to the host network.
+Guest apps cannot access the transport socket. The USB backend exposes nothing to the host network.
 
-It needs an iPhone guest on iOS 26 or later and a standard USB Bluetooth dongle. It is off by default.
+This feature requires an iPhone guest on iOS 26 or later and is off by default. A [TCP controller](#use-a-controller-over-tcp) can replace the USB dongle.
 
 It cannot be selected together with `system-bluetoothd-cfw-btvc_le_connection`; the installer refuses that pair, so block the one you do not want with `fw set-patches`.
 
@@ -20,7 +20,7 @@ vphone-cli vm config myphone --hardware-bluetooth
 
 `vm create` also takes `--hardware-bluetooth`, in place of the last command.
 
-Plug in the dongle and start the machine. `vm info myphone` shows `hardware bluetooth: on`.
+For USB, plug in the dongle and start the machine. `vm info myphone` shows `hardware bluetooth: on`.
 
 ## Choosing the dongle at boot
 
@@ -58,7 +58,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 The option applies to this start only. Write an IPv6 address in brackets, as in `[::1]:6402`.
 
 > [!WARNING]
-> The connection is not encrypted and carries pairing keys. Use a controller on this Mac or on a network you trust.
+> The connection is unencrypted and may carry pairing keys and call audio. Use a controller on this Mac or on a network you trust.
 
 If the controller cannot be reached, the guest starts anyway, without Bluetooth, and `vphone-hv` keeps trying. No window tells you. The reason is in the output of `vm launch`, or with `--detach` in the log file whose path it prints:
 
@@ -66,7 +66,9 @@ If the controller cannot be reached, the guest starts anyway, without Bluetooth,
 [bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
 ```
 
-This was tested only with a stand-in for a controller on the same Mac, not with a real controller. RootCanal does not work with it as it is.
+TCP H4 has been tested only with a compatible simulated controller on the same Mac. No real controller was tested. Experimental bidirectional H4 SCO (`0x03`) for calls and headset microphones has been validated only with `--bluetooth-tcp` on iOS 26.6.2. iOS 27 is untested. The relay tests check packet delivery in both directions. Call audio also depends on the guest build, controller and headset.
+
+RootCanal needs an adapter. SCO over `--bluetooth-serial` is untested. The host discards SCO on USB. H4 ISO (`0x05`) remains unsupported.
 
 ## The capture file
 
@@ -76,7 +78,7 @@ To record the traffic, turn on capture. It takes effect on the next start:
 vphone-cli vm config myphone --bluetooth-capture
 ```
 
-While the machine runs, `vphone-hv` writes every packet between the guest and the dongle to `bluetooth-hci.btsnoop` in the machine's folder. Wireshark opens it. The file holds all HCI traffic, including pairing and encryption keys, so it is readable only by the user who started the machine (mode 0600). It is created afresh each time the machine starts, and keeps growing across guest reboots within that run. Turn capture off with `--no-bluetooth-capture`; with capture off, no file is written.
+While the machine runs, `vphone-hv` records HCI packets at the guest end of the connection to `bluetooth-hci.btsnoop` in the machine's folder. Wireshark opens it. **The capture may contain call audio as well as pairing and encryption keys.** Only the user who started the machine can read it (mode 0600). It is created afresh each time the machine starts and keeps growing across guest reboots within that run. Turn capture off with `--no-bluetooth-capture` to stop writing the file.
 
 ## Turn it off
 

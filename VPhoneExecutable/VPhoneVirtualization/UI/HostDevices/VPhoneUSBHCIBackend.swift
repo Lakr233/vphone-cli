@@ -32,6 +32,7 @@ enum VPhoneUSBHCIEndpoint: Sendable {
     private let reopen: @MainActor () throws -> any VPhoneUSBHCITransport
     private var events = VPhoneUSBHCIReassembler(kind: .event)
     private var acl = VPhoneUSBHCIReassembler(kind: .acl)
+    private var loggedSCODrop = false
     private var deliver: (@MainActor (VPhoneH4Packet) -> Void)?
     private var closed: (@MainActor () -> Void)?
 
@@ -53,6 +54,7 @@ enum VPhoneUSBHCIEndpoint: Sendable {
         }
         events.reset()
         acl.reset()
+        loggedSCODrop = false
         self.deliver = deliver
         self.closed = closed
         // A repeat stream on a running transport only swaps `deliver` and
@@ -82,6 +84,10 @@ enum VPhoneUSBHCIEndpoint: Sendable {
         switch packet.kind {
         case .command: transport.sendCommand(Data(packet.bytes.dropFirst()))
         case .acl: transport.sendACL(Data(packet.bytes.dropFirst()))
+        case .sco:
+            guard !loggedSCODrop else { return }
+            loggedSCODrop = true
+            print("[bluetooth-hci] USB does not carry SCO; dropping audio packets")
         case .event, nil: break
         }
     }

@@ -5,6 +5,10 @@
 #define PACIBSPPC 0xdac1a7feu
 #define PACNBIBSPPC 0xdac187feu
 #define FUNCTION_WINDOW 8
+#define SCO_SEND_WINDOW 24
+#define SCO_COPY_WINDOW 48
+#define SCO_BODY_WINDOW 80
+#define VIRT_TABLE_WINDOW 16
 #define SLOT_WINDOW 64
 #define SLOT_COUNT 5
 
@@ -13,6 +17,11 @@ static int isFunctionPrologue(uint32_t w) {
 }
 
 static const char RegisterCBsName[] = "BTVirtualTransportRegisterCBs\n";
+static const char VirtualSendName[] = "BTVirtual transport send packet type: 0x%x\n";
+static const char CopyPayloadErrName[] = "OI_HciIfc_CopyPayload: OI_HCIIfc_Send_Req not in progress";
+static const char HCIVirtualName[] = "HCI Transport is set to virtual\n";
+static const char HandleReadName[] = "BTVirtual handle_read type %u, status 0x%x, size %d\n";
+static const char DataReceivedName[] = "BTVirtual handle_read OI_HCIIfc_DataReceived\n";
 
 static uint32_t wordAt(const uint8_t *text, size_t index) {
     const uint8_t *p = text + index * 4;
@@ -21,6 +30,10 @@ static uint32_t wordAt(const uint8_t *text, size_t index) {
 
 static int isAdrp(uint32_t w) { return (w & 0x9f000000u) == 0x90000000u; }
 static int isAddX(uint32_t w) { return (w & 0xffc00000u) == 0x91000000u; }
+static int isAddOrAddptXReg(uint32_t w) {
+    uint32_t opcode = w & 0xffe0fc00u;
+    return opcode == 0x8b000000u || opcode == 0x9a002000u;
+}
 static int isStrX(uint32_t w) { return (w & 0xffc00000u) == 0xf9000000u; }
 static int isLdrX(uint32_t w) { return (w & 0xffc00000u) == 0xf9400000u; }
 static int isLdrW(uint32_t w) { return (w & 0xffc00000u) == 0xb9400000u; }
@@ -29,6 +42,7 @@ static int isAddW1(uint32_t w) { return (w & 0xffc00000u) == 0x11000000u && ((w 
 static int isSubsW1(uint32_t w) { return (w & 0xffc00000u) == 0x71000000u && ((w >> 10) & 0xfff) == 1; }
 static int isBeq(uint32_t w) { return (w & 0xff00001fu) == 0x54000000u; }
 static int isBl(uint32_t w) { return (w & 0xfc000000u) == 0x94000000u; }
+static int isB(uint32_t w) { return (w & 0xfc000000u) == 0x14000000u; }
 static int isMovXX0(uint32_t w) { return (w & 0xffffffe0u) == 0xaa0003e0u; }
 static int isCbzW(uint32_t w) { return (w & 0xff000000u) == 0x34000000u; }
 
@@ -48,12 +62,12 @@ static uint64_t blTarget(uint32_t w, uint64_t pc) {
     return pc + (uint64_t)(signedImm * 4);
 }
 
-/// Index of the only match of the cstring, or -1 for none or several.
-static int64_t findCString(const uint8_t *cstrings, size_t size) {
-    size_t length = sizeof(RegisterCBsName);  // includes the terminating NUL
+/// Index of the only match of the cstring (including NUL), or -1 for none or several.
+static int64_t findUniqueCString(const uint8_t *cstrings, size_t size,
+                                 const char *needle, size_t length) {
     int64_t found = -1;
     for (size_t i = 0; i + length <= size; i++) {
-        if (memcmp(cstrings + i, RegisterCBsName, length) != 0)
+        if (memcmp(cstrings + i, needle, length) != 0)
             continue;
         if (found >= 0)
             return -1;
@@ -62,12 +76,38 @@ static int64_t findCString(const uint8_t *cstrings, size_t size) {
     return found;
 }
 
-/// Index of the PACIBSP / PACIBSPPC prologue at most FUNCTION_WINDOW words before `index`, or -1.
-static int64_t functionStart(const uint8_t *text, size_t index) {
-    for (size_t back = 1; back <= FUNCTION_WINDOW && back <= index; back++)
+/// Word index of the only adrp/add pair resolving to `targetAddress`, or -1.
+static int64_t findUniqueAdrpAdd(const uint8_t *text, size_t count, uint64_t textAddress,
+                                 uint64_t targetAddress) {
+    int64_t reference = -1;
+    for (size_t i = 0; i + 1 < count; i++) {
+        uint32_t adrp = wordAt(text, i), add = wordAt(text, i + 1);
+        if (!isAdrp(adrp) || !isAddX(add) || rn(add) != rd(adrp) || rd(add) != rd(adrp))
+            continue;
+        if (adrpPage(adrp, textAddress + i * 4) + imm12(add) != targetAddress)
+            continue;
+        if (reference >= 0)
+            return -1;
+        reference = (int64_t)i;
+    }
+    return reference;
+}
+
+/// Index of the PACIBSP / PACIBSPPC / PACNBIBSPPC prologue at most `maxBack` words before `index`.
+static int64_t functionStartWindow(const uint8_t *text, size_t index, size_t maxBack) {
+    for (size_t back = 1; back <= maxBack && back <= index; back++)
         if (isFunctionPrologue(wordAt(text, index - back)))
             return (int64_t)(index - back);
     return -1;
+}
+
+static int64_t findCString(const uint8_t *cstrings, size_t size) {
+    return findUniqueCString(cstrings, size, RegisterCBsName, sizeof(RegisterCBsName));
+}
+
+/// Index of the PACIBSP / PACIBSPPC prologue at most FUNCTION_WINDOW words before `index`, or -1.
+static int64_t functionStart(const uint8_t *text, size_t index) {
+    return functionStartWindow(text, index, FUNCTION_WINDOW);
 }
 
 /// Tests the run starting at word `index`; fills the mutex, counter, and call target on a match.
@@ -260,6 +300,105 @@ int VPhoneBTHCILocate(const uint8_t *text, uint64_t textAddress, size_t textSize
     out->unlock = unlock;
     out->lockCall = lockCall;
     out->unlockCall = unlockCall;
+    return 1;
+}
+
+int VPhoneBTHCILocateSCO(const uint8_t *text, uint64_t textAddress, size_t textSize,
+                         const uint8_t *cstrings, uint64_t cstringAddress, size_t cstringSize,
+                         VPhoneBTHCISCOSites *out) {
+    if (!text || !cstrings || !out)
+        return 0;
+    size_t count = textSize / 4;
+
+    // 1. BTVirtual_send from its unique log format string.
+    int64_t sendStr = findUniqueCString(cstrings, cstringSize, VirtualSendName, sizeof(VirtualSendName));
+    if (sendStr < 0)
+        return 0;
+    int64_t sendRef = findUniqueAdrpAdd(text, count, textAddress, cstringAddress + (uint64_t)sendStr);
+    if (sendRef < 0)
+        return 0;
+    int64_t sendStart = functionStartWindow(text, (size_t)sendRef, SCO_SEND_WINDOW);
+    if (sendStart < 0)
+        return 0;
+
+    // 2. BTVirtual_send calls OI_HciIfc_CopyPayload via `cbz wN; add x0, xA, xB; bl <target>`.
+    // The arm64e.x1 slice uses addpt for the same destination calculation.
+    int foundCopy = 0;
+    uint64_t copyTarget = 0;
+    for (size_t i = (size_t)sendStart + 1;
+         i + 2 < count && i < (size_t)sendStart + SCO_BODY_WINDOW; i++) {
+        if (isFunctionPrologue(wordAt(text, i)))
+            break;
+        uint32_t w0 = wordAt(text, i), w1 = wordAt(text, i + 1), w2 = wordAt(text, i + 2);
+        if (!isCbzW(w0) || !isAddOrAddptXReg(w1) || rd(w1) != 0 || !isBl(w2))
+            continue;
+        if (foundCopy++)
+            return 0;
+        copyTarget = blTarget(w2, textAddress + (i + 2) * 4);
+    }
+    if (foundCopy != 1)
+        return 0;
+
+    // Cross-check copyTarget against OI_HciIfc_CopyPayload's unique error cstring.
+    int64_t copyStr = findUniqueCString(cstrings, cstringSize, CopyPayloadErrName, sizeof(CopyPayloadErrName));
+    if (copyStr < 0)
+        return 0;
+    int64_t copyRef = findUniqueAdrpAdd(text, count, textAddress, cstringAddress + (uint64_t)copyStr);
+    if (copyRef < 0)
+        return 0;
+    int64_t copyStart = functionStartWindow(text, (size_t)copyRef, SCO_COPY_WINDOW);
+    if (copyStart < 0 || textAddress + (uint64_t)copyStart * 4 != copyTarget)
+        return 0;
+
+    // 3. Writable VIRT transport table loaded right after "HCI Transport is set to virtual\n".
+    int64_t virtStr = findUniqueCString(cstrings, cstringSize, HCIVirtualName, sizeof(HCIVirtualName));
+    if (virtStr < 0)
+        return 0;
+    int64_t virtRef = findUniqueAdrpAdd(text, count, textAddress, cstringAddress + (uint64_t)virtStr);
+    if (virtRef < 0)
+        return 0;
+    int foundTable = 0;
+    uint64_t virtTable = 0;
+    for (size_t i = (size_t)virtRef + 2;
+         i + 2 < count && i < (size_t)virtRef + VIRT_TABLE_WINDOW; i++) {
+        uint32_t w0 = wordAt(text, i), w1 = wordAt(text, i + 1), w2 = wordAt(text, i + 2);
+        // On 23G90 the next case (PCIe) also stores a table within this window.
+        if (isB(w0) || isFunctionPrologue(w0))
+            break;
+        if (!isAdrp(w0) || !isAddX(w1) || rd(w1) != rd(w0) || rn(w1) != rd(w0) ||
+            !isStrX(w2) || (w2 & 31) != rd(w0))
+            continue;
+        if (foundTable)
+            return 0;
+        virtTable = adrpPage(w0, textAddress + i * 4) + imm12(w1);
+        foundTable = 1;
+    }
+    if (!foundTable)
+        return 0;
+
+    // 4. Both the read log and the delivery log must resolve to one handle_read function.
+    int64_t readStr = findUniqueCString(cstrings, cstringSize, HandleReadName, sizeof(HandleReadName));
+    if (readStr < 0)
+        return 0;
+    int64_t readRef = findUniqueAdrpAdd(text, count, textAddress, cstringAddress + (uint64_t)readStr);
+    if (readRef < 0)
+        return 0;
+    int64_t readStart = functionStartWindow(text, (size_t)readRef, SCO_SEND_WINDOW);
+    if (readStart < 0)
+        return 0;
+    int64_t dataStr = findUniqueCString(cstrings, cstringSize, DataReceivedName,
+                                        sizeof(DataReceivedName));
+    if (dataStr < 0)
+        return 0;
+    int64_t dataRef = findUniqueAdrpAdd(text, count, textAddress, cstringAddress + (uint64_t)dataStr);
+    if (dataRef <= readRef ||
+        functionStartWindow(text, (size_t)dataRef, SCO_BODY_WINDOW) != readStart)
+        return 0;
+
+    out->virtTable = virtTable;
+    out->virtualSend = textAddress + (uint64_t)sendStart * 4;
+    out->copyPayload = copyTarget;
+    out->handleRead = textAddress + (uint64_t)readStart * 4;
     return 1;
 }
 
