@@ -1,0 +1,194 @@
+/* Test the private scheduling path with a synthetic in-memory worker. No guest
+ * image, firmware, application or data files required. */
+#include "../vphone_hv_sep_vcpu.c"
+#include <assert.h>
+
+#define HV_OK(call) assert((call) == HV_SUCCESS)
+
+typedef enum { POKE, PAUSE, STOP } action_t;
+typedef struct { sep_child_t *c; action_t action; } request_t;
+
+static void *interrupt_waiter(void *arg) {
+    request_t *req = arg;
+    sep_child_t *c = req->c;
+    pthread_mutex_lock(&c->wake_lock);
+    /* Started under wake_lock. Its first release must be the parked wait. */
+    assert(c->parked && !c->vcpu_ok);
+    if (req->action == STOP) {
+        atomic_store(&c->shm->stop, 1);
+    } else if (req->action == PAUSE) {
+        c->paused = true;
+        atomic_store(&c->shm->paused_req, 1);
+        atomic_fetch_add(&c->kick_gen, 1);
+        pthread_cond_broadcast(&c->rx_sep_cv);
+        pthread_mutex_unlock(&c->wake_lock);
+        /* Verify pause ACK is served while still parked (zero HVF slot needed). */
+        for (int tries = 0; tries < 200 && !atomic_load(&c->shm->paused_ack); tries++) usleep(1000);
+        assert(atomic_load(&c->shm->paused_ack) == 1);
+        pthread_mutex_lock(&c->wake_lock);
+        assert(c->parked && !c->vcpu_ok);
+        /* Trigger snapshot save ('D') while parked if a snap_dir is configured. */
+        if (c->shm->snap_dir[0]) {
+            atomic_store(&c->shm->snap_done, 0);
+            atomic_store(&c->shm->snap_rc, -1);
+            atomic_store(&c->shm->snap_save_req, 1);
+            pthread_cond_broadcast(&c->rx_sep_cv);
+            pthread_mutex_unlock(&c->wake_lock);
+            for (int tries = 0; tries < 500 && !atomic_load(&c->shm->snap_done); tries++) usleep(1000);
+            assert(atomic_load(&c->shm->snap_done) == 1);
+            assert(atomic_load(&c->shm->snap_rc) == 0);
+            pthread_mutex_lock(&c->wake_lock);
+            assert(c->parked && !c->vcpu_ok);
+        }
+        /* Resume ('R') so sep_try_park re-acquires the HVF domain and returns. */
+        c->paused = false;
+        atomic_store(&c->shm->paused_req, 0);
+        pthread_cond_broadcast(&c->rx_sep_cv);
+        pthread_mutex_unlock(&c->wake_lock);
+        return NULL;
+    } else {
+        vphone_sep_int_shm_mbox_push(c->shm, 1, 17, 8);
+        child_sync_spi(c);
+    }
+    atomic_fetch_add(&c->kick_gen, 1);
+    pthread_cond_broadcast(&c->rx_sep_cv);
+    pthread_mutex_unlock(&c->wake_lock);
+    return NULL;
+}
+
+static void *ram(size_t n) {
+    void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    assert(p != MAP_FAILED);
+    return p;
+}
+
+int main(int argc, char **argv) {
+    bool stop = argc == 2 && !strcmp(argv[1], "--stop");
+    alarm(30);
+    sep_child_t *c = calloc(1, sizeof(*c));
+    assert(c);
+    sep_shm_t shm = {0};
+    atomic_flag_clear(&shm.lock);
+    atomic_store(&shm.in_tz0, 1);
+    c->shm = &shm;
+    pthread_mutex_init(&c->spi_lock, NULL);
+    pthread_mutex_init(&c->wake_lock, NULL);
+    pthread_cond_init(&c->rx_sep_cv, NULL);
+    c->allow_park = true;
+    c->rom = ram(SEP_ROM_SIZE);
+    c->ram = ram(SEP_RAM_SIZE);
+    c->tz0 = ram(SEP_TZ0_SIZE);
+    c->ap_size = 0x4000;
+    c->ap_base = VPHONE_DRAM_BASE;
+    c->ap_ram = ram(c->ap_size);
+    assert(sep_create_domain(c, false));
+    hv_vcpu_t v;
+    hv_vcpu_exit_t *ex = NULL;
+    HV_OK(hv_vcpu_create(&v, &ex, NULL));
+    c->vcpu = v;
+    c->vcpu_ok = true;
+    uint64_t offset = mach_absolute_time() - 789;
+    HV_OK(hv_vcpu_set_vtimer_offset(v, offset));
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCTLR_EL1, 0));
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, 0));
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTP_CTL_EL0, 0));
+    uint64_t pc = SEP_ROM_IPA + 4;
+    HV_OK(hv_vcpu_set_reg(v, HV_REG_PC, pc));
+    HV_OK(hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5));
+    assert(!sep_after_wfi(c, v, pc));
+    uint32_t wfi = 0xd503207fU;
+    memcpy(c->rom, &wfi, 4);
+    assert(sep_after_wfi(c, v, pc));
+    assert(!sep_after_wfi(c, v, 0));
+    assert(!sep_after_wfi(c, v, pc + 1));
+    assert(!sep_after_wfi(c, v, SEP_RAM_IPA + SEP_RAM_SIZE + 4));
+
+    pthread_mutex_lock(&c->wake_lock);
+    assert(sep_can_wait(c, 0));
+    assert(!sep_can_wait(c, 1));
+    atomic_store(&shm.paused_req, 1);
+    assert(!sep_can_wait(c, 0));
+    atomic_store(&shm.paused_req, 0);
+    vphone_sep_int_shm_mbox_push(&shm, 1, 10, 11);
+    assert(!sep_can_wait(c, 0));
+    uint64_t lo, hi;
+    assert(vphone_sep_int_shm_mbox_pop(&shm, 1, &lo, &hi));
+    assert(lo == 10 && hi == 11);
+
+    char snap_dir[] = "/tmp/vphone-sep-idle-snap-XXXXXX";
+    assert(mkdtemp(snap_dir) != NULL);
+    for (unsigned i = 0; i < 32; i++) {
+        HV_OK(hv_vcpu_set_reg(v, HV_REG_X5, 0x100 + i));
+        c->ap_ram[i] = (uint8_t)i;
+        c->ram[i] = (uint8_t)(31 - i);
+        c->tz0[i] = (uint8_t)(99 - i);
+        /* Exercise parked snapshot save on the first PAUSE iteration. */
+        if (!stop && i == 1) snprintf(shm.snap_dir, sizeof(shm.snap_dir), "%s", snap_dir);
+        else shm.snap_dir[0] = '\0';
+        request_t req = {c, stop ? STOP : i % 2 ? PAUSE : POKE};
+        pthread_t t;
+        assert(pthread_create(&t, NULL, interrupt_waiter, &req) == 0);
+        sep_try_park(c, &v, &ex, offset, i, pc);
+        assert(!stop);
+        assert(c->vcpu_ok && c->vcpu == v && !c->parked && ex);
+        pthread_mutex_unlock(&c->wake_lock);
+        assert(pthread_join(t, NULL) == 0);
+        pthread_mutex_lock(&c->wake_lock);
+        assert(atomic_load(&c->kick_gen) == i + 1);
+        if (req.action == PAUSE) {
+            assert(atomic_load(&shm.paused_ack) == 0);
+            if (i == 1) {
+                char sep_path[512];
+                snprintf(sep_path, sizeof(sep_path), "%s/sep.bin", snap_dir);
+                assert(vphone_sep_validate_snapshot_file(sep_path) == 0);
+                assert(unlink(sep_path) == 0);
+            }
+        } else {
+            assert(!sep_can_wait(c, i + 1));
+            assert(vphone_sep_int_shm_mbox_pop(&shm, 1, &lo, &hi));
+            assert(lo == 17 && hi == 8);
+        }
+        assert(sep_can_wait(c, i + 1));
+        uint64_t value;
+        HV_OK(hv_vcpu_get_reg(v, HV_REG_X5, &value));
+        assert(value == 0x100 + i);
+        HV_OK(hv_vcpu_get_reg(v, HV_REG_PC, &value));
+        assert(value == pc);
+        HV_OK(hv_vcpu_get_vtimer_offset(v, &value));
+        assert(value == offset);
+        assert(c->ap_ram[i] == i && c->ram[i] == 31 - i && c->tz0[i] == 99 - i);
+    }
+    /* A quiet guest must wake for its own timer without a host message. */
+    mach_timebase_info_data_t tb;
+    assert(mach_timebase_info(&tb) == KERN_SUCCESS);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t cval = mach_absolute_time() - offset + 350000000ULL * tb.denom / tb.numer;
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTV_CVAL_EL0, cval));
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, 1));
+    sep_try_park(c, &v, &ex, offset, 32, pc);
+    assert(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start >= 200000000ULL);
+    uint64_t actual;
+    HV_OK(hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTV_CVAL_EL0, &actual));
+    assert(actual == cval && !c->parked && c->vcpu_ok);
+
+    /* An imminent guest timer must prevent parking. */
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTV_CVAL_EL0, 1));
+    HV_OK(hv_vcpu_set_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, 1));
+    assert(sep_compute_wfi_ns(v, offset, 0, 1000000000ULL) == 0);
+    sep_try_park(c, &v, &ex, offset, 32, pc);
+    assert(!c->parked && c->vcpu_ok);
+    pthread_mutex_unlock(&c->wake_lock);
+    HV_OK(hv_vcpu_destroy(v));
+    HV_OK(hv_vm_destroy());
+    pthread_cond_destroy(&c->rx_sep_cv);
+    pthread_mutex_destroy(&c->wake_lock);
+    pthread_mutex_destroy(&c->spi_lock);
+    munmap(c->rom, SEP_ROM_SIZE);
+    munmap(c->ram, SEP_RAM_SIZE);
+    munmap(c->tz0, SEP_TZ0_SIZE);
+    munmap(c->ap_ram, c->ap_size);
+    assert(rmdir(snap_dir) == 0);
+    free(c);
+    puts("SEP idle wake, pause, parked-snapshot, register and mailbox tests passed");
+    return 0;
+}
