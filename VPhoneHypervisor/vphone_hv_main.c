@@ -829,7 +829,14 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
     }
 
-    if (hv_vm_create(NULL) != HV_SUCCESS) { vphone_hv_set_err(err_buf, err_cap, "hv_vm_create failed"); goto fail; }
+    hv_return_t vm_rc = hv_vm_create(NULL);
+    if (vm_rc != HV_SUCCESS) {
+        char detail[160];
+        snprintf(detail, sizeof(detail), "hv_vm_create failed: 0x%x%s", (unsigned)vm_rc,
+                 vm_rc == HV_NO_RESOURCES ? " (HV_NO_RESOURCES, check kern.hv.max_address_spaces)" : "");
+        vphone_hv_set_err(err_buf, err_cap, detail);
+        goto fail;
+    }
     g_hv_vm_created = true;
     if (__builtin_available(macOS 15.2, *)) {
         hv_vcpu_config_t vcfg = hv_vcpu_config_create();

@@ -211,7 +211,9 @@ int vphone_pci_load_state(vphone_pci_bus_t *bus, const char *path) {
         d->driver_features = s->driver_features;
         memcpy(d->msix_table, s->msix_table, sizeof(d->msix_table));
         memcpy(d->vqs, s->vqs, sizeof(d->vqs));
-        if (d->kind == DEV_KIND_VSOCK && s->vsock_next_host_port >= 10000U) {
+        if (d->kind == DEV_KIND_VSOCK) {
+            /* This is the zero-based counter used to generate ports, not a port
+             * number. Rewinding it can collide with the guest's saved sockets. */
             d->u.vsock.next_host_port = s->vsock_next_host_port;
         } else if (d->kind == DEV_KIND_BALLOON) {
             d->u.balloon.cfg.num_pages = s->balloon_num_pages;
