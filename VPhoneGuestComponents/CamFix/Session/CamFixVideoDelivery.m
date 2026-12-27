@@ -183,8 +183,7 @@ void cfx_deliver_video_frames_once(void) {
   if (!dataOutCls) return;
 
   for (id sess in sessions) {
-    int cam = cfx_session_vcam_index(sess);
-    if (cam < 0) continue;
+    if (cfx_session_vcam_index(sess) < 0) continue;
     NSArray *outputs = nil;
     @try { outputs = [sess valueForKey:@"outputs"]; } @catch (NSException *e) { continue; }
     for (id out in outputs) {
@@ -200,6 +199,9 @@ void cfx_deliver_video_frames_once(void) {
         BOOL enabled = NO;
         @try { enabled = [[conn valueForKey:@"enabled"] boolValue]; } @catch (NSException *e) {}
         if (!enabled) continue;
+        int cam = cfx_connection_vcam_index(conn);
+        if (cam < 0) cam = cfx_session_vcam_index(sess);
+        if (cam < 0) continue;
         CMSampleBufferRef sb = cfx_build_cmsb_for(cam, out, conn);
         if (!sb) continue;
         cfx_video_deliver_count++;

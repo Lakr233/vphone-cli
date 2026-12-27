@@ -136,6 +136,9 @@ id vcc_build_backing(int cam) {
     //     (we attach kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix to
     //      every delivered sample, so YES is truthful)
     //   dimensions / formatDescription   <- Width/Height/PixelFormatType 1280x720 '420v'|'BGRA'
+    //   isMultiCamSupported              <- MultiCamSupported          YES
+    //     (AVCaptureMultiCamSession accepts a format only when this is
+    //      true. Both virtual cameras already deliver frames at once.)
     //
     // Deliberately NOT published (encoding unknown without runtime ground
     // truth; a wrong shape could break the FigCaptureSourceVideoFormat
@@ -145,6 +148,7 @@ id vcc_build_backing(int cam) {
       @"DefaultActiveFormat" : @NO,  // overridden on the active one
       figKeyN("kFigSupportedFormat_VideoMinFrameRate") : @(1),
       figKeyN("kFigSupportedFormat_VideoMaxFrameRate") : @(60),
+      figKeyN("kFigCaptureSourceFormatKey_MultiCamSupported") : @YES,
       // Horizontal field of view in degrees. Same constant that derives the
       // per-frame camera intrinsic matrix focal length, so AVCaptureDevice
       // format.fieldOfView and the CMSampleBuffer intrinsics tell one story.

@@ -30,7 +30,13 @@ CFX_HIDDEN int cfx_vcam_index_for_uid(NSString *uid);
 // The index of the first virtual camera a session's inputs, or an output's
 // connections, are bound to; -1 when none.
 CFX_HIDDEN int cfx_session_vcam_index(AVCaptureSession *session);
+// How many distinct virtual cameras a session's inputs are bound to.
+CFX_HIDDEN int cfx_session_vcam_count(AVCaptureSession *session);
+CFX_HIDDEN int cfx_connection_vcam_index(id connection);
 CFX_HIDDEN int cfx_output_vcam_index(id output);
+// The virtual camera a preview layer's connection is bound to, or the
+// session's first virtual camera when the connection is not ready yet.
+CFX_HIDDEN int cfx_preview_layer_vcam_index(id layer);
 CFX_HIDDEN BOOL cfx_session_is_for_vcam(AVCaptureSession *session);
 CFX_HIDDEN BOOL cfx_output_is_for_vcam(id self);
 
@@ -86,6 +92,9 @@ CFX_HIDDEN void cfx_drive_capture(id output, id delegate, id settings);
 // MARK: - movies (Movie/)
 
 CFX_HIDDEN void cfx_install_movie_recording_hooks(void);
+CFX_HIDDEN void cfx_install_pip_metrics_hook(void);
+CFX_HIDDEN void cfx_ensure_pip_metrics(void);
+CFX_HIDDEN void cfx_ensure_pip_metrics_at(CMTime timestamp);
 CFX_HIDDEN void cfx_install_video_mode_capability(void);
 
 // MARK: - preview (Preview/)

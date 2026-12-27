@@ -228,6 +228,21 @@ static BOOL cfx_session_isRunning_hook(id self, SEL _cmd) {
       cfxlog(@"[isRunning] real=%d -> forcing YES (session=%p)", real, self);
       cfx_isRunning_logged++;
     }
+    // Camera.app skips -startRunning when isRunning is already YES, so the
+    // session never starts and AVFoundation never posts
+    // AVCaptureSessionDidStartRunningNotification. Dual Capture graph
+    // changes and the PiP preview wait on that start.
+    static const char kCFXSessionStartedKey = 0;
+    if (!objc_getAssociatedObject(self, &kCFXSessionStartedKey)) {
+      objc_setAssociatedObject(self, &kCFXSessionStartedKey, @YES,
+                               OBJC_ASSOCIATION_RETAIN);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:AVCaptureSessionDidStartRunningNotification
+                          object:self];
+        cfxlog(@"posted session start for %p", self);
+      });
+    }
     return YES;
   }
   return real;

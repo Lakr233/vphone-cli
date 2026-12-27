@@ -2,6 +2,7 @@
 // feeds it.
 
 #import "CamFixPrivate.h"
+#import <QuartzCore/QuartzCore.h>
 
 // MARK: - AVCaptureVideoPreviewLayer.contents pump
 //
@@ -20,6 +21,11 @@
 // access holds the lock.
 static NSHashTable *cfx_preview_layers = nil;
 static pthread_mutex_t cfx_preview_layers_lock = PTHREAD_MUTEX_INITIALIZER;
+// Camera shows Dual Capture PiP only after the front preview layer posts
+// AVCaptureVideoPreviewLayerDidStartRunningNotification. The native preview
+// pipeline never starts for the virtual camera, so the pump posts it.
+static NSHashTable *cfx_preview_started_layers = nil;
+static BOOL cfx_preview_posted_multicam = NO;
 static pthread_mutex_t cfx_timer_state_lock = PTHREAD_MUTEX_INITIALIZER;
 static dispatch_source_t cfx_preview_timer = NULL;
 static dispatch_source_t cfx_scan_timer = NULL;
@@ -77,8 +83,10 @@ static void cfx_pump_preview_once(void) {
     cfx_tap_clear();
     return;
   }
-  // Preferred: the sample the capture graph just delivered. The graph runs
-  // the camera the daemon drives, so its sample serves every layer.
+  // Preferred: the sample the capture graph just delivered. One tap holds
+  // the latest sample only, so it can serve a single-camera session. A
+  // Dual Capture session has two cameras and two preview layers; each
+  // layer takes that camera's shm frame instead.
   CGImageRef tapImg = NULL;
   CMSampleBufferRef sb = cfx_tap_fetch_fresh();
   if (sb) {
@@ -95,14 +103,15 @@ static void cfx_pump_preview_once(void) {
   for (AVCaptureVideoPreviewLayer *layer in layers) {
     AVCaptureSession *session = nil;
     @try { session = layer.session; } @catch (NSException *e) {}
-    int cam = session ? cfx_session_vcam_index(session) : 0;
+    int cam = cfx_preview_layer_vcam_index(layer);
     if (cam < 0) cam = 0;
     // The graph tap is a full, unzoomed frame. Whenever the camera has a
     // digital zoom (in above 1x or out below 1x), take the per-layer shm
     // path so preview reflects the device zoom like real hardware.
     double zoom = cfx_device_zoom_for_camera(cam);
     BOOL zoomed = zoom < 1.0 - 1e-4 || zoom > 1.0 + 1e-4;
-    CGImageRef img = zoomed ? NULL : tapImg;
+    BOOL multi = session && cfx_session_vcam_count(session) > 1;
+    CGImageRef img = (zoomed || multi) ? NULL : tapImg;
     if (!img) {
       if (!built[cam]) {
         camImg[cam] = cfx_build_cgimage_from_shm(cam);
@@ -119,12 +128,38 @@ static void cfx_pump_preview_once(void) {
     if (camImg[i]) CGImageRelease(camImg[i]);
   }
   if (targets.count == 0) return;
+  BOOL multi = NO;
+  int camsSeen = 0;
+  for (AVCaptureVideoPreviewLayer *layer in targets) {
+    AVCaptureSession *session = nil;
+    @try { session = layer.session; } @catch (NSException *e) {}
+    if (session && cfx_session_vcam_count(session) > 1) multi = YES;
+    int cam = cfx_preview_layer_vcam_index(layer);
+    if (cam >= 0 && !(camsSeen & (1 << cam))) {
+      camsSeen |= 1 << cam;
+      if ((camsSeen & (camsSeen - 1)) != 0) multi = YES;
+    }
+  }
   dispatch_async(dispatch_get_main_queue(), ^{
+    if (!cfx_preview_started_layers) {
+      cfx_preview_started_layers = [NSHashTable weakObjectsHashTable];
+    }
+    if (!multi) cfx_preview_posted_multicam = NO;
+    BOOL postMulti = multi && !cfx_preview_posted_multicam;
     for (NSUInteger i = 0; i < targets.count; i++) {
       CALayer *layer = targets[i];
       layer.contents = images[i];
       layer.contentsGravity = kCAGravityResizeAspectFill;
+      BOOL first = ![cfx_preview_started_layers containsObject:layer];
+      if (first || postMulti) {
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:@"AVCaptureVideoPreviewLayerDidStartRunningNotification"
+                          object:layer];
+        if (first) [cfx_preview_started_layers addObject:layer];
+        cfxlog(@"posted preview start for %p multi=%d", layer, multi);
+      }
     }
+    if (postMulti) cfx_preview_posted_multicam = YES;
   });
 }
 
@@ -309,7 +344,137 @@ static void cfx_park_scan_timer_if_idle(void) {
   pthread_mutex_unlock(&cfx_timer_state_lock);
 }
 
+// Dual Capture shows the PiP view after the graph changes, then leaves it
+// at alpha 0 until the front PIP preview layer posts
+// AVCaptureVideoPreviewLayerDidStartRunningNotification. The pump posts
+// that start when the layer first paints, which is before this graph
+// change, so Camera then resets alpha to 0. Post again after the change.
+static IMP cfx_orig_graph_config = NULL;
+static id cfx_pip_preview_vc = nil;
+
+// Camera skips sending PiP metrics when the computed PiP size equals its
+// default size. On this guest that comparison succeeds, so the compositor
+// never receives a location. Build the same metrics from the live PiP view.
+// The initializer takes a CMTime, a frame in portrait video pixels, and an
+// integer ChromeVideoResolution. Resolution 1 is the 720x1280 portrait canvas.
+void cfx_ensure_pip_metrics(void) {
+  cfx_ensure_pip_metrics_at(CMClockGetTime(CMClockGetHostTimeClock()));
+}
+
+void cfx_ensure_pip_metrics_at(CMTime timestamp) {
+  if (![NSThread isMainThread]) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      cfx_ensure_pip_metrics_at(timestamp);
+    });
+    return;
+  }
+  id previewVC = cfx_pip_preview_vc;
+  if (!previewVC) return;
+  id previewView = nil;
+  id pipView = nil;
+  id controller = nil;
+  @try {
+    previewView = [previewVC valueForKey:@"previewView"];
+    pipView = [previewView valueForKey:@"frontPIPVideoPreviewView"];
+    controller = [previewVC valueForKey:@"_captureController"];
+  } @catch (NSException *e) {
+    return;
+  }
+  if (!pipView || !controller) return;
+  if ([[pipView valueForKey:@"hidden"] boolValue]) return;
+
+  CGRect pipFrame = ((CGRect (*)(id, SEL))objc_msgSend)(pipView, @selector(frame));
+  CGRect viewport = pipFrame;
+  SEL viewportSel = NSSelectorFromString(@"viewportFrame");
+  if ([previewView respondsToSelector:viewportSel]) {
+    viewport = ((CGRect (*)(id, SEL))objc_msgSend)(previewView, viewportSel);
+  }
+  if (viewport.size.width <= 1 || viewport.size.height <= 1) {
+    viewport = ((CGRect (*)(id, SEL))objc_msgSend)(previewView, @selector(bounds));
+  }
+  if (viewport.size.width <= 1) return;
+
+  const CGFloat videoWidth = 720.0;
+  const CGFloat videoHeight = 1280.0;
+  const NSInteger videoResolution = 1;
+  CGFloat scale = videoWidth / viewport.size.width;
+  CGFloat x = (pipFrame.origin.x - viewport.origin.x) * scale;
+  CGFloat y = (pipFrame.origin.y - viewport.origin.y) * scale;
+  CGSize pipSize = CGSizeMake(pipFrame.size.width * scale, pipFrame.size.height * scale);
+  Class pipClass = NSClassFromString(@"CAMPIPVideoPreviewView");
+  SEL sizeSel = NSSelectorFromString(@"sizeForViewportSize:");
+  if (pipClass && [pipClass respondsToSelector:sizeSel]) {
+    pipSize = ((CGSize (*)(id, SEL, CGSize))objc_msgSend)(
+        pipClass, sizeSel, CGSizeMake(videoWidth, videoHeight));
+  }
+  CGRect frame = CGRectMake(x, y, pipSize.width, pipSize.height);
+  id layer = ((id (*)(id, SEL))objc_msgSend)(pipView, @selector(layer));
+  double layerCorner = layer ? ((double (*)(id, SEL))objc_msgSend)(layer, @selector(cornerRadius)) : 0;
+  double corner = layerCorner * scale;
+  double border = layerCorner * 0.75 * scale;
+  CGColorRef borderColor =
+      layer ? ((CGColorRef (*)(id, SEL))objc_msgSend)(layer, @selector(borderColor)) : NULL;
+  if (!CMTIME_IS_NUMERIC(timestamp)) {
+    timestamp = CMClockGetTime(CMClockGetHostTimeClock());
+  }
+
+  Class cls = NSClassFromString(@"CAMMultiCamPIPMetrics");
+  SEL initSel = NSSelectorFromString(
+      @"initWithTimestamp:frame:cornerRadius:borderWidth:borderColor:videoResolution:");
+  if (!cls || ![cls instancesRespondToSelector:initSel]) return;
+  id metrics =
+      ((id (*)(id, SEL, CMTime, CGRect, CGFloat, CGFloat, CGColorRef, NSInteger))objc_msgSend)(
+          [cls alloc], initSel, timestamp, frame, corner, border, borderColor, videoResolution);
+  if (!metrics) return;
+  SEL setSel = NSSelectorFromString(@"setMultiCamPictureInPictureMetrics:");
+  if ([controller respondsToSelector:setSel]) {
+    ((void (*)(id, SEL, id))objc_msgSend)(controller, setSel, metrics);
+    static CGRect lastFrame = {{0, 0}, {0, 0}};
+    if (!CGRectEqualToRect(frame, lastFrame)) {
+      lastFrame = frame;
+      cfxlog(@"[movie] sent Dual Capture PiP metrics frame=%.1f,%.1f %.1fx%.1f resolution=%ld",
+             frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+             (long)videoResolution);
+    }
+  }
+}
+
+static void cfx_graph_config_hook(id self, SEL _cmd, id config, BOOL animated) {
+  ((void (*)(id, SEL, id, BOOL))cfx_orig_graph_config)(self, _cmd, config, animated);
+  cfx_pip_preview_vc = self;
+  cfx_ensure_pip_metrics();
+  id pipView = nil;
+  id pipLayer = nil;
+  @try {
+    id previewView = [self valueForKey:@"previewView"];
+    pipView = [previewView valueForKey:@"frontPIPVideoPreviewView"];
+    pipLayer = [previewView valueForKey:@"frontPIPVideoPreviewLayer"];
+  } @catch (NSException *e) {}
+  if (!pipView || !pipLayer) return;
+  BOOL hidden = [[pipView valueForKey:@"hidden"] boolValue];
+  double alpha = [[pipView valueForKey:@"alpha"] doubleValue];
+  if (hidden || alpha >= 0.99) return;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"AVCaptureVideoPreviewLayerDidStartRunningNotification"
+                    object:pipLayer];
+  cfxlog(@"posted PiP preview start after graph change layer=%p", pipLayer);
+}
+
+static void cfx_install_pip_graph_hook(void) {
+  static BOOL installed = NO;
+  if (installed) return;
+  Class cls = NSClassFromString(@"CAMPreviewViewController");
+  SEL sel = NSSelectorFromString(@"didChangeToGraphConfiguration:animated:");
+  Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+  if (!m) return;
+  installed = YES;
+  cfx_orig_graph_config = method_setImplementation(m, (IMP)cfx_graph_config_hook);
+  cfxlog(@"installed PiP graph-config hook");
+}
+
 static void cfx_scan_preview_layers(void) {
+  cfx_install_pip_graph_hook();
+  cfx_install_pip_metrics_hook();
   Class UIApp = NSClassFromString(@"UIApplication");
   if (!UIApp) return;
   id app = [UIApp performSelector:@selector(sharedApplication)];
