@@ -147,6 +147,19 @@ All four hosts verified with **Full SIP enabled** and `com.apple.security.hyperv
 | Host Metal 3D PBR (`1488×2266`) | **`14,101.0 FPS`** (`0.07 ms`, `47.55 Gtex/s`) | `6,027.6 FPS` (`0.17 ms`, `20.32 Gtex/s`) | `7,775.4 FPS` (`0.13 ms`, `26.22 Gtex/s`) | `5,747.8 FPS` (`0.17 ms`, `19.38 Gtex/s`) |
 | Host Metal FP32 Compute | **`32,348.1 GFLOPS`** | `7,498.4 GFLOPS` | `11,466.5 GFLOPS` | `10,044.4 GFLOPS` |
 
+### 3.1 What the guest asks SPTM for
+
+`--bench-json` counts SPTM calls by operation (`sptm_calls`). Headless restore ramdisks, 14 s, medians of 2 or 3 starts; the M4 had 2 vCPUs, the others 4.
+
+| Host | cloudOS 27.2: calls that change no page table | cloudOS 26.4 |
+| --- | ---: | ---: |
+| Apple M3 Ultra | 70.0 % | 77.8 % |
+| Apple M4 | 70.2 % | 78.0 % |
+| Apple M5 Pro | 69.9 % | 77.8 % |
+| Apple M6 | 70.0 % | 77.9 % |
+
+About 99 % of these calls are operation 16: about 332,000 of 480,000 `GENTER`s on cloudOS 27.2, and 404,000 of 525,000 on 26.4. With its `GEXIT`, that one operation makes about half of all exits. A way to serve it inside the guest would still have to pick up what other vCPUs published and the TLB flushes that are owed, as every return does. A full iOS guest was not measured, and its mix may differ.
+
 ---
 
 ## 4. Per-Silicon × OS 18 / 26 / 27 Comprehensive Performance Improvement Matrix (`--smp 2 --headless`)
