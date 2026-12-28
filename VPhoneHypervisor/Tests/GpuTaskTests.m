@@ -4,6 +4,7 @@
  * 2. Setting a shader cache path forwards it onto PGDeviceDescriptor and into PGRemoteTask.
  * 3. The device that vphone makes runs the kernel's graphics here and those of the guest's
  *    processes in the service, on the macOS of this Mac. */
+#import "../vphone_hv_embed.h"
 #import "../vphone_hv_gpu_internal.h"
 
 #import <limits.h>
@@ -186,9 +187,11 @@ static IOSurfaceRef make_planar_surface(uint32_t w, uint32_t h) {
 
 static void test_render_iosurface_null_guards(void) {
     CHECK(!vphone_pg_render_iosurface(NULL, NULL));
+    CHECK(!vphone_hv_session_render_iosurface(NULL, NULL));
     IOSurfaceRef surf = make_test_surface(64U, 64U, 256U, (uint32_t)'BGRA');
     CHECK(surf != NULL);
     CHECK(!vphone_pg_render_iosurface(NULL, surf));
+    CHECK(!vphone_hv_session_render_iosurface(NULL, surf));
     CFRelease(surf);
 }
 
