@@ -470,9 +470,17 @@ static inline uint64_t get_aspsr_gl1(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t
     return gxf->s3_shadow[6][10][4];
 }
 
-static inline void sync_hw_sprr(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
+/* The register that stands for SPRR_PERM_EL1, or 0. */
+static inline hv_sys_reg_t sprr1_reg(void) {
+    if (vphone_hv_amair_backs_sprr1()) return HV_SYS_REG_AMAIR_EL1;
+    if (vphone_hv_scxt1_backs_sprr1()) {
+        if (__builtin_available(macOS 15.2, *)) return HV_SYS_REG_SCXTNUM_EL1;
+    }
+    return (hv_sys_reg_t)0;
+}
+
+static inline void sync_hw_sprr0(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
     uint64_t s0 = gxf->guarded ? gxf->sprr_perm_el0 : gxf->normal_sprr_perm_el0;
-    uint64_t s1 = gxf->guarded ? gxf->sprr_perm_el1 : gxf->normal_sprr_perm_el1;
     /* When scxtnum0 is active, SCTLR_EL1.TSCXT is cleared so EL0 can execute MSR SCXTNUM_EL0
      * untrapped; never trust cached hw_sprr0 there. This holds on GENTER too: SPTM saves what it reads
      * in SPRR_PERM_EL0 and writes it back, which would make a value from EL0 the guest's own. */
@@ -483,14 +491,19 @@ static inline void sync_hw_sprr(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
         }
     }
     gxf->hw_sprr0 = s0;
-    if (s1 != gxf->hw_sprr1) {
-        if (vphone_hv_amair_backs_sprr1()) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AMAIR_EL1, s1);
-        else if (vphone_hv_scxt1_backs_sprr1()) {
-            if (__builtin_available(macOS 15.2, *)) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, s1);
-        }
-        gxf->hw_sprr1 = s1;
+}
+
+/* Inside GXF, SPTM sets the register without an exit (FAST_SITE_SPRR1_NATIVE), so sprr_perm_el1 and hw_sprr1 can be behind it
+ * until GEXIT or SPTM's next write that does exit. Both have to look at the register: `in_gxf` says that the guest comes from
+ * there. Outside GXF nothing but the VMM changes it. */
+static inline void sync_hw_sprr1(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf, bool in_gxf) {
+    uint64_t s1 = gxf->guarded ? gxf->sprr_perm_el1 : gxf->normal_sprr_perm_el1;
+    hv_sys_reg_t reg = sprr1_reg();
+    if (reg != (hv_sys_reg_t)0) {
+        if (s1 != gxf->hw_sprr1) hv_vcpu_set_sys_reg(vcpu, reg, s1);
+        else if (in_gxf) put_sys_reg(vcpu, reg, s1);
     }
-    if (vphone_hv_t_cpu) vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
+    gxf->hw_sprr1 = s1;
 }
 
 static void install_vbar_gl1_hooks_va(hv_vcpu_t vcpu, uint64_t vbar_va) {
@@ -541,6 +554,8 @@ void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint3
         if (vphone_hv_g_verbose) printf("[CPU%u S3 UNHANDLED] %c S%u_%u_c%u_c%u_%u PC=0x%llx\n", vphone_hv_t_cpu->cpu_id, is_r?'R':'W', op0, op1, crn, crm, op2, pc);
         return;
     }
+    if (is_r && gxf->guarded && is_sprr_perm_el1_reg(op1, crm, op2) && sprr1_reg() != (hv_sys_reg_t)0)
+        hv_vcpu_get_sys_reg(vphone_hv_t_cpu->vcpu, sprr1_reg(), &gxf->sprr_perm_el1); /* see sync_hw_sprr1 */
     if (is_r) {
         uint64_t v = (op1 == 6 && crm == 8 && op2 == 0) ? (gxf->guarded ? 1ULL : 0ULL) :
                      (op1 == 6 && crm == 10 && op2 == 4) ? get_aspsr_gl1(vphone_hv_t_cpu->vcpu, gxf) :
@@ -566,16 +581,18 @@ void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint3
                     gxf->normal_sprr_perm_el0 = v; vphone_hv_t_cpu->sprr_gen++;
                 }
             }
-            sync_hw_sprr(vphone_hv_t_cpu->vcpu, gxf);
+            sync_hw_sprr0(vphone_hv_t_cpu->vcpu, gxf);
+            vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
         } else if (is_sprr_perm_el1_reg(op1, crm, op2)) {
             if (!from_el0) {
                 gxf->sprr_perm_el1 = v;
                 bool update_normal = !gxf->guarded ||
-                    (op1 == 6U && crm == 1U && op2 == 6U && !gxf->in_gl0 && v == 0x201020303c1000c0ULL);
+                    (op1 == 6U && crm == 1U && op2 == 6U && !gxf->in_gl0 && v == VPHONE_SPRR1_OF_KERNEL);
                 if (update_normal && gxf->normal_sprr_perm_el1 != v) {
                     gxf->normal_sprr_perm_el1 = v; vphone_hv_t_cpu->sprr_gen++;
                 }
-                sync_hw_sprr(vphone_hv_t_cpu->vcpu, gxf);
+                sync_hw_sprr1(vphone_hv_t_cpu->vcpu, gxf, gxf->guarded);
+                vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
             }
         } else if (!from_el0 || op1 == 4U) {
             if (op1 == 6U && crm == 10U && op2 == 4U) {
@@ -912,7 +929,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             vphone_hv_update_dbgbvr0(vcpu, gxf);
             if (asid == 0 && prev) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0);
         }
-        if (vphone_hv_g_has_scxtnum0) sync_hw_sprr(vcpu, gxf);
+        if (vphone_hv_g_has_scxtnum0) { sync_hw_sprr0(vcpu, gxf); vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf); }
         if (tlbi_k != TLBI_NONE) vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
     } else if (imm >= 0x4540U && imm < 0x4560U) {
         vphone_hv_t_cpu->sctlr_wr_cnt++;
@@ -980,7 +997,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         set_esr_gl1(vcpu, gxf, (0x16ULL << 26) | gimm);
         gxf->hw_pac_off = 0;
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); swap_el1_ctx(vcpu, gxf, true);
-        sync_hw_sprr(vcpu, gxf);
+        sync_hw_sprr1(vcpu, gxf, false);
+        sync_hw_sprr0(vcpu, gxf);
+        vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
         atomic_store_explicit(&vphone_hv_g_ap_in_gxf[vphone_hv_t_cpu->cpu_id], 1, memory_order_release);
         vphone_hv_update_dbgbvr0(vcpu, gxf); hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->s3_shadow[6][8][1]);
     } else if (imm == 0x4760U) {
@@ -990,7 +1009,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         vphone_hv_update_dbgbvr0(vcpu, gxf);
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AFSR1_EL1, 0ULL);
         gxf->sprr_perm_el0 = gxf->normal_sprr_perm_el0; gxf->sprr_perm_el1 = gxf->normal_sprr_perm_el1;
-        sync_hw_sprr(vcpu, gxf);
+        sync_hw_sprr1(vcpu, gxf, true);
+        sync_hw_sprr0(vcpu, gxf);
+        vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
         uint64_t spsr_gl1 = get_spsr_gl1(vcpu, gxf), sct = 0, al1 = gxf->active_shadow_guest_l1;
         uint64_t rcp = spsr_gl1 & 0xffffffffULL & ~(1ULL << 22);
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, rcp); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
@@ -1372,7 +1393,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 if (is_el0_sprr) {
                     if (v != gxf->normal_sprr_perm_el0) { gxf->normal_sprr_perm_el0 = v; vphone_hv_t_cpu->sprr_gen++; }
                     gxf->sprr_perm_el0 = v;
-                    sync_hw_sprr(vcpu, gxf);
+                    sync_hw_sprr0(vcpu, gxf);
+                    vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
                 } else {
                     *s3_reg_slot(gxf, op1, crm, op2) = v;
                     if (op1 == 6U && crm == 3U && op2 == 0U) {

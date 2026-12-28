@@ -56,7 +56,10 @@ static vphone_hv_ap_cpu_t *fresh_cpu(uint32_t id) {
     return cpu;
 }
 
+static uint32_t g_exits;
+
 static void hvc(uint32_t imm, uint64_t pc) {
+    g_exits++;
     g_regs[HV_REG_PC] = pc;
     assert(vphone_hv_handle_hvc(&g_vctx, k_vcpu, imm, pc));
 }
@@ -162,6 +165,108 @@ hv_return_t hv_gic_set_spi(uint32_t intid, bool level) {
     return HV_SUCCESS;
 }
 
+// MARK: - SPTM's code
+
+static uint64_t sys(hv_sys_reg_t reg) { return g_sys_regs[(uint16_t)reg]; }
+
+/* An SPTM of a few functions. The real ones look the same in cloudOS 26.4 and 27.2. */
+static const uint64_t k_sptm = VPHONE_DRAM_BASE + 0x10000ULL, k_sptm_size = 0x8000ULL;
+static const uint64_t k_sprr0_const = 0x2010002030100000ULL, k_sprr1_const = 0x2020a52a302abae6ULL;
+enum { SET_SPRR0 = 0x100, SET_SPRR1 = 0x120, GET_SPRR0 = 0x140, GET_SPRR1 = 0x150, SET_SPRR0_X0 = 0x160,
+       SET_SPRR1_KERNEL = 0x180, SET_SPRR1_X0 = 0x1a0, INLINE_SPRR0 = 0x1c0, INLINE_SPRR1 = 0x1e0 };
+
+static uint32_t sptm_word(uint32_t off) {
+    uint32_t w = 0U;
+    memcpy(&w, vphone_hv_g_ram + (k_sptm - vphone_hv_g_dram_base) + off, sizeof(w));
+    return w;
+}
+
+static void load_sptm(void) {
+    static const uint32_t set_sprr0[] = {0xd503245fU, 0xd2a60208U, 0xf2c00408U, 0xf2e40208U, 0xd51ef1a8U, 0xd65f03c0U};
+    static const uint32_t set_sprr1[] = {0xd503245fU, 0xd2975cc8U, 0xf2a60548U, 0xf2d4a548U, 0xf2e40408U, 0xd51ef1c8U, 0xd65f03c0U};
+    static const uint32_t get_sprr0[] = {0xd503245fU, 0xd53ef1a0U, 0xd65f03c0U};
+    static const uint32_t get_sprr1[] = {0xd503245fU, 0xd53ef1c0U, 0xd65f03c0U};
+    static const uint32_t set_sprr0_x0[] = {0xd503245fU, 0xd51ef1a0U, 0xd65f03c0U};
+    static const uint32_t set_sprr1_kernel[] = {0xd503245fU, 0xd2801808U, 0xf2a78208U, 0xf2c40608U, 0xf2e40208U, 0xd51ef1c8U, 0xd65f03c0U};
+    static const uint32_t set_sprr1_x0[] = {0xd503245fU, 0xd51ef1c0U, 0xd65f03c0U};
+    /* In the middle of other code, where X16 and X17 can be in use. */
+    static const uint32_t inline_sprr0[] = {0xf9400149U, 0xd51ef1a9U, 0xd65f03c0U};
+    static const uint32_t inline_sprr1[] = {0xd503245fU, 0xd2800008U, 0xd51ef1c8U, 0xd503201fU, 0xd65f03c0U};
+    uint8_t *text = vphone_hv_g_ram + (k_sptm - vphone_hv_g_dram_base);
+    memset(text, 0, (size_t)k_sptm_size);
+    memcpy(text + SET_SPRR0, set_sprr0, sizeof(set_sprr0));
+    memcpy(text + SET_SPRR1, set_sprr1, sizeof(set_sprr1));
+    memcpy(text + GET_SPRR0, get_sprr0, sizeof(get_sprr0));
+    memcpy(text + GET_SPRR1, get_sprr1, sizeof(get_sprr1));
+    memcpy(text + SET_SPRR0_X0, set_sprr0_x0, sizeof(set_sprr0_x0));
+    memcpy(text + SET_SPRR1_KERNEL, set_sprr1_kernel, sizeof(set_sprr1_kernel));
+    memcpy(text + SET_SPRR1_X0, set_sprr1_x0, sizeof(set_sprr1_x0));
+    memcpy(text + INLINE_SPRR0, inline_sprr0, sizeof(inline_sprr0));
+    memcpy(text + INLINE_SPRR1, inline_sprr1, sizeof(inline_sprr1));
+    vphone_hv_g_s3_desc_cnt = 0U;
+    vphone_hv_patch_loaded_images(&g_vctx, VPHONE_DRAM_BASE + vphone_hv_g_dram_size, 0ULL, ~0ULL, k_sptm, k_sptm_size,
+                                  ~0ULL, 0ULL, ~0ULL, 0ULL, ~0ULL, 0ULL, ~0ULL, 0ULL, 0xfffffe0007000000ULL);
+    assert(g_vctx.sptm_fast_state_pa != 0ULL);
+    vphone_hv_g_active_vctx = &g_vctx;
+    vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, &vphone_hv_t_cpu->gxf);
+}
+
+/* Runs a function of SPTM instruction by instruction, with the vCPU's fake registers, until it returns. Knows only what the
+ * functions and the VMM's stubs consist of. None of that may set the flags. */
+static void run_sptm(uint32_t function) {
+    static const uint64_t k_return = 0xfffffe0007003000ULL;
+    uint64_t *x = &g_regs[HV_REG_X0], pc = k_sptm + function, before[31];
+    g_regs[HV_REG_LR] = k_return;
+    memcpy(before, x, sizeof(before));
+    for (uint32_t steps = 0; pc != k_return; steps++) {
+        assert(steps < 64U && pc >= k_sptm && pc < k_sptm + k_sptm_size);
+        uint32_t w = sptm_word((uint32_t)(pc - k_sptm)), rd = w & 31U, rn = (w >> 5) & 31U, rm = (w >> 16) & 31U;
+        uint32_t hw = ((w >> 21) & 3U) * 16U;
+        uint64_t imm16 = (w >> 5) & 0xffffU, next = pc + 4U;
+        hv_sys_reg_t reg = (hv_sys_reg_t)(0x8000U | ((w >> 5) & 0x7fffU));
+        if (w == 0xd503245fU) { /* bti c */
+        } else if (w == 0xd65f03c0U) next = x[30];
+        else if ((w & 0xff800000U) == 0xd2800000U) x[rd] = imm16 << hw;
+        else if ((w & 0xff800000U) == 0xf2800000U) x[rd] = (x[rd] & ~(0xffffULL << hw)) | imm16 << hw;
+        else if ((w & 0xfff00000U) == 0xd5300000U) x[rd] = reg == HV_SYS_REG_MPIDR_EL1 ? 0x80000000ULL | vphone_hv_t_cpu->cpu_id : sys(reg);
+        else if ((w & 0xfff00000U) == 0xd5100000U) g_sys_regs[(uint16_t)reg] = x[rd];
+        else if ((w & 0xfffffc00U) == 0x92401400U) x[rd] = x[rn] & 0x3fULL;
+        else if ((w & 0x9f000000U) == 0x10000000U)
+            x[rd] = pc + (uint64_t)(((int64_t)((uint64_t)w << 40) >> 45) * 4 + (int64_t)((w >> 29) & 3U));
+        else if ((w & 0xffe00000U) == 0x8b000000U) x[rd] = x[rn] + (x[rm] << ((w >> 10) & 63U));
+        else if ((w & 0xffe0fc00U) == 0xca000000U) x[rd] = x[rn] ^ x[rm];
+        else if ((w & 0xffe0fc00U) == 0xaa000000U) x[rd] = x[rn] | x[rm];
+        else if ((w & 0xffc00000U) == 0xf9400000U || (w & 0xffc00000U) == 0xa9400000U) {
+            bool pair = (w >> 29) == 5U;
+            uint64_t at = x[rn] + (pair ? (w >> 15) & 0x7fU : (w >> 10) & 0xfffU) * 8ULL, v[2] = {0};
+            assert(vphone_hv_valid_dram(at, sizeof(v)));
+            memcpy(v, vphone_hv_g_ram + (at - vphone_hv_g_dram_base), sizeof(v));
+            x[rd] = v[0];
+            if (pair) x[(w >> 10) & 31U] = v[1];
+        } else if ((w & 0xff000000U) == 0xb5000000U) {
+            if (x[rd] != 0ULL) next = pc + (uint64_t)(((int64_t)((uint64_t)w << 40) >> 45) * 4);
+        } else if ((w & 0xff000000U) == 0x36000000U) {
+            if (!((x[rd] >> ((w >> 19) & 31U)) & 1ULL)) next = pc + (uint64_t)(((int64_t)((uint64_t)w << 45) >> 50) * 4);
+        } else if ((w & 0xfc000000U) == 0x14000000U) next = pc + (uint64_t)(((int64_t)((uint64_t)w << 38) >> 38) * 4);
+        else if ((w & 0xffe0001fU) == 0xd4000002U) {
+            hvc((uint32_t)imm16, next);
+            assert(g_regs[HV_REG_PC] == next);
+        } else {
+            fprintf(stderr, "unknown instruction %08x at +0x%llx\n", w, (unsigned long long)(pc - k_sptm));
+            abort();
+        }
+        pc = next;
+    }
+    /* X0 to X2 carry results or are the scratch of older stubs, X8 is the functions' own, X16 and X17 belong to nobody. */
+    for (uint32_t r = 3; r < 31U; r++) assert(r == 8U || r == 16U || r == 17U || x[r] == before[r]);
+}
+
+static uint32_t exits_of(uint32_t function) {
+    uint32_t before = g_exits;
+    run_sptm(function);
+    return g_exits - before;
+}
+
 // MARK: - Registers
 
 /* Which registers the start-up probe finds usable. M1 to M6 as in the table of
@@ -175,12 +280,12 @@ typedef struct {
 static const silicon_t k_silicon[] = {
     {.name = "M1, M2", .dbg45 = true, .amair = true, .reads = 14U, .writes = 14U},
     {.name = "M2 with SCXTNUM_EL0", .dbg45 = true, .amair = true, .scxtnum0 = true, .reads = 16U, .writes = 14U},
-    {.name = "M3", .dbg45 = true, .amair = true, .afsr1 = true, .reads = 14U, .writes = 14U},
-    {.name = "M4, M5", .dbg45 = true, .amair = true, .afsr1 = true, .scxtnum0 = true, .scxtnum1 = true, .reads = 16U, .writes = 14U},
-    {.name = "M6", .dbg45 = true, .afsr1 = true, .scxtnum0 = true, .scxtnum1 = true, .reads = 16U, .writes = 14U},
-    {.name = "AFSR0_EL1", .dbg45 = true, .amair = true, .afsr0 = true, .afsr1 = true, .reads = 14U, .writes = 14U},
-    {.name = "MDCCINT_EL1", .dbg45 = true, .amair = true, .mdccint = true, .afsr1 = true, .reads = 14U, .writes = 14U},
-    {.name = "CSV2_2 alone", .csv2_2 = true, .amair = true, .afsr1 = true, .reads = 13U, .writes = 13U},
+    {.name = "M3", .dbg45 = true, .amair = true, .afsr1 = true, .reads = 15U, .writes = 14U},
+    {.name = "M4, M5", .dbg45 = true, .amair = true, .afsr1 = true, .scxtnum0 = true, .scxtnum1 = true, .reads = 17U, .writes = 14U},
+    {.name = "M6", .dbg45 = true, .afsr1 = true, .scxtnum0 = true, .scxtnum1 = true, .reads = 17U, .writes = 14U},
+    {.name = "AFSR0_EL1", .dbg45 = true, .amair = true, .afsr0 = true, .afsr1 = true, .reads = 15U, .writes = 14U},
+    {.name = "MDCCINT_EL1", .dbg45 = true, .amair = true, .mdccint = true, .afsr1 = true, .reads = 15U, .writes = 14U},
+    {.name = "CSV2_2 alone", .csv2_2 = true, .amair = true, .afsr1 = true, .reads = 14U, .writes = 13U},
     {.name = "none", .reads = 11U, .writes = 12U},
 };
 
@@ -221,7 +326,6 @@ static void guest_sets_aspsr(vphone_hv_gxf_state_t *gxf, uint64_t v) {
     else gxf->s3_shadow[6][10][4] = v;
 }
 
-static uint64_t sys(hv_sys_reg_t reg) { return g_sys_regs[(uint16_t)reg]; }
 
 /* SPTM's accesses to the kernel's exception registers: SPSR, ELR, ESR, FAR and VBAR_EL1 in the order of their HVCs. */
 static uint32_t exc_reg_hvc(uint32_t which, bool write) {
@@ -241,7 +345,8 @@ static void check_random_calls(const silicon_t *s) {
     vphone_hv_ap_cpu_t *cpu = fresh_cpu(0U);
     vphone_hv_gxf_state_t *gxf = &cpu->gxf;
     memset(g_sys_regs, 0, sizeof(g_sys_regs));
-    uint64_t sprr0 = 0x2010002030100000ULL, sprr1 = 0x2020a52a302abaf5ULL, sp_gl1 = 0xfffffe0007700000ULL, aspsr = 0ULL;
+    load_sptm();
+    uint64_t sprr0 = k_sprr0_const, sprr1 = 0x2020a52a302abaf5ULL, sp_gl1 = 0xfffffe0007700000ULL, aspsr = 0ULL;
     guest_writes_s3(6U, 1U, 5U, sprr0);
     guest_writes_s3(6U, 1U, 6U, sprr1);
     set_vbar_gl1();
@@ -256,6 +361,7 @@ static void check_random_calls(const silicon_t *s) {
         uint32_t imm = (rnd() & 7ULL) ? 0U : 1U;
         genter(imm, 16ULL);
 
+        uint64_t in_sprr0 = sprr0, in_sprr1 = sprr1; /* until GEXIT */
         assert(g_regs[HV_REG_PC] == gxf->s3_shadow[6][8][1] && g_regs[HV_REG_CPSR] == 0x3c5ULL);
         assert(sys(HV_SYS_REG_SP_EL1) == sp_gl1 && sys(HV_SYS_REG_VBAR_EL1) == k_vbar_gl1);
         assert((sys(HV_SYS_REG_AFSR1_EL1) & 1ULL) == 1ULL);
@@ -266,7 +372,7 @@ static void check_random_calls(const silicon_t *s) {
 
         for (uint32_t step = (uint32_t)(rnd() % 6ULL); step > 0U; step--) {
             uint32_t which = (uint32_t)(rnd() % 5ULL);
-            switch (rnd() % 6ULL) {
+            switch (rnd() % 11ULL) {
             case 0:
                 g_regs[HV_REG_X2] = k[which] = rnd();
                 hvc(exc_reg_hvc(which, true), 0xfffffe0007002004ULL);
@@ -292,13 +398,45 @@ static void check_random_calls(const silicon_t *s) {
                 assert(gxf->in_gl0 == 0 && sys(HV_SYS_REG_CONTEXTIDR_EL1) == 0x56000000ULL);
                 break;
             case 4:
-                sprr0 = rnd();
+                in_sprr0 = sprr0 = rnd();
                 guest_writes_s3(6U, 1U, 5U, sprr0);
-                if (s->scxtnum0) assert(sys(HV_SYS_REG_SCXTNUM_EL0) == sprr0);
                 break;
-            default:
-                guest_writes_s3(6U, 1U, 6U, 0x2020a52a302abae6ULL);
+            case 5: /* SPTM on its way to TXM */
+                in_sprr0 = 0x8004000c8080ULL;
+                guest_writes_s3(6U, 1U, 5U, in_sprr0);
                 break;
+            case 6:
+                in_sprr1 = rnd();
+                guest_writes_s3(6U, 1U, 6U, in_sprr1);
+                break;
+            case 7:
+                in_sprr1 = sprr1 = VPHONE_SPRR1_OF_KERNEL;
+                guest_writes_s3(6U, 1U, 6U, sprr1);
+                break;
+            case 8: {
+                bool same = in_sprr0 == k_sprr0_const && sprr0 == k_sprr0_const;
+                assert(exits_of(SET_SPRR0) == (same ? 0U : 1U));
+                in_sprr0 = sprr0 = k_sprr0_const;
+                break;
+            }
+            case 9:
+                assert(exits_of(SET_SPRR1) == (vphone_hv_amair_backs_sprr1() || vphone_hv_scxt1_backs_sprr1() ? 0U : 1U));
+                in_sprr1 = k_sprr1_const;
+                break;
+            default: /* the rest of an address-space switch */
+                g_regs[HV_REG_X2] = rnd() << 48;
+                hvc(0x4522U, 0xfffffe0007002004ULL);
+                assert(sys(HV_SYS_REG_TTBR0_EL1) == g_regs[HV_REG_X2]);
+                break;
+            }
+            if (s->scxtnum0 || s->csv2_2) assert(sys(HV_SYS_REG_SCXTNUM_EL0) == in_sprr0);
+            run_sptm(GET_SPRR0);
+            assert(g_regs[HV_REG_X0] == in_sprr0);
+            run_sptm(GET_SPRR1);
+            assert(g_regs[HV_REG_X0] == in_sprr1);
+            if (rnd() & 1ULL) { /* The same register by its other name, which exits. The VMM learns the value, so not each time. */
+                vphone_hv_handle_s3_access(gxf, 1U, 1U, 3U, 4U, 15U, 2U, 3U, 0ULL);
+                assert(g_regs[HV_REG_X1] == in_sprr1);
             }
             /* What no exit handler may leave behind for GEXIT to repair. */
             for (uint32_t i = 0; i < 4U; i++) assert(g_sys_regs[(uint16_t)exc[i]] == k[i]);
@@ -313,9 +451,62 @@ static void check_random_calls(const silicon_t *s) {
         for (uint32_t i = 0; i < 5U; i++) assert(g_sys_regs[(uint16_t)exc[i]] == k[i]);
         assert(sys(HV_SYS_REG_AFSR1_EL1) == 0ULL);
         if (s->scxtnum0) assert(sys(HV_SYS_REG_SCXTNUM_EL0) == sprr0);
+        assert(gxf->normal_sprr_perm_el0 == sprr0 && gxf->normal_sprr_perm_el1 == sprr1);
         if (vphone_hv_amair_backs_sprr1()) assert(sys(HV_SYS_REG_AMAIR_EL1) == sprr1);
         if (vphone_hv_scxt1_backs_sprr1()) assert(sys(HV_SYS_REG_SCXTNUM_EL1) == sprr1);
     }
+}
+
+/* SPTM also runs outside GXF while the machine starts. What it sets there is the kernel's as well. */
+static void test_setters_outside_gxf(void) {
+    for (size_t i = 0; i < sizeof(k_silicon) / sizeof(k_silicon[0]); i++) {
+        use_silicon(&k_silicon[i]);
+        vphone_hv_ap_cpu_t *cpu = fresh_cpu(0U);
+        memset(g_sys_regs, 0, sizeof(g_sys_regs));
+        load_sptm();
+        assert(exits_of(SET_SPRR0) == 1U && exits_of(SET_SPRR0) == 0U);
+        assert(exits_of(SET_SPRR1) == 1U);
+        assert(cpu->gxf.normal_sprr_perm_el0 == k_sprr0_const && cpu->gxf.normal_sprr_perm_el1 == k_sprr1_const);
+        run_sptm(GET_SPRR1);
+        assert(g_regs[HV_REG_X0] == k_sprr1_const);
+    }
+}
+
+/* Which setters get a stub, and what the stub for SPRR_PERM_EL0 compares. */
+static void test_setters_that_keep_the_exit(void) {
+    for (size_t i = 0; i < sizeof(k_silicon) / sizeof(k_silicon[0]); i++) {
+        use_silicon(&k_silicon[i]);
+        fresh_cpu(0U);
+        memset(g_sys_regs, 0, sizeof(g_sys_regs));
+        load_sptm();
+        assert((sptm_word(SET_SPRR1_KERNEL + 20U) & 0xffe0001fU) == 0xd4000002U);
+        assert((sptm_word(SET_SPRR1_X0 + 4U) & 0xffe0001fU) == 0xd4000002U);
+        assert((sptm_word(INLINE_SPRR0 + 4U) & 0xffe0001fU) == 0xd4000002U);
+        assert((sptm_word(INLINE_SPRR1 + 8U) & 0xffe0001fU) == 0xd4000002U);
+        genter(0U, 13ULL);
+        static const uint64_t k_values[] = {0x8004000c8080ULL, 0x8004000c8080ULL, 5ULL, 0x8004000c8080ULL, 5ULL, 0x1000000000000005ULL};
+        for (size_t n = 0; n < sizeof(k_values) / sizeof(k_values[0]); n++) {
+            g_regs[HV_REG_X0] = k_values[n];
+            assert(exits_of(SET_SPRR0_X0) == 1U && g_regs[HV_REG_X0] == k_values[n]);
+        }
+        assert(exits_of(SET_SPRR0_X0) == 0U);
+        if (vphone_hv_g_has_scxtnum0) { /* Something else is in the register: the VMM has to put it right. */
+            g_sys_regs[(uint16_t)HV_SYS_REG_SCXTNUM_EL0] = 1ULL;
+            assert(exits_of(SET_SPRR0_X0) == 1U && sys(HV_SYS_REG_SCXTNUM_EL0) == g_regs[HV_REG_X0]);
+        }
+        gexit();
+    }
+}
+
+/* Each CPU has a slot of its own. */
+static void test_setter_on_two_cpus(void) {
+    use_silicon(&k_silicon[0]);
+    fresh_cpu(0U);
+    fresh_cpu(1U);
+    load_sptm();
+    assert(exits_of(SET_SPRR0) == 1U && exits_of(SET_SPRR0) == 0U);
+    vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[0];
+    assert(exits_of(SET_SPRR0) == 1U && exits_of(SET_SPRR0) == 0U);
 }
 
 static void test_registers_across_calls(void) {
@@ -368,9 +559,13 @@ int main(void) {
     test_calls_are_counted_by_kind();
     test_exceptions_are_counted_by_slot();
     test_registers_across_calls();
+    test_setters_outside_gxf();
+    test_setters_that_keep_the_exit();
+    test_setter_on_two_cpus();
     test_register_accesses_of_a_call();
     test_call_without_vectors();
 
+    vphone_hv_g_active_vctx = NULL;
     vphone_hv_g_ram = NULL;
     free(ram);
     printf("GuardedCallTests passed\n");

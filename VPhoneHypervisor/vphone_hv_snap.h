@@ -7,7 +7,14 @@
 #include <stdio.h>
 
 #define VPHONE_SNAP_MAGIC       0x5650534E50303031ULL /* "VPSNP001" */
-#define VPHONE_SNAP_VERSION     11U
+#define VPHONE_SNAP_VERSION     12U
+/* Version 12 has the same layout as 11. The saved guest memory can hold a stub (FAST_SITE_SPRR1_NATIVE) that needs a VMM which
+ * knows it, so an older build must refuse 12. A guest from version 11 has no such stub and runs on as it is. */
+#define VPHONE_SNAP_VERSION_MIN 11U
+
+static inline bool vphone_snap_version_ok(uint32_t version) {
+    return version >= VPHONE_SNAP_VERSION_MIN && version <= VPHONE_SNAP_VERSION;
+}
 
 #define VPHONE_SNAP_SYSREG_COUNT 104U
 #define VPHONE_SNAP_ICCREG_COUNT 9U

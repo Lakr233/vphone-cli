@@ -145,7 +145,7 @@ int vphone_pci_validate_state_file(const char *path) {
     if (!snap) { fclose(f); return -1; }
     bool ok = (fread(snap, 1, sizeof(*snap), f) == sizeof(*snap)) &&
               snap->magic == VPHONE_SNAP_MAGIC &&
-              snap->version == VPHONE_SNAP_VERSION &&
+              vphone_snap_version_ok(snap->version) &&
               snap->num_slots <= MAX_PCI_SLOTS;
     if (ok) {
         uint64_t expected = (uint64_t)sizeof(*snap);
@@ -179,7 +179,7 @@ int vphone_pci_load_state(vphone_pci_bus_t *bus, const char *path) {
         }
     }
     fclose(f);
-    if (!ok || snap->magic != VPHONE_SNAP_MAGIC || snap->version != VPHONE_SNAP_VERSION) {
+    if (!ok || snap->magic != VPHONE_SNAP_MAGIC || !vphone_snap_version_ok(snap->version)) {
         free(sub_buf); free(snap);
         return -1;
     }

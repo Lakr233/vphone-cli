@@ -427,7 +427,7 @@ int vphone_sep_validate_snapshot_file(const char *path) {
     if (!hdr) { fclose(f); return -1; }
     bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
               hdr->magic == VPHONE_SNAP_MAGIC &&
-              hdr->version == VPHONE_SNAP_VERSION &&
+              vphone_snap_version_ok(hdr->version) &&
               hdr->gic_size > 0U;
     uint64_t expected_sz = (uint64_t)sizeof(*hdr) + (uint64_t)hdr->gic_size +
                            (uint64_t)SEP_RAM_SIZE + (uint64_t)SEP_TZ0_SIZE;
@@ -556,7 +556,7 @@ static int sep_do_load_snapshot(sep_child_t *c, hv_vcpu_t v) {
     sep_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
     if (!hdr) { fclose(f); return -1; }
     bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
-              hdr->magic == VPHONE_SNAP_MAGIC && hdr->version == VPHONE_SNAP_VERSION;
+              hdr->magic == VPHONE_SNAP_MAGIC && vphone_snap_version_ok(hdr->version);
     void *gic_buf = NULL;
     if (ok && hdr->gic_size > 0) {
         gic_buf = malloc(hdr->gic_size);

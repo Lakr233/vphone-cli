@@ -490,7 +490,8 @@ static void test_publish_dir_atomic_replace_and_rollback(void) {
 }
 
 static void test_snapshot_version_and_hw_regs_mask(void) {
-    assert(VPHONE_SNAP_VERSION == 11U);
+    assert(VPHONE_SNAP_VERSION == 12U);
+    assert(!vphone_snap_version_ok(10U) && vphone_snap_version_ok(11U) && vphone_snap_version_ok(12U) && !vphone_snap_version_ok(13U));
     bool prev_dbg45 = vphone_hv_g_has_dbg45;
     bool prev_csv2_2 = vphone_hv_g_has_csv2_2;
     bool prev_scxtnum0 = vphone_hv_g_has_scxtnum0;

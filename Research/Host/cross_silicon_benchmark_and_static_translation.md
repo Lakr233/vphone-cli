@@ -41,6 +41,8 @@ Version 10 moves the fast-state slots of 2.9 from 32 to 64 bytes. The stubs that
 
 Version 11 also saves `AFSR1_EL1` (`VPHONE_SNAP_HW_AFSR1 = 1 << 7`). With `hv_gic_create()` active, `AFSR0_EL1` reads as zero and `MDCCINT_EL1` traps, so `ASPSR_GL1` took `AMAIR_EL1` from `SPRR_PERM_EL1` on M3 to M5, `SPRR_PERM_EL1` then took `SCXTNUM_EL1` from `TTBR0_EL1` on M4 and M5, and M6 had no register for it at all. `AFSR1_EL1` keeps 25 bits (`0x01ffffff`) across exits on M3 to M6; it now holds `ASPSR_GL1` and `GXF_STATUS`, which gives the other registers back as in the table above. Its stubs are part of the saved guest memory as well, so older snapshots are refused (#1309).
 
+Version 12 has the layout of version 11. Its guest memory can hold the stub for `SPRR_PERM_EL1` of 2.12, which an older build must not run, so older builds refuse it. A snapshot of version 11 still loads: it has no such stub, and its writes go on to exit.
+
 ### 2.2 Multi-ISA Shadow Static Binary Translator (`vphone_hv_xlat.{h,c}`, `vphone_hv_shadow.c`)
 
 Modeled after Rosetta 2's page-level AOT lowering, the EL0 code-copy shadow pool was expanded from 256 pages (4 MiB) to **2048 pages (32 MiB)** backed by lazy 4 MiB Stage-2 chunks (`hv_vm_map` on demand), with 128-byte-unrolled NEON 16 KiB hashing/deduplication:
@@ -127,6 +129,31 @@ A call into SPTM costs two exits, `GENTER` and `GEXIT`. In each the VMM exchange
 - **`ASPSR_GL1` at `GENTER`: written only when bit 0 was clear**, where the register was just read. With `AFSR1_EL1` it has to be written, because the register is 0 outside GXF. `AFSR1_EL1` was already written only once in each direction.
 
 No guest has run with this yet, and no time was measured: these are counts. On a vCPU that never ran, a read and a write cost the same on an M5 Pro (8 to 10 ns, median of 401 rounds of 2000 calls), so what the comparisons save depends on what a write costs after an exit.
+
+### 2.12 SPRR Writes of an Address-Space Switch (`vphone_hv_boot.c`, `vphone_hv_trap.c`)
+
+When SPTM changes the address space it calls two small functions, one after the other, without looking at the registers first. Each sets a register to a constant (`BTI C; MOVZ/MOVK X8; MSR; RET`), and each write was an exit: `SPRR_PERM_EL0` (`S3_6_c15_c1_5`) to `0x2010002030100000`, and `SPRR_PERM_EL1` (`S3_6_c15_c1_6`) to `0x2020a52a302abae6`. The functions are found by what they do, and their stubs use only `X16` and `X17`, which are free at any function boundary. Both functions were found in the SPTM of cloudOS 26.4 and 27.2, and the stubs had room there.
+
+**`SPRR_PERM_EL0`, all silicon.** The stub returns when the VMM would change nothing: the value equals the current one (`cur_sprr0`), the one outside GXF (`normal_sprr0`) and, where `SCXTNUM_EL0` stands for the register, what is in it now. The last one is needed because EL0 can write `SCXTNUM_EL0` without an exit. Otherwise it executes the original `HVC`.
+
+**`SPRR_PERM_EL1`, where a register stands for it.** A comparison does not help: `GEXIT` puts the kernel's value back, so SPTM's constant is new after every `GENTER`. Inside GXF the value is SPTM's own and has no effect on page permissions, which come from the shadow tables, so the stub writes the register and returns.
+
+| Silicon | What stands for `SPRR_PERM_EL1` | Setter |
+| --- | --- | --- |
+| M1, M2 | the slot `cur_sprr1` | exits as before |
+| M3, M4, M5 | `AMAIR_EL1` | no exit inside GXF |
+| M6 | `SCXTNUM_EL1` | no exit inside GXF |
+
+- The start-up probe uses either register only when a write by EL1 is read back by EL1 and by the VMM, also after an exit.
+- On these Macs nothing reads `cur_sprr1`: getters are rewritten to the register, and stubs that load the slot are not made. The slot may therefore be behind.
+- On M1 and M2 the kernel and SPTM read the slot. It lies in the text segment of SPTM (`__TEXT_EXEC`, read and execute only), so a stub cannot store to it.
+- The VMM no longer trusts `hw_sprr1` for a guest that comes from GXF. `GEXIT` reads the register and writes the kernel's value if it differs. A write by SPTM that exits does the same, and a read that exits takes the value from the register. The other handlers that run inside GXF (`TTBR0_EL1`, `SPRR_PERM_EL0`) leave `SPRR_PERM_EL1` alone.
+- Outside GXF (`AFSR1_EL1` bit 0 clear, while the machine starts) the write exits, because it then changes the kernel's value. The constant `0x201020303c1000c0`, which SPTM sets for the kernel, never gets a stub.
+- An interrupt between the instructions of a stub changes nothing: SPTM keeps its pointer to per-CPU data across the two functions, so it cannot go on on another CPU, and `GEXIT` drops SPTM's `SPRR_PERM_EL1` in either case.
+
+The read at `GEXIT` costs every call one read on M3 to M6, which makes 15 (M3) or 17 (M4 to M6) reads in the table of 2.11. An exit takes about 650 ns (section 3), so the stub pays for itself when more than about one call in 60 changes the address space. `sptm_calls.ops` of `--bench-json` gives that share: operation 13 is `sptm_switch_root`.
+
+`make test-guarded-calls` runs the functions and the stubs instruction by instruction with fake registers, on nine combinations of registers and in random order with other writes, interrupts and TXM. **No guest has run with this yet**, so neither the number of exits saved nor any time is known.
 
 ---
 

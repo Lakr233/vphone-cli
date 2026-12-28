@@ -543,7 +543,7 @@ static bool snap_validate_ap_hdr(const ap_snap_hdr_t *hdr, bool check_hw_regs, c
     size_t osb_len = sizeof(cur_os_build) - 1;
     (void)sysctlbyname("kern.osversion", cur_os_build, &osb_len, NULL, 0);
     if (!(hdr->magic == VPHONE_SNAP_MAGIC &&
-          hdr->version == VPHONE_SNAP_VERSION &&
+          vphone_snap_version_ok(hdr->version) &&
           hdr->hdr_size == (uint32_t)sizeof(*hdr) &&
           hdr->vctx_size == (uint32_t)sizeof(vphone_hv_vmm_ctx_t) &&
           hdr->vcpu_size == (uint32_t)sizeof(vphone_hv_vcpu_arch_snap_t) &&
@@ -725,7 +725,7 @@ bool vphone_hv_snapshot_has_external_ram_flag(const char *snap_dir) {
     if (!hdr) { fclose(f); return false; }
     bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
               hdr->magic == VPHONE_SNAP_MAGIC &&
-              hdr->version == VPHONE_SNAP_VERSION &&
+              vphone_snap_version_ok(hdr->version) &&
               hdr->hdr_size == (uint32_t)sizeof(*hdr) &&
               ((hdr->snap_flags & VPHONE_SNAP_FLAG_EXTERNAL_RAM) != 0U);
     fclose(f);

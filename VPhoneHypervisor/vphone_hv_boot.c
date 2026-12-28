@@ -508,6 +508,42 @@ static inline uint32_t enc_add_imm64(uint32_t rd, uint32_t rn, uint32_t imm12) {
     return 0x91000000U | ((imm12 & 0xfffU) << 10) | ((rn & 31U) << 5) | (rd & 31U);
 }
 
+static inline uint32_t enc_cbnz(uint32_t rt, int64_t rel_insns) {
+    return 0xb5000000U | (((uint32_t)rel_insns & 0x7ffffU) << 5) | (rt & 31U);
+}
+static inline uint32_t enc_tbz(uint32_t rt, uint32_t bit, int64_t rel_insns) {
+    return 0x36000000U | ((bit & 31U) << 19) | (((uint32_t)rel_insns & 0x3fffU) << 5) | (rt & 31U);
+}
+static inline uint32_t enc_eor(uint32_t rd, uint32_t rn, uint32_t rm) {
+    return 0xca000000U | ((rm & 31U) << 16) | ((rn & 31U) << 5) | (rd & 31U);
+}
+static inline uint32_t enc_orr(uint32_t rd, uint32_t rn, uint32_t rm) {
+    return 0xaa000000U | ((rm & 31U) << 16) | ((rn & 31U) << 5) | (rd & 31U);
+}
+static inline uint32_t enc_ldp_u64(uint32_t rt, uint32_t rt2, uint32_t rn, uint32_t byte_off) {
+    return 0xa9400000U | (((byte_off >> 3) & 0x7fU) << 15) | ((rt2 & 31U) << 10) | ((rn & 31U) << 5) | (rt & 31U);
+}
+static inline uint32_t enc_ret(void) {
+    return 0xd65f0000U | (30U << 5);
+}
+
+/* A system register as MRS and MSR name it: bits [19:5] of the instruction. */
+#define SYSREG(op0, op1, crn, crm, op2) \
+    ((((uint32_t)(op0) & 1U) << 19) | ((uint32_t)(op1) << 16) | ((uint32_t)(crn) << 12) | ((uint32_t)(crm) << 8) | ((uint32_t)(op2) << 5))
+#define SYSREG_SPRR_PERM_EL0 SYSREG(3, 6, 15, 1, 5)
+#define SYSREG_SPRR_PERM_EL1 SYSREG(3, 6, 15, 1, 6)
+#define SYSREG_AFSR1_EL1     SYSREG(3, 0, 5, 1, 1)
+#define SYSREG_AMAIR_EL1     SYSREG(3, 0, 10, 3, 0)
+#define SYSREG_SCXTNUM_EL0   SYSREG(3, 3, 13, 0, 7)
+#define SYSREG_SCXTNUM_EL1   SYSREG(3, 0, 13, 0, 7)
+
+static inline uint32_t enc_mrs(uint32_t rt, uint32_t sysreg) {
+    return 0xd5300000U | sysreg | (rt & 31U);
+}
+static inline uint32_t enc_msr(uint32_t sysreg, uint32_t rt) {
+    return 0xd5100000U | sysreg | (rt & 31U);
+}
+
 static bool fast_nopac_enabled(void) {
     const char *ev = getenv("VPHONE_FAST_NOPAC");
     return !ev || strcmp(ev, "0") != 0;
@@ -616,6 +652,35 @@ static int find_dead_scratch_gpr(const uint8_t *buf, size_t sz, size_t off, uint
     return -1;
 }
 
+/* `off` holds MSR <reg>, Xt. Whether that is all a C function does: BTI C; Xt = a constant; MSR; RET, or without the constant
+ * and with Xt = X0. Then nothing but Xt is in use there, and X16 and X17 are free as at any function boundary (AAPCS64). */
+static bool is_setter_leaf(const uint8_t *buf, size_t sz, size_t off, uint32_t rt, bool *known, uint64_t *value) {
+    uint32_t w = 0U, have = 0U;
+    uint64_t v = 0ULL;
+    *known = false;
+    *value = 0ULL;
+    if (off + 8U > sz) return false;
+    memcpy(&w, buf + off + 4U, sizeof(w));
+    if (w != enc_ret()) return false;
+    for (size_t o = off; o >= 4U;) {
+        o -= 4U;
+        memcpy(&w, buf + o, sizeof(w));
+        uint32_t hw = (w >> 21) & 3U;
+        uint16_t imm = (uint16_t)(w >> 5);
+        if (!*known && w == enc_movk_64(rt, imm, hw)) {
+            if (!(have & (1U << hw))) v |= (uint64_t)imm << (hw * 16U);
+            have |= 1U << hw;
+        } else if (!*known && w == enc_movz_64(rt, imm, hw)) {
+            if (!(have & (1U << hw))) v |= (uint64_t)imm << (hw * 16U);
+            *known = true;
+            *value = v;
+        } else {
+            return w == 0xd503245fU /* bti c */ && (*known || (have == 0U && rt == 0U));
+        }
+    }
+    return false;
+}
+
 enum {
     FAST_SITE_MEM_LDR          = 0U,
     FAST_SITE_MSR_ELIDE        = 1U,
@@ -625,6 +690,8 @@ enum {
     FAST_SITE_ASPSR_WR_SCRATCH = 5U,
     FAST_SITE_ASPSR_RD         = 6U,
     FAST_SITE_GXF_STATUS_RD    = 7U,
+    FAST_SITE_SPRR0_ELIDE      = 8U,
+    FAST_SITE_SPRR1_NATIVE     = 9U,
 };
 
 static inline bool is_mov_zero_gpr(uint32_t w, uint32_t rt) {
@@ -643,6 +710,8 @@ static inline size_t sptm_site_stub_words(uint32_t kind) {
     case FAST_SITE_ASPSR_WR_SCRATCH: return 4U;
     case FAST_SITE_ASPSR_RD:         return 3U;
     case FAST_SITE_GXF_STATUS_RD:    return 3U;
+    case FAST_SITE_SPRR0_ELIDE:      return 15U;
+    case FAST_SITE_SPRR1_NATIVE:     return 6U;
     default:                         return 0U;
     }
 }
@@ -782,6 +851,26 @@ static void patch_images_in_buffers(
                         continue;
                     }
                 }
+            }
+
+            /* SPTM sets both SPRR registers to constants each time it changes the address space. X16 and X17 are the scratch. */
+            bool known = false;
+            uint64_t value = 0ULL;
+            if (rt < 16U && key == enc_msr(SYSREG_SPRR_PERM_EL0, 0U) &&
+                is_setter_leaf(srx, (size_t)sptm_rx_sz, o, rt, &known, &value)) {
+                sptm_sites[sptm_site_cnt++] = (fast_mrs_site_t){
+                    .off = o, .rt = rt, .scratch = 16U, .field_off = 0x00U, .kind = FAST_SITE_SPRR0_ELIDE
+                };
+                continue;
+            }
+            /* Without a register behind SPRR_PERM_EL1, SPTM reads it from the slot, which only the VMM can write. */
+            if (rt < 16U && !want_sprr1 && key == enc_msr(SYSREG_SPRR_PERM_EL1, 0U) &&
+                is_setter_leaf(srx, (size_t)sptm_rx_sz, o, rt, &known, &value) &&
+                known && value != VPHONE_SPRR1_OF_KERNEL) {
+                sptm_sites[sptm_site_cnt++] = (fast_mrs_site_t){
+                    .off = o, .rt = rt, .scratch = 16U, .field_off = 0U, .kind = FAST_SITE_SPRR1_NATIVE
+                };
+                continue;
             }
 
             if (want_afsr1_aspsr && rt < 31U) {
@@ -1171,6 +1260,65 @@ static void patch_images_in_buffers(
                     need_fast_tbl = true;
                     continue;
                 }
+                if (s->kind == FAST_SITE_SPRR0_ELIDE) {
+                    /* Returns when the VMM would change nothing: the value is the current one and the one outside GXF, and the
+                     * register that EL0 can write has it too. Keeps Xt and NZCV. */
+                    const bool live = vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0;
+                    uint32_t orig_hvc = 0U, stub[15], n = 0U;
+                    memcpy(&orig_hvc, srx + s->off, 4);
+                    if ((orig_hvc & 0xffe0001fU) != 0xd4000002U) continue;
+                    int64_t rel_to_stub = ((int64_t)cur - (int64_t)s->off) / 4;
+                    int64_t adr_delta   = (int64_t)tbl_off - (int64_t)(cur + 8U);
+                    if (rel_to_stub < -(1LL << 25) || rel_to_stub >= (1LL << 25) ||
+                        adr_delta   < -(1LL << 20) || adr_delta   >= (1LL << 20)) continue;
+                    stub[n++] = enc_mrs_mpidr(16U);
+                    stub[n++] = enc_and_imm_0x3f(16U, 16U);
+                    stub[n++] = enc_adr(17U, adr_delta);
+                    stub[n++] = enc_add_lsl(17U, 17U, 16U, 6U);
+                    stub[n++] = enc_ldp_u64(16U, 17U, 17U, s->field_off); /* cur_sprr0, normal_sprr0 */
+                    stub[n++] = enc_eor(16U, 16U, s->rt);
+                    stub[n++] = enc_eor(17U, 17U, s->rt);
+                    stub[n++] = enc_orr(16U, 16U, 17U);
+                    if (live) {
+                        stub[n++] = enc_mrs(17U, SYSREG_SCXTNUM_EL0);
+                        stub[n++] = enc_eor(17U, 17U, s->rt);
+                        stub[n++] = enc_orr(16U, 16U, 17U);
+                    }
+                    stub[n++] = enc_cbnz(16U, 2);
+                    stub[n++] = enc_ret();
+                    stub[n++] = orig_hvc;
+                    stub[n++] = enc_ret();
+                    uint32_t br = enc_b(rel_to_stub);
+                    memcpy(srx + cur, stub, (size_t)n * 4U);
+                    memcpy(srx + s->off, &br, 4);
+                    cur += (size_t)n * 4U;
+                    any_used = true;
+                    need_fast_tbl = true;
+                    continue;
+                }
+                if (s->kind == FAST_SITE_SPRR1_NATIVE) {
+                    /* Inside GXF the value is SPTM's own until GEXIT, so the register that stands for SPRR_PERM_EL1 is all there
+                     * is to change. GEXIT reads that register instead of trusting hw_sprr1. */
+                    uint32_t orig_hvc = 0U;
+                    memcpy(&orig_hvc, srx + s->off, 4);
+                    if ((orig_hvc & 0xffe0001fU) != 0xd4000002U) continue;
+                    int64_t rel_to_stub = ((int64_t)cur - (int64_t)s->off) / 4;
+                    if (rel_to_stub < -(1LL << 25) || rel_to_stub >= (1LL << 25)) continue;
+                    uint32_t stub[6] = {
+                        enc_mrs(16U, SYSREG_AFSR1_EL1), /* bit 0: GXF_STATUS */
+                        enc_tbz(16U, 0U, 3),
+                        enc_msr(vphone_hv_amair_backs_sprr1() ? SYSREG_AMAIR_EL1 : SYSREG_SCXTNUM_EL1, s->rt),
+                        enc_ret(),
+                        orig_hvc,
+                        enc_ret(),
+                    };
+                    uint32_t br = enc_b(rel_to_stub);
+                    memcpy(srx + cur, stub, sizeof(stub));
+                    memcpy(srx + s->off, &br, 4);
+                    cur += sizeof(stub);
+                    any_used = true;
+                    continue;
+                }
                 if (s->kind == FAST_SITE_SCTLR_LEAF) {
                     int64_t rel_to_stub = ((int64_t)cur - (int64_t)s->off) / 4;
                     int64_t adr_delta   = (int64_t)tbl_off - (int64_t)(cur + 8U);
@@ -1493,7 +1641,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   8U
+#define VPHONE_AOT_ABI_VER   9U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 

@@ -96,6 +96,9 @@ typedef struct {
     uint64_t pad;           /* +0x38..0x3f: 64B cacheline stride (lsl #6) */
 } vphone_hv_fast_vcpu_t;
 
+/* The one value of SPRR_PERM_EL1 that SPTM sets for the guest's kernel and not for itself. */
+#define VPHONE_SPRR1_OF_KERNEL 0x201020303c1000c0ULL
+
 #define VPHONE_FAST_STATE_SZ ((size_t)VPHONE_MAX_AP_CPUS * sizeof(vphone_hv_fast_vcpu_t))
 
 typedef struct {

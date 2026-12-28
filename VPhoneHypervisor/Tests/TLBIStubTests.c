@@ -330,6 +330,16 @@ static void check_load(uint64_t app_pc, bool in_stub, uint8_t flag) {
     assert(vphone_snap_remove_tree(parent) == 0);
 }
 
+static void set_saved_version(uint32_t version) {
+    char path[128];
+    snprintf(path, sizeof(path), "%s/ap.bin", g_snap_dir);
+    int fd = open(path, O_RDWR);
+    uint32_t was = 0U;
+    assert(fd >= 0 && pread(fd, &was, sizeof(was), 8) == (ssize_t)sizeof(was) && was == VPHONE_SNAP_VERSION); /* after the magic */
+    assert(pwrite(fd, &version, sizeof(version), 8) == (ssize_t)sizeof(version));
+    close(fd);
+}
+
 static const hv_sys_reg_t k_kernel_regs[4] = {HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
 
 /* SPTM runs and has written the kernel's exception registers. Older builds kept that in el1_saved alone. */
@@ -349,6 +359,7 @@ static void test_loaded_snapshot_has_what_sptm_wrote(void) {
     char parent[] = "/tmp/vphone-tlbi-stub-XXXXXX";
     assert(mkdtemp(parent) != NULL);
     save_guest(parent, guest_is_saved_in_gxf);
+    set_saved_version(11U);
     vphone_hv_vmm_ctx_t vctx = {0};
     assert(vphone_hv_snapshot_load_ap_meta(g_snap_dir, &vctx) == 0);
     vphone_hv_ap_cpu_t *cpu = fresh_cpu(0U);
