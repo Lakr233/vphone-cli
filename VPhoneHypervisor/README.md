@@ -87,7 +87,7 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 
 ## Local disk
 
-A plain path given to `--disk` is read and written through the host's page cache. One worker thread takes requests from the virtqueue and runs them itself, and polls for 20 µs after I/O, so a guest with one request outstanding is never handed to another thread. When requests take longer than 40 µs, reads from the SSD in practice, up to 7 helpers start other requests beside it, and each request is completed when it is done. Reads of cached data stay on the worker. Helpers are created when first needed and sleep when idle.
+A plain path given to `--disk` is read and written through the host's page cache. One worker thread takes requests from the virtqueue and runs them itself, and polls for 20 µs after I/O, so a guest with one request outstanding is never handed to another thread. When requests take longer than 40 µs, reads from the SSD in practice, up to 3 helpers start other requests beside it, and each request is completed when it is done. Reads of cached data stay on the worker. Helpers are created when first needed and sleep when idle.
 
 What may run side by side:
 

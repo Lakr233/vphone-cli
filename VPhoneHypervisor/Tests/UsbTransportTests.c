@@ -16,8 +16,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Stub for vphone_hv_pci_vq.c standalone ASan+UBSan link without blkio backend. */
+/* Stubs for vphone_hv_pci_vq.c standalone ASan+UBSan link without the disk backends. */
 void vphone_pci_int_blkio_on_reset_locked(vphone_pci_dev_t *dev) {
+    (void)dev;
+}
+
+void vphone_pci_int_blk_on_reset_locked(vphone_pci_dev_t *dev) {
     (void)dev;
 }
 

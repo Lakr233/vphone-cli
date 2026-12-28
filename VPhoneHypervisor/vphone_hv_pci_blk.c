@@ -321,7 +321,7 @@ static void blk_exec_chain(
  * the vCPU skip the lock when it rings the doorbell. */
 
 #define BLK_QUEUE_MAX   32U  /* Requests taken from the virtqueue and not yet completed */
-#define BLK_HELPERS     7U
+#define BLK_HELPERS     3U   /* An iPadOS guest starts as fast with 1 to 3 as with 7 */
 #define BLK_POLL_US     20ULL
 #define BLK_SLOW_US     40ULL /* A handover to a sleeping thread costs 5 to 10 us */
 #define BLK_SLOW_STEP   8U    /* Two slow requests among eight fast ones bring the helpers in ... */
