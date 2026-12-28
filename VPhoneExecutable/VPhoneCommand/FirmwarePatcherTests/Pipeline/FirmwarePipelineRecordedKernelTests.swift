@@ -72,12 +72,22 @@ struct FirmwarePipelineRecordedKernelTests {
     }
 
     /// It has names this release dropped, and lacks new ones of the guest half.
-    @Test(arguments: [(iOS27, "27.3.1", "27.2"), (iOS26, "26.7", "26.7"), (iOS26.union([FirmwarePatchSetCatalog.paravirtTask3Patch]), "26.6.2", "26.4")])
+    /// cloudOS 27.2 implements Task3 natively (0 bytes written), so an authentic 3.4.4
+    /// recorded plan without Task3 still preserves the `cfw update-kernel` fallback.
+    @Test(arguments: [(iOS27, "27.3.1", "27.2"), (iOS26.union([FirmwarePatchSetCatalog.paravirtTask3Patch]), "26.6.2", "26.4")])
     func `a plan of 3.4.4 with the same selection is no change`(enabled: Set<String>, iOS: String, cloudOS: String) throws {
         let plan = try Self.plan(enabled, iOS: iOS, cloudOS: cloudOS)
         let pipeline = Self.pipeline()
         #expect(try pipeline.kernelPatchesSwitched(since: plan) == [])
         #expect(pipeline.resolvedPlan?.enabled != plan.selectedPatches)
+    }
+
+    @Test(arguments: [(iOS26, "26.6.2", "26.5"), (iOS26, "26.6.2", "26.6"), (iOS26, "26.7", "26.7")])
+    func `a pre-Task3-widening plan on cloudOS 26.5+ reports Task3 switched on`(enabled: Set<String>, iOS: String, cloudOS: String) throws {
+        let oldPlan = try Self.plan(enabled, iOS: iOS, cloudOS: cloudOS)
+        #expect(try Self.pipeline().kernelPatchesSwitched(since: oldPlan) == [FirmwarePatchSetCatalog.paravirtTask3Patch])
+        let updatedPlan = try Self.plan(enabled.union([FirmwarePatchSetCatalog.paravirtTask3Patch]), iOS: iOS, cloudOS: cloudOS)
+        #expect(try Self.pipeline().kernelPatchesSwitched(since: updatedPlan) == [])
     }
 
     @Test func `a patch switched off since is a change`() throws {

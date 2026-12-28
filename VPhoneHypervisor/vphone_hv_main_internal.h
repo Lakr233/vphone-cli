@@ -441,3 +441,4 @@ size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt);
 void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt);
 size_t vphone_hv_mmio_save_aes(void *dst, size_t cap);
 void vphone_hv_mmio_load_aes(const void *src, size_t len);
+void vphone_hv_set_process_activity(bool active);

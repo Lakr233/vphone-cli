@@ -810,8 +810,9 @@ struct FirmwarePatchSetCatalogTests {
             blocked: Set(FirmwarePatchSetCatalog.currentIdentifiers(["kernel-exp-paravirt_gpu_task3"])),
         )
         #expect(!blocked.isEnabled(patch))
-        // The kernel anchors exist only in cloudOS 26.4; earlier kernels must
-        // not select a patch whose discovery would abort the kernel install.
+        // cloudOS 26.1–26.3 request binary version 238 (< 245) and lack the
+        // 26.4+ task-initializer anchors; cloudOS 26.4+ enable Task3 (patched
+        // on 26.4–26.x, recognized in place on 27.2+).
         for (iOS, cloudOS) in [("18.6.2", "26.1"), ("26.2", "26.2"), ("26.3.1", "26.3")] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,
@@ -819,6 +820,14 @@ struct FirmwarePatchSetCatalogTests {
                 iOSBase: VPhoneVersion(iOS), cloudOS: VPhoneVersion(cloudOS),
             )
             #expect(!plan.isEnabled(patch))
+        }
+        for (iOS, cloudOS) in [("26.6.2", "26.5"), ("26.6.2", "26.6"), ("27.2", "27.2")] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: FirmwarePatchSetCatalog.standardPreset,
+                patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion(iOS), cloudOS: VPhoneVersion(cloudOS),
+            )
+            #expect(plan.isEnabled(patch))
         }
         for preset in [FirmwarePatchSetCatalog.tvOSPreset, FirmwarePatchSetCatalog.tvOS4KPreset, FirmwarePatchSetCatalog.homePodMiniPreset] {
             let plan = try VPhonePatchPlan.resolve(

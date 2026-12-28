@@ -32,9 +32,9 @@ static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_
     if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
         return vphone_pl011_read(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE);
     }
-    if (vphone_hv_g_pg && vphone_pg_handles_ipa(ipa)) {
-        vphone_hv_pg_lock();
-        uint64_t r = vphone_pg_mmio_read(vphone_hv_g_pg, ipa, sz);
+    if (vphone_pg_handles_ipa(ipa)) {
+        vphone_hv_pg_rdlock();
+        uint64_t r = vphone_hv_g_pg ? vphone_pg_mmio_read(vphone_hv_g_pg, ipa, sz) : 0ULL;
         vphone_hv_pg_unlock();
         return r;
     }
@@ -104,9 +104,9 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
         }
         return;
     }
-    if (vphone_hv_g_pg && vphone_pg_handles_ipa(ipa)) {
-        vphone_hv_pg_lock();
-        vphone_pg_mmio_write(vphone_hv_g_pg, ipa, sz, val);
+    if (vphone_pg_handles_ipa(ipa)) {
+        vphone_hv_pg_rdlock();
+        if (vphone_hv_g_pg) vphone_pg_mmio_write(vphone_hv_g_pg, ipa, sz, val);
         vphone_hv_pg_unlock();
         return;
     }

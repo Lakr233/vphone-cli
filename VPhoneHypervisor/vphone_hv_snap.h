@@ -184,7 +184,8 @@ void vphone_pg_apply_ui_state(struct vphone_pg_bridge *pg, void *metal_layer,
                               void *mode_cb, bool ui_visible,
                               void *frame_cb, void *frame_cb_ctx);
 void *vphone_hv_copy_current_iosurface_host_device(void);
-void vphone_hv_pg_lock(void);
+void vphone_hv_pg_rdlock(void);
+void vphone_hv_pg_wrlock(void);
 void vphone_hv_pg_unlock(void);
 struct vphone_pg_bridge *vphone_pg_create_restore(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,

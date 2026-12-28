@@ -639,8 +639,12 @@ void vphone_hv_teardown_engine(bool print_stats) {
         vphone_pci_power_destroy(vphone_hv_g_power);
         vphone_hv_g_power = NULL;
     }
-    if (vphone_hv_g_pg) {
-        vphone_pg_destroy(vphone_hv_g_pg); vphone_hv_g_pg = NULL;
+    vphone_hv_pg_wrlock();
+    vphone_pg_bridge_t *pg_to_destroy = vphone_hv_g_pg;
+    vphone_hv_g_pg = NULL;
+    vphone_hv_pg_unlock();
+    if (pg_to_destroy) {
+        vphone_pg_destroy(pg_to_destroy);
     }
     if (vphone_hv_g_sep) {
         vphone_sep_get_stats(vphone_hv_g_sep,&sep_r,&sep_w,&sep_isv0,&sep_msgs,&sep_tz0,&sep_pc);

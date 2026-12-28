@@ -5,8 +5,17 @@ import VPhonePatchKit
 
 @Suite("Paravirtual GPU Task3")
 struct KernelParavirtTask3Tests {
-    // The raw vphone600 research kernel is operator supplied, never redistributed.
+    // Raw Mach-O or IM4P-wrapped vphone600/mixed kernelcache, operator supplied, never redistributed.
     static var fixture: String? { ProcessInfo.processInfo.environment["VPHONE_TASK3_KERNEL"] }
+    static var nativeFixture: String? { ProcessInfo.processInfo.environment["VPHONE_TASK3_NATIVE_KERNEL"] }
+
+    private func loadKernelPayload(at path: String) throws -> Data {
+        let url = URL(fileURLWithPath: path)
+        if let loaded = try? IM4PHandler.load(contentsOf: url) {
+            return loaded.payload
+        }
+        return try Data(contentsOf: url)
+    }
 
     private func prepared(_ data: Data) -> KernelCustomFirmwarePatcher {
         let patcher = KernelCustomFirmwarePatcher(data: data)
@@ -17,7 +26,7 @@ struct KernelParavirtTask3Tests {
 
     @Test(.enabled(if: fixture != nil))
     func `discovers the complete patch in the supplied kernel`() throws {
-        let data = try Data(contentsOf: URL(fileURLWithPath: #require(Self.fixture)))
+        let data = try loadKernelPayload(at: #require(Self.fixture))
         let patcher = prepared(data)
         #expect(patcher.patchParavirtTask3Version())
         #expect(patcher.patches.count == 5)
@@ -41,8 +50,19 @@ struct KernelParavirtTask3Tests {
         }
 
         let second = prepared(patcher.patchedData)
-        #expect(!second.patchParavirtTask3Version())
+        #expect(second.patchParavirtTask3Version())
         #expect(second.patches.isEmpty)
+        #expect(second.patchesInPlace.contains(prefix))
+    }
+
+    @Test(.enabled(if: nativeFixture != nil))
+    func `recognizes native Task3 in a cloudOS 27.2+ kernel without writing bytes`() throws {
+        let data = try loadKernelPayload(at: #require(Self.nativeFixture))
+        let patcher = prepared(data)
+        #expect(patcher.patchParavirtTask3Version())
+        #expect(patcher.patches.isEmpty)
+        #expect(patcher.patchesInPlace.contains(FirmwarePatchSetCatalog.paravirtTask3Patch))
+        #expect(patcher.patchedData == data)
     }
 
     /// Run the feature-version clamp from the branch that replaced the
@@ -171,7 +191,7 @@ struct KernelParavirtTask3Tests {
         "(%u): failed to get the cdhash\n",
     ])
     func `missing identity anchor leaves every Task3 site unchanged`(text: String) throws {
-        var data = try Data(contentsOf: URL(fileURLWithPath: #require(Self.fixture)))
+        var data = try loadKernelPayload(at: #require(Self.fixture))
         let anchor = Data(text.utf8)
         let range = try #require(data.range(of: anchor))
         data[range.lowerBound] = 0

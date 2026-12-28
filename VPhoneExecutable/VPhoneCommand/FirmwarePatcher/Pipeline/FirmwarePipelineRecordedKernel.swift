@@ -16,8 +16,9 @@ public extension FirmwarePipeline {
     /// Only the kernel's: no other patch changes the kernelcache, and releases rename and
     /// add those of the guest. What an external set changed is not known here.
     func kernelPatchesSwitched(since recorded: VPhoneVirtualMachinePatchPlan) throws -> Set<String> {
+        let cloudOS = VPhoneVersion(recorded.cloudOSVersion)
         let plan = try resolveKernelPlan(
-            iOSBase: VPhoneVersion(recorded.iOSBaseVersion), cloudOS: VPhoneVersion(recorded.cloudOSVersion),
+            iOSBase: VPhoneVersion(recorded.iOSBaseVersion), cloudOS: cloudOS,
         )
         guard let plan else {
             throw PatcherError.invalidFormat("this VM has no patch preset to compare its recorded plan with")
@@ -25,8 +26,14 @@ public extension FirmwarePipeline {
         // Of every set: the preset now may no longer have the one a recorded patch is in.
         let kernel = FirmwarePatchSetCatalog.allDeclarations.filter { $0.target == .firmware(.kernelcache) }.map(\.identifier)
         let sets = Set(FirmwarePatchSetCatalog.bundled.map(\.identifier)).union(plan.patchSets.map(\.identifier))
-        return plan.enabled.symmetricDifference(recorded.selectedPatches).intersection(kernel)
+        var switched = plan.enabled.symmetricDifference(recorded.selectedPatches).intersection(kernel)
             .union(Set(recorded.patchSets).subtracting(sets))
+        // cloudOS 27.2+ kernels implement Task3 natively (0 bytes written), so an
+        // older recorded plan without it already holds the identical kernel bytes.
+        if let cloudOS, cloudOS >= VPhoneVersion(major: 27, minor: 2) {
+            switched.remove(FirmwarePatchSetCatalog.paravirtTask3Patch)
+        }
+        return switched
     }
 
     /// Whether `fw patch` wrote `kernelcache`, the file at `path` of the restore tree

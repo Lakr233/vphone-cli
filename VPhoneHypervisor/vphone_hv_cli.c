@@ -247,9 +247,11 @@ int vphone_hv_cli_main(int argc, char **argv) {
 
     pthread_t wd_th; pthread_create(&wd_th, NULL, watchdog, NULL);
     cpu0_worker_arg_t c0 = { .vctx = &vctx, .entry_pa = sptm_entry_pa, .ba_pa = ba_pa, .stop_ui = run_gui, .rc = 0 };
+    vphone_hv_set_process_activity(true);
     if (run_gui) {
         pthread_t c0_th;
         if (pthread_create(&c0_th, NULL, cpu0_worker, &c0) != 0) {
+            vphone_hv_set_process_activity(false);
             atomic_store(&vphone_hv_g_clean_exit, 1); atomic_store(&vphone_hv_g_wd_fired, 1);
             pthread_join(wd_th, NULL);
             vphone_hv_teardown_engine(false);
@@ -264,6 +266,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         atomic_store(&vphone_hv_g_clean_exit, 1); atomic_store(&vphone_hv_g_wd_fired, 1);
         vphone_hv_vcpu_wake_waiters();
     }
+    vphone_hv_set_process_activity(false);
     pthread_join(wd_th, NULL);
     vphone_hv_teardown_engine(true);
     if (c0.rc == 0 && vphone_hv_last_disk_error() != 0) return 3; /* Acknowledged writes were lost */

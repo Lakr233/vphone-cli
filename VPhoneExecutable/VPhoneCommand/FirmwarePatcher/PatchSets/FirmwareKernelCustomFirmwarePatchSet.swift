@@ -343,9 +343,11 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 retains a separate shader cache for each executable across boots.
                 """,
                 target: .firmware(.kernelcache),
-                // The task initializer and owning-task anchors differ on the
-                // cloudOS 26.1–26.3 kernels; discovery fails there.
-                applicability: VPhonePatchApplicability(cloudOS: .release(major: 26, minor: 4)),
+                // cloudOS 26.1–26.3 request binary version 238 (< 245) and lack
+                // the 26.4+ protocol and task-initializer anchors. cloudOS 26.4–26.x
+                // receive the patch; cloudOS 27.2+ implement Task3 natively and
+                // report already-in-place.
+                applicability: VPhonePatchApplicability(cloudOS: .atLeast(major: 26, minor: 4)),
             ),
 
             VPhonePatchDeclaration(

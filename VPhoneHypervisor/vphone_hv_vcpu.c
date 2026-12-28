@@ -1112,7 +1112,7 @@ int vphone_hv_snapshot_save_impl_with_ram_cb(const char *snap_dir, bool overwrit
     bool pg_suspended = false;
     char saved_pgp[1280] = {0}, saved_iop[1280] = {0};
     if (rc == 0) {
-        vphone_hv_pg_lock();
+        vphone_hv_pg_wrlock();
         if (vphone_hv_g_pg) {
             snprintf(saved_pgp, sizeof(saved_pgp), "%s/pg.bin", tmp_dir);
             snprintf(saved_iop, sizeof(saved_iop), "%s/iosfc.bin", tmp_dir);
@@ -1327,7 +1327,7 @@ int vphone_hv_snapshot_save_impl_with_ram_cb(const char *snap_dir, bool overwrit
     bool stay_paused = (keep_paused_for_exit && rc == 0);
     /* 7. Rebuild fresh PGDevice under g_pg_lock (unless staying paused for clean exit) */
     if (pg_suspended && !stay_paused) {
-        vphone_hv_pg_lock();
+        vphone_hv_pg_wrlock();
         void *saved_ml = NULL, *saved_cb = NULL, *saved_fcb = NULL, *saved_fcb_ctx = NULL;
         bool saved_vis = false;
         if (vphone_hv_g_pg) {

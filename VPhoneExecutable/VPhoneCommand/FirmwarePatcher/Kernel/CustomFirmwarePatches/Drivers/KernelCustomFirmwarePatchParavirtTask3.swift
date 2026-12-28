@@ -71,17 +71,37 @@ extension KernelCustomFirmwarePatcher {
         }
 
         var hits: [(request: Int, rd: UInt32, version: UInt16, granted: UInt32, featureArg: Int)] = []
+        var alreadyAtTask3: [(request: Int, rd: UInt32, version: UInt16, readbackOff: Int, featureArg: Int?)] = []
         var off = funcStart
         while off < lastRef {
             defer { off += 4 }
             guard let (rd, version) = plainMoveW(at: off),
-                  version >= 200, version < Self.paravirtTask3Version,
+                  version >= 200,
                   let regDisp = requestStore(of: rd, after: off),
                   let granted = readback(disp: regDisp, after: off),
-                  let grantedNumber = (0 ... 30).first(where: { ARM64Register.w($0) == granted.register }),
-                  let featureArg = versionArgument(granted.register, after: granted.offset)
+                  let grantedNumber = (0 ... 30).first(where: { ARM64Register.w($0) == granted.register })
             else { continue }
-            hits.append((off, rd, version, UInt32(grantedNumber), featureArg))
+            let featureArg = versionArgument(granted.register, after: granted.offset)
+            if version < Self.paravirtTask3Version {
+                guard let featureArg else { continue }
+                hits.append((off, rd, version, UInt32(grantedNumber), featureArg))
+            } else {
+                alreadyAtTask3.append((off, rd, version, granted.offset, featureArg))
+            }
+        }
+
+        if hits.isEmpty, alreadyAtTask3.count == 1, let existing = alreadyAtTask3.first {
+            let patchedInPlace = existing.version == Self.paravirtTask3Version
+                && existing.featureArg == nil
+                && hasPatchedFeatureBranch(after: existing.readbackOff)
+                && hasParavirtTask3RootInPlace(patchedByUs: true)
+            let nativeInPlace = existing.featureArg != nil
+                && hasParavirtTask3RootInPlace(patchedByUs: false)
+            if patchedInPlace || nativeInPlace {
+                log("  [=] AppleParavirtGPU Task3 (binary version \(existing.version) and Task3 root) is already in place")
+                patchesInPlace.insert(FirmwarePatchSetCatalog.paravirtTask3Patch)
+                return true
+            }
         }
 
         guard hits.count == 1, let hit = hits.first else {
@@ -220,6 +240,20 @@ extension KernelCustomFirmwarePatcher {
         }
         return nil
     }
+
+    /// True when the feature-version argument site immediately before the
+    /// `getAPVFeaturesForVersion` call was already replaced with an unconditional
+    /// branch into the clamp trampoline.
+    private func hasPatchedFeatureBranch(after off: Int) -> Bool {
+        for delta in stride(from: 4, through: 64, by: 4) {
+            guard let insn = disasAt(off + delta) else { return false }
+            if insn.mnemonic == "b", disasAt(off + delta + 4)?.mnemonic == "bl" {
+                return true
+            }
+            if insn.isReturn || insn.mnemonic == "b" || insn.mnemonic == "br" { return false }
+        }
+        return false
+    }
 }
 
 // MARK: - Task3 executable identity
@@ -307,6 +341,84 @@ extension KernelCustomFirmwarePatcher {
             }) { return true }
         }
         return false
+    }
+
+    /// True when `AppleParavirtTask`'s initializer already populates the Task3
+    /// key: either our `.identity_hook` branch is in place at the end of the
+    /// Task2 root header (`patchedByUs == true`), or the kext natively zeroes
+    /// the 20-byte Task3 key (`+0x28..+0x3b`) after the Task2 header (`false`,
+    /// cloudOS 27.2+).
+    private func hasParavirtTask3RootInPlace(patchedByUs: Bool) -> Bool {
+        guard let anchor = buffer.findString("%s: Failed to create Page Table Lock\n") else { return false }
+        let starts = Set(findStringRefs(anchor).compactMap { pvFunctionStart($0.adrpOff) })
+        guard starts.count == 1, let start = starts.first,
+              let selfReg = pvIncomingRegister(0, at: start)
+        else { return false }
+
+        var matches = 0
+        for off in stride(from: start, to: min(start + 0x1000, buffer.count - 40), by: 4) {
+            guard let pair = disasAt(off), pair.mnemonic == "stp",
+                  let p = pair.detail?.operands, p.count == 3,
+                  pair.detail?.writeback == false, p[0].type == .register, p[0].reg == .w(0),
+                  let version = plainMoveW(at: off - 4), version.1 == 2,
+                  p[1].type == .register, p[1].reg == .w(Int(version.0)),
+                  p[2].type == .memory, p[2].mem.disp == 0, p[2].mem.index == .invalid,
+                  let root = pvXNumber(p[2].mem.base), root < 18,
+                  pvMemory(off + 4, "str", .xzr, .x(Int(root)), 8),
+                  pvMemory(off + 8, "str", .wzr, .x(Int(root)), 0x10)
+            else { continue }
+
+            if patchedByUs {
+                guard let field = disasAt(off + 12)?.detail?.operands, field.count == 2,
+                      disasAt(off + 12)?.mnemonic == "ldr", field[1].mem.base == .x(Int(selfReg)),
+                      pvMemory(off + 16, "stur", field[0].reg, .x(Int(root)), 0x14),
+                      pvMemory(off + 20, "stur", .xzr, .x(Int(root)), 0x1c),
+                      pvMemory(off + 24, "str", .wzr, .x(Int(root)), 0x24),
+                      pvBranch(off + 28, mnemonic: "b") != nil,
+                      pvMemory(off + 32, "ldr", .x(16), .x(0), 0)
+                else { continue }
+                matches += 1
+            } else {
+                // Native cloudOS 27.2+ kext: `ldr xR, [xSelf, #...]` may be
+                // hoisted before `mov wV, #2`, placing `stur xR, [xRoot, #0x14]`
+                // at `off + 12` (or `off + 16` if not hoisted).
+                let sturOff: Int
+                if pvSturAnyX(off + 12, base: .x(Int(root)), disp: 0x14) {
+                    sturOff = off + 12
+                } else if disasAt(off + 12)?.mnemonic == "ldr",
+                          pvSturAnyX(off + 16, base: .x(Int(root)), disp: 0x14)
+                {
+                    sturOff = off + 16
+                } else {
+                    continue
+                }
+                guard pvMemory(sturOff + 4, "stur", .xzr, .x(Int(root)), 0x1c),
+                      pvMemory(sturOff + 8, "str", .wzr, .x(Int(root)), 0x24),
+                      pvPairMemory(sturOff + 12, "stp", .xzr, .xzr, .x(Int(root)), 0x28),
+                      pvMemory(sturOff + 16, "str", .wzr, .x(Int(root)), 0x38)
+                else { continue }
+                matches += 1
+            }
+        }
+        return matches == 1
+    }
+
+    private func pvSturAnyX(_ at: Int, base: ARM64Register, disp: Int32) -> Bool {
+        guard let i = disasAt(at), i.mnemonic == "stur", i.detail?.writeback == false,
+              let p = i.detail?.operands, p.count == 2,
+              p[0].type == .register, pvXNumber(p[0].reg) != nil,
+              p[1].type == .memory, p[1].mem.base == base, p[1].mem.index == .invalid, p[1].mem.disp == disp
+        else { return false }
+        return true
+    }
+
+    private func pvPairMemory(
+        _ at: Int, _ mnemonic: String, _ r0: ARM64Register, _ r1: ARM64Register, _ base: ARM64Register, _ disp: Int32,
+    ) -> Bool {
+        guard let i = disasAt(at), i.mnemonic == mnemonic, i.detail?.writeback == false,
+              let p = i.detail?.operands, p.count == 3 else { return false }
+        return p[0].type == .register && p[0].reg == r0 && p[1].type == .register && p[1].reg == r1
+            && p[2].type == .memory && p[2].mem.base == base && p[2].mem.index == .invalid && p[2].mem.disp == disp
     }
 
     private func pvFunctionStart(_ at: Int) -> Int? {

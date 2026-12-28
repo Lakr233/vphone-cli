@@ -2,6 +2,33 @@
 
 # Graphics, display and video
 
+## Task3 shader cache on cloudOS 26.5+ and native cloudOS 27.2 (2026-12-28)
+
+`kernel-cfw-paravirt_gpu_task3` (JB-32) widened its applicability from
+`cloudOS == 26.4` to `cloudOS >= 26.4`. No new patch identifier and no new
+bytes on cloudOS 26.4.
+
+**Why.** Disassembly of `AppleParavirtGPUIOGPUFamily.kext` across staged
+cloudOS kernels showed:
+
+- `cloudOS 26.1` (`23B78`): `AppleParavirtGPU::setupVersion` requests binary
+  version `238` (`< 245`) and lacks the 26.4+ feature table; stays excluded
+  (`cloudOS < 26.4`).
+- `cloudOS 26.5` (`23F77`) and `cloudOS 26.6` (`23G71`): `setupVersion` still
+  requests `245`, and `AppleParavirtTask`'s initializer still writes the
+  40-byte Task2 header into a 16 KiB descriptor, leaving `TaskRoot+0x28..0x3b`
+  zero. The previous `cloudOS == 26.4` gate excluded these kernels, causing
+  every respawned guest process to fall back to a random per-process host
+  shader cache directory and cold-recompile shaders. All five Task3 patch
+  sites resolve and emit cleanly on `26.5` and `26.6`.
+- `cloudOS 27.2` (`24B119`): `AppleParavirtGPUIOGPUFamily.kext` implements
+  Task3 natively (`setupVersion` requests `252`, `getAPVFeaturesForVersion`
+  sets `supportsTask3`, and `AppleParavirtTask` zeroes and populates the
+  20-byte `cdhash` at `TaskRoot+0x28..0x3b`). `patchParavirtTask3Version()`
+  now recognizes both an already-patched kernel and native `>= 252` Task3
+  roots via `ARM64Disassembler` semantic matching, reporting `patchesInPlace`
+  with zero bytes written.
+
 ## PV video decoder flow in `standard` (2026-11-28)
 
 `system-videocodecd-cfw-pv_decoder_flow` installs a `videocodecd`-only library
