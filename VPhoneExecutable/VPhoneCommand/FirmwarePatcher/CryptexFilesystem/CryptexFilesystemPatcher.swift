@@ -31,6 +31,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
     public let restoreDir: URL
     public let verbose: Bool
     public let noBinpack: Bool
+    public let precomputedAEADigests: PrecomputedAEADigestCache?
     let resources = VPhoneResources.resolve()
     public var gate: VPhonePatchGate = .unrestricted
 
@@ -63,11 +64,13 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
         restoreDir: URL,
         verbose: Bool = true,
         noBinpack: Bool = false,
+        precomputedAEADigests: PrecomputedAEADigestCache? = nil,
     ) {
         self.buildManiest = buildManiest
         self.restoreDir = restoreDir
         self.verbose = verbose
         self.noBinpack = noBinpack
+        self.precomputedAEADigests = precomputedAEADigests
     }
 
     deinit {
@@ -378,8 +381,20 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
         if FileManager.default.fileExists(atPath: finalDestination.path) {
             try FileManager.default.removeItem(at: finalDestination)
         }
+        // Hash `newDmgPath` before `apply()` mutates it for mtree/sealing so
+        // `ManifestHashPatcher` can reuse the digest instead of decrypting
+        // `new-filesystem.dmg.aea` again. Run serially before `aea encrypt` to
+        // avoid competing for disk/page-cache bandwidth on 8 GB hosts.
+        let osPlainDigest: Data? = if precomputedAEADigests != nil {
+            try? ManifestHashPatcher.sha384File(at: newDmgPath)
+        } else {
+            nil
+        }
         try encryptAeaFile(newDmgPath, output: finalFile, key: key, metadata: metadata)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: finalDestination.path)
+        if let osPlainDigest {
+            precomputedAEADigests?.record(digest: osPlainDigest, forAEAFile: finalDestination)
+        }
         return (newDmgPath, finalDestination)
     }
 
@@ -388,13 +403,24 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
             throw VPhonePatchKit.PatcherError.patchVerificationFailed("Specify exactly one cryptex to copy: AppOS or SystemOS.")
         }
 
-        let osPath = if appOS {
-            try restoreDir.appending(path: componentPath("Cryptex1,AppOS"))
+        let sourceAEA: URL?
+        let osPath: URL
+        if appOS {
+            sourceAEA = nil
+            osPath = try restoreDir.appending(path: componentPath("Cryptex1,AppOS"))
         } else {
-            try decryptAeaFile(restoreDir.appending(path: componentPath("Cryptex1,SystemOS")))
+            let aeaURL = try restoreDir.appending(path: componentPath("Cryptex1,SystemOS"))
+            sourceAEA = aeaURL
+            osPath = try decryptAeaFile(aeaURL)
         }
         // The System OS image is a decrypted copy; drop it once detached.
         defer { if systemOS { try? FileManager.default.removeItem(at: osPath) } }
+        if let sourceAEA, let cache = precomputedAEADigests,
+           (try? getBuildIdentityManifest(data: buildManiest)["Cryptex1,SystemOS"]) != nil,
+           let digest = try? ManifestHashPatcher.sha384File(at: osPath)
+        {
+            cache.record(digest: digest, forAEAFile: sourceAEA)
+        }
         let sourceLedger: VPhoneAPFSOwnershipLedger? = if targetOwnershipLedger != nil {
             VPhoneAPFSOwnershipLedger(originalInodes: try readVolumeInodes(fromDiskImage: osPath))
         } else {

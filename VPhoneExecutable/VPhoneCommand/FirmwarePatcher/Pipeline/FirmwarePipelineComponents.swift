@@ -511,6 +511,11 @@ extension FirmwarePipeline {
         let includeRestoreImage = includesSet(FirmwareRestoreImagePatchSet.identifier)
         let applyCryptexMerge = includeRestoreImage
             && isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge, fallback: false)
+        let applyDigestRehash = includeRestoreImage
+            && isEnabled(FirmwareRestoreImagePatchSet.digestRehash, fallback: false)
+        let precomputedAEADigests: PrecomputedAEADigestCache? = (applyCryptexMerge && applyDigestRehash)
+            ? PrecomputedAEADigestCache()
+            : nil
         if !applyCryptexMerge {
             for step in CryptexFilesystemPatcher.steps {
                 outcomes.notNeeded[step.identifier] = "the selection restores the system image as shipped"
@@ -526,6 +531,7 @@ extension FirmwarePipeline {
                     restoreDir: restoreDir,
                     verbose: verbose,
                     noBinpack: self.noBinpack,
+                    precomputedAEADigests: precomputedAEADigests,
                 )
                 p.gate = gate
                 return p
@@ -537,14 +543,17 @@ extension FirmwarePipeline {
         //    so the stock boot chain accepts it.
         //    Not restorable, for the same reason as Filesystem: the hashes it writes
         //    describe files other steps produced, not the manifest's own bytes.
-        let applyDigestRehash = includeRestoreImage
-            && isEnabled(FirmwareRestoreImagePatchSet.digestRehash, fallback: false)
         components.append(ComponentDescriptor(
             name: "Manifest",
             inRestoreDir: true,
             searchPatterns: ["BuildManifest.plist"],
             patcherFactories: applyDigestRehash ? [{ data, verbose in
-                ManifestHashPatcher(data: data, restoreDir: restoreDir, verbose: verbose)
+                ManifestHashPatcher(
+                    data: data,
+                    restoreDir: restoreDir,
+                    verbose: verbose,
+                    precomputedAEADigests: precomputedAEADigests,
+                )
             }] : [],
             restorable: false,
         ))

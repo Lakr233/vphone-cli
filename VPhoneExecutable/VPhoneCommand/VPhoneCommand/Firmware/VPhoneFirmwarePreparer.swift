@@ -184,10 +184,13 @@ enum VPhoneFirmwarePreparer {
         try fm.createDirectory(at: phoneTree, withIntermediateDirectories: false)
         try fm.createDirectory(at: cloudTree, withIntermediateDirectories: false)
 
-        print("[*] Extracting \(restored.productType) IPSW...")
-        try VPhoneArchiveExtractor.extract(phone.file, into: phoneTree, options: .intoHostDirectory)
-        print("[*] Extracting cloudOS IPSW...")
-        try VPhoneArchiveExtractor.extract(cloud.file, into: cloudTree, options: .intoHostDirectory)
+        print("[*] Extracting \(restored.productType) and cloudOS IPSWs in parallel...")
+        try extractIPSWsInParallel(
+            phoneArchive: phone.file,
+            phoneDestination: phoneTree,
+            cloudArchive: cloud.file,
+            cloudDestination: cloudTree,
+        )
 
         try makeUserWritable(phoneTree)
         try mergeCloudOS(from: cloudTree, into: phoneTree)
@@ -699,6 +702,68 @@ enum VPhoneFirmwarePreparer {
                 continue
             }
             try clone(source.appendingPathComponent(name), to: to)
+        }
+    }
+
+    private static func extractIPSWsInParallel(
+        phoneArchive: URL,
+        phoneDestination: URL,
+        cloudArchive: URL,
+        cloudDestination: URL,
+    ) throws {
+        final class ExtractionState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var cancelled = false
+            private var firstError: Swift.Error?
+
+            var isCancelled: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return cancelled
+            }
+
+            func recordFailure(_ error: Swift.Error) {
+                lock.lock()
+                cancelled = true
+                if firstError == nil {
+                    firstError = error
+                }
+                lock.unlock()
+            }
+
+            var error: Swift.Error? {
+                lock.lock()
+                defer { lock.unlock() }
+                return firstError
+            }
+        }
+
+        let state = ExtractionState()
+        let group = DispatchGroup()
+        let queue = DispatchQueue.global(qos: .userInitiated)
+
+        let runExtraction: @Sendable (URL, URL) -> Void = { archive, destination in
+            defer { group.leave() }
+            do {
+                try VPhoneArchiveExtractor.extract(
+                    archive,
+                    into: destination,
+                    options: .intoHostDirectory,
+                    isCancelled: { state.isCancelled },
+                )
+            } catch {
+                state.recordFailure(error)
+            }
+        }
+
+        group.enter()
+        queue.async { runExtraction(phoneArchive, phoneDestination) }
+        group.enter()
+        queue.async { runExtraction(cloudArchive, cloudDestination) }
+        group.wait()
+
+        if let error = state.error {
+            throw error
         }
     }
 
