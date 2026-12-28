@@ -34,7 +34,12 @@ struct VPhoneUserspaceNetworkTests {
         ).bytes
     }
 
-    private func dhcpFrame(type: VPhoneDHCPMessage.MessageType, transactionID: UInt32 = 0x1234_5678) -> [UInt8] {
+    private func dhcpFrame(
+        type: VPhoneDHCPMessage.MessageType,
+        transactionID: UInt32 = 0x1234_5678,
+        clientAddress: VPhoneIPv4Address = .any,
+        requestedAddress: VPhoneIPv4Address? = nil,
+    ) -> [UInt8] {
         var message = [UInt8](repeating: 0, count: 236)
         message[0] = 1 // BOOTREQUEST
         message[1] = 1 // Ethernet
@@ -44,19 +49,24 @@ struct VPhoneUserspaceNetworkTests {
         message[6] = UInt8(truncatingIfNeeded: transactionID >> 8)
         message[7] = UInt8(truncatingIfNeeded: transactionID)
         message[10] = 0x80 // broadcast
+        message[12 ..< 16] = clientAddress.bytes[...]
         message[28 ..< 34] = guestMAC.bytes[...]
         message += [0x63, 0x82, 0x53, 0x63]
-        message += [53, 1, type.rawValue, 255]
+        message += [53, 1, type.rawValue]
+        if let requestedAddress {
+            message += [50, 4] + requestedAddress.bytes
+        }
+        message.append(255)
         let datagram = VPhoneUDPDatagram(
             sourcePort: VPhoneDHCPMessage.clientPort,
             destinationPort: VPhoneDHCPMessage.serverPort,
             payload: message,
         )
         return ipv4Frame(
-            source: .any,
+            source: clientAddress,
             destination: .broadcast,
             proto: .udp,
-            payload: datagram.bytes(source: .any, destination: .broadcast),
+            payload: datagram.bytes(source: clientAddress, destination: .broadcast),
         )
     }
 
@@ -123,6 +133,45 @@ struct VPhoneUserspaceNetworkTests {
         let datagram = try #require(VPhoneUDPDatagram(bytes: packet.payload))
         let replyMessage = try #require(VPhoneDHCPMessage(bytes: datagram.payload))
         #expect(replyMessage.messageType == .ack)
+    }
+
+    @Test func `request for a different address gets a nak so the guest rebinds`() throws {
+        let staleAddress = VPhoneIPv4Address(192, 168, 127, 4)
+
+        // Matching option 50 still gets ACK.
+        let matching = try #require(responder().respond(to: dhcpFrame(
+            type: .request,
+            requestedAddress: configuration.guestAddress,
+        )))
+        let matchingEth = try #require(VPhoneEthernetFrame(bytes: matching))
+        let matchingIP = try #require(VPhoneIPv4Packet(bytes: matchingEth.payload))
+        let matchingUDP = try #require(VPhoneUDPDatagram(bytes: matchingIP.payload))
+        let matchingDHCP = try #require(VPhoneDHCPMessage(bytes: matchingUDP.payload))
+        #expect(matchingDHCP.messageType == .ack)
+
+        // Mismatched option 50 (INIT-REBOOT after lease shift or snapshot load) gets NAK with yiaddr 0.0.0.0.
+        let staleOption = try #require(responder().respond(to: dhcpFrame(
+            type: .request,
+            requestedAddress: staleAddress,
+        )))
+        let staleOptionEth = try #require(VPhoneEthernetFrame(bytes: staleOption))
+        let staleOptionIP = try #require(VPhoneIPv4Packet(bytes: staleOptionEth.payload))
+        let staleOptionUDP = try #require(VPhoneUDPDatagram(bytes: staleOptionIP.payload))
+        let staleOptionDHCP = try #require(VPhoneDHCPMessage(bytes: staleOptionUDP.payload))
+        #expect(staleOptionDHCP.messageType == .nak)
+        #expect(Array(staleOptionUDP.payload[16 ..< 20]) == VPhoneIPv4Address.any.bytes)
+
+        // Mismatched ciaddr (RENEWING) without option 50 also gets NAK.
+        let staleRenew = try #require(responder().respond(to: dhcpFrame(
+            type: .request,
+            clientAddress: staleAddress,
+        )))
+        let staleRenewEth = try #require(VPhoneEthernetFrame(bytes: staleRenew))
+        let staleRenewIP = try #require(VPhoneIPv4Packet(bytes: staleRenewEth.payload))
+        let staleRenewUDP = try #require(VPhoneUDPDatagram(bytes: staleRenewIP.payload))
+        let staleRenewDHCP = try #require(VPhoneDHCPMessage(bytes: staleRenewUDP.payload))
+        #expect(staleRenewDHCP.messageType == .nak)
+        #expect(Array(staleRenewUDP.payload[16 ..< 20]) == VPhoneIPv4Address.any.bytes)
     }
 
     /// The guest's own address must survive into option 51/1/3/6, or iOS will

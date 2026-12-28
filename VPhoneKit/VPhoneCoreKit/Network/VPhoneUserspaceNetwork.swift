@@ -128,6 +128,17 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// handler is running, so the pair cannot be reopened after that.
     private var isStopped = false
     private var responder: VPhoneUserspaceNetworkResponder
+    /// Kernel `flock` holder keeping this VM's IPv4 lease exclusive on its subnet.
+    private var peerLease: VPhoneUserspacePeerLease?
+    /// True when this instance owns `peerLease` and is responsible for calling
+    /// `release()` on `stop()` / `deinit`. False while borrowing a lease from a
+    /// running network during `applyNetworkConfiguration` before commit.
+    private var ownsPeerLease = false
+    /// Defers `peerSwitch?.start()` until the replaced network has stopped so
+    /// two peer switches for the same VM never run at once.
+    private var defersPeerSwitchStart = false
+    /// Optional L2 peer mesh connecting VMs on the same subnet.
+    private var peerSwitch: VPhoneUserspacePeerSwitch?
     /// Carries the guest's UDP out to the host and the answers back. Owns one
     /// socket per flow, so it is the thing `stop()` has to tear down.
     ///
@@ -195,6 +206,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// of this process's copy stays with this instance and is closed on `stop()`.
     public convenience init(
         configuration: VPhoneUserspaceNetworkConfiguration = .default,
+        replacing previous: VPhoneUserspaceNetwork? = nil,
         guestFileDescriptorOut: inout Int32,
     ) throws {
         var descriptors: [Int32] = [-1, -1]
@@ -207,6 +219,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         _ = fcntl(descriptors[0], F_SETFD, fcntl(descriptors[0], F_GETFD, 0) & ~FD_CLOEXEC)
         try self.init(
             configuration: configuration,
+            replacing: previous,
             guestDescriptor: descriptors[0],
             hostDescriptor: descriptors[1],
             closesGuestSocketOnStop: true,
@@ -249,6 +262,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// this seam is for; production always goes through the initialiser above.
     init(
         configuration: VPhoneUserspaceNetworkConfiguration,
+        replacing previous: VPhoneUserspaceNetwork? = nil,
         guestDescriptor: Int32,
         hostDescriptor: Int32,
         closesGuestSocketOnStop: Bool = false,
@@ -276,15 +290,98 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
         }
 
+        var effectiveConfiguration = configuration
+        var acquiredLease: VPhoneUserspacePeerLease?
+        var ownsLease = false
+        if let borrowed = previous?.sharedLease(matching: configuration) {
+            effectiveConfiguration.guestAddress = borrowed.address
+            acquiredLease = borrowed
+            ownsLease = false
+        } else if let baseDirectory = configuration.peerBaseDirectory {
+            let lease = VPhoneUserspacePeerLease.acquire(
+                baseDirectory: baseDirectory,
+                subnet: configuration.subnet,
+                hostAddress: configuration.hostAddress,
+                preferredAddress: configuration.guestAddress,
+                hasFixedAddress: configuration.hasFixedAddress,
+            )
+            effectiveConfiguration.guestAddress = lease.address
+            acquiredLease = lease
+            ownsLease = true
+        }
+
         socket = hostDescriptor
         guestSocketFileDescriptor = guestDescriptor
         self.closesGuestSocketOnStop = closesGuestSocketOnStop
-        queue = DispatchQueue(label: "com.vphone.userspace-network")
-        responder = VPhoneUserspaceNetworkResponder(configuration: configuration)
-        self.configuration = configuration
+        let serialQueue = DispatchQueue(label: "com.vphone.userspace-network")
+        queue = serialQueue
+        responder = VPhoneUserspaceNetworkResponder(configuration: effectiveConfiguration)
+        self.configuration = effectiveConfiguration
+        peerLease = acquiredLease
+        ownsPeerLease = ownsLease
+        defersPeerSwitchStart = previous != nil
         self.resolveProxy = resolveProxy
         self.resolveDeadline = resolveDeadline
         self.resolutionLog = resolutionLog ?? { line in Self.log.error("\(line, privacy: .public)") }
+        if effectiveConfiguration.reachesPeers, let baseDirectory = effectiveConfiguration.peerBaseDirectory {
+            peerSwitch = VPhoneUserspacePeerSwitch(
+                baseDirectory: baseDirectory,
+                subnet: effectiveConfiguration.subnet,
+                initialMAC: effectiveConfiguration.guestMAC,
+                queue: serialQueue,
+            ) { [weak self] frame in
+                // Deliver directly to the guest RX socket, bypassing the local
+                // responder (prevents duplicate gateway ARP replies) and the
+                // download conditioner (other VMs stay reachable).
+                self?.deliver(frame)
+            }
+        }
+    }
+
+    private func sharedLease(matching candidate: VPhoneUserspaceNetworkConfiguration) -> VPhoneUserspacePeerLease? {
+        queue.sync {
+            guard !isStopped, ownsPeerLease, let lease = peerLease, lease.matches(candidate) else {
+                return nil
+            }
+            return lease
+        }
+    }
+
+    private func startPeerSwitch() {
+        queue.sync {
+            defersPeerSwitchStart = false
+            guard !isStopped, source != nil else { return }
+            peerSwitch?.start()
+        }
+    }
+
+    /// Commits a runtime replacement created with `replacing: old`: transfers
+    /// ownership of any borrowed `flock` lease from `old` to `new`, stops `old`
+    /// (unlinking its peer socket before `new` joins), and starts `new`'s peer
+    /// switch.
+    public static func completeReplacement(old: VPhoneUserspaceNetwork?, new: VPhoneUserspaceNetwork?) {
+        if let old, let new, old !== new {
+            old.queue.sync {
+                guard let lease = old.peerLease, old.ownsPeerLease else { return }
+                let adopted = new.queue.sync { () -> Bool in
+                    guard new.peerLease === lease else { return false }
+                    if new.isStopped {
+                        new.peerLease = nil
+                        new.ownsPeerLease = false
+                        lease.release()
+                    } else {
+                        new.ownsPeerLease = true
+                    }
+                    return true
+                }
+                if adopted {
+                    old.ownsPeerLease = false
+                    old.peerLease = nil
+                }
+            }
+        }
+        old?.stop()
+        new?.startPeerSwitch()
     }
 
     /// Begin draining the guest's frames. Idempotent, and a no-op after `stop()`.
@@ -306,6 +403,9 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             }
             forwarder.start()
             tcpForwarder.start()
+            if !defersPeerSwitchStart {
+                peerSwitch?.start()
+            }
             syncTCPForwarderCondition()
             Self.log.info(
                 "tunnel up: gateway \(String(describing: self.configuration.hostAddress), privacy: .public) guest \(String(describing: self.configuration.guestAddress), privacy: .public) mtu \(self.configuration.mtu, privacy: .public) resolver \(VPhoneHostResolver.preferred()?.description ?? "NONE", privacy: .public)",
@@ -337,10 +437,20 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             }
             forwarder.stop()
             tcpForwarder.stop()
+            peerSwitch?.stop()
+            peerSwitch = nil
+            if ownsPeerLease {
+                peerLease?.release()
+            }
+            ownsPeerLease = false
+            peerLease = nil
         }
     }
 
     deinit {
+        if ownsPeerLease {
+            peerLease?.release()
+        }
         // Nothing may hop onto `queue` from deinit, so only cancel if we are
         // already on it — which is why `stop()` exists and should be preferred.
         if let source {
@@ -460,11 +570,48 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
                 return
             } // EAGAIN once the queue is empty
             let frame = Array(frameBuffer[0 ..< received])
-            if !condition.enabled {
-                handle(frame)
-            } else if !condition.offline {
-                enqueueUpload(frame)
-            }
+            routeGuestFrame(frame)
+        }
+    }
+
+    private func routeGuestFrame(_ frame: [UInt8]) {
+        guard let ethernet = VPhoneEthernetFrame(bytes: frame) else { return }
+        if ethernet.source != .gateway, ethernet.source.isUnicast {
+            responder.learnGuestMAC(ethernet.source)
+            peerSwitch?.setLocalMAC(ethernet.source)
+        }
+
+        // Unicast to the local gateway, or broadcast/multicast DHCP: local
+        // responder only; never cross peers.
+        if ethernet.destination == .gateway
+            || (!ethernet.destination.isUnicast && VPhoneUserspacePeerSwitch.isDHCPFrame(ethernet))
+        {
+            submitLocalUpload(frame)
+            return
+        }
+
+        // Other broadcast/multicast (ARP, IPv4 mDNS, IPv6 NDP/mDNS): flood to
+        // same-subnet peers (bypassing Network Conditioner so other VMs stay
+        // reachable) AND hand to the local responder (so gateway ARP still
+        // answers).
+        if !ethernet.destination.isUnicast {
+            peerSwitch?.forwardFromGuest(frame, ethernet: ethernet)
+            submitLocalUpload(frame)
+            return
+        }
+
+        // Unicast to another MAC: deliver to peers only and never enter the
+        // local responder/forwarders (which would hijack or RST inter-VM TCP).
+        if ethernet.destination != responder.guestMAC {
+            peerSwitch?.forwardFromGuest(frame, ethernet: ethernet)
+        }
+    }
+
+    private func submitLocalUpload(_ frame: [UInt8]) {
+        if !condition.enabled {
+            handle(frame)
+        } else if !condition.offline {
+            enqueueUpload(frame)
         }
     }
 

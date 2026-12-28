@@ -16,7 +16,7 @@ vphone-cli vm config <name> --mdns on
 | `--mdns <name>` | ゲストが、選んだ別の名前に応答します。 |
 | `--mdns off` | ゲスト本来の名前に戻ります。 |
 
-ゲストは `vphone-hv` 内にある自身のネットワークでのみ名前をアナウンスします。Mac はこのネットワークに参加しないため、`<name>.local` は Mac 上では解決されません。Mac からゲストのサービスに到達するには、[ポート転送](port-forwarding.md)を使います。`iproxy` などの USB ツールは、マシン自身の usbmuxd を通じてゲストに到達します。[トンネルモード](tunnel.md#制限)をご覧ください。
+ゲストは `vphone-hv` 内のユーザ空間ネットワークで名前をアナウンスします。同じサブネット上で実行中のほかの仮想マシンは（`--nat-peers off` を指定しない限り）mDNS で `<name>.local` を直接解決できますが、Mac 自身はこのネットワークに参加しないため、`<name>.local` は Mac 上では解決されません。Mac からゲストのサービスに到達するには、[ポート転送](port-forwarding.md)を使います。`iproxy` などの USB ツールは、マシン自身の usbmuxd を通じてゲストに到達します。[トンネルモード](tunnel.md#制限)をご覧ください。
 
 `vm rename` は、`--mdns on` で仮想マシン名から作られた名前を変更します。手動で選んだ名前はそのまま残ります。
 

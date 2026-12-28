@@ -267,12 +267,15 @@ extension VPhoneVirtualMachine {
         return status
     }
 
-    static func describe(_ plan: VPhoneNetworkPlan) -> String {
+    static func describe(
+        _ plan: VPhoneNetworkPlan,
+        leasedGuestAddress: VPhoneIPv4Address? = nil,
+    ) -> String {
         var parts = switch plan.attachment {
         case .none: ["none"]
         case .sharedNAT: ["nat"]
         case let .tunnel(configuration):
-            ["tunnel(\(configuration.guestAddress)/\(configuration.prefixLength) via \(configuration.hostAddress))"]
+            ["tunnel(\(leasedGuestAddress ?? configuration.guestAddress)/\(configuration.prefixLength) via \(configuration.hostAddress))"]
         }
         if let mac = plan.macAddress {
             parts.append("mac \(mac)")
@@ -285,6 +288,9 @@ extension VPhoneVirtualMachine {
         }
         if let name = plan.localHostName {
             parts.append("mdns \(name).local")
+        }
+        if plan.attachment != .none, !plan.reachesPeers {
+            parts.append("nat-peers off")
         }
         if let link = plan.hostLink {
             parts.append("host-link 127.0.0.1:\(link.port) for \(link.macAddress)/\(link.prefixLength)")
@@ -303,6 +309,15 @@ extension VPhoneVirtualMachine {
         let hv = hypervisorBackend
         print("[vphone] Starting\(forceDFU ? " DFU" : "")...")
         try hv.start()
+        if !forceDFU, needsSnapshotNetworkLinkBounce, hv.hasNetworkDevice, hv.isNetworkLinkUp {
+            try? hv.setNetworkLink(up: false)
+            userspaceNetwork?.clearPendingFrames()
+            try? await Task.sleep(for: .milliseconds(150))
+            try? hv.setNetworkLink(up: true)
+            if let leased = userspaceNetwork?.configuration.guestAddress {
+                print("[vphone] Bounced network link after snapshot load for DHCP lease \(leased)")
+            }
+        }
         if forceDFU {
             print("[vphone] VM started in DFU mode - \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(hv.usbSocketPath)")
         } else {

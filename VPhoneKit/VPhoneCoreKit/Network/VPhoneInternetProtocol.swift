@@ -28,6 +28,11 @@ public struct VPhoneIPv4Address: Sendable, Equatable, Hashable, CustomStringConv
     public static let broadcast = VPhoneIPv4Address(255, 255, 255, 255)
     /// `0.0.0.0`
     public static let any = VPhoneIPv4Address(0, 0, 0, 0)
+
+    /// True for `224.0.0.0/4` multicast addresses (including mDNS `224.0.0.251`).
+    public var isMulticast: Bool {
+        (raw >> 28) == 0xE
+    }
 }
 
 // MARK: - Subnet
@@ -177,6 +182,17 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
     /// with it allows inbound port forwards to reach an idle guest immediately
     /// after a runtime network switch without waiting for an outbound frame.
     public var guestMAC: VPhoneMACAddress?
+    /// Whether this guest exchanges L2 Ethernet frames with other VMs on the
+    /// same subnet through `VPhoneUserspacePeerSwitch`. Defaults to `false` on
+    /// bare configurations so direct unit tests stay isolated; `VPhoneNetworking`
+    /// turns it on for `nat` and `tunnel` unless `--nat-peers off` is set.
+    public var reachesPeers: Bool
+    /// True when `guestAddress` was fixed with `--ip`; false when DHCP should
+    /// dynamically lease a non-conflicting address via `flock`.
+    public var hasFixedAddress: Bool
+    /// Base directory for per-subnet peer sockets and `flock` lease files. Nil
+    /// disables both lease locking and peer switching (used by isolated tests).
+    public var peerBaseDirectory: URL?
 
     public static let `default` = VPhoneUserspaceNetworkConfiguration(
         hostAddress: VPhoneIPv4Address(192, 168, 127, 1),
@@ -197,6 +213,9 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         vmName: String = "",
         vmID: String? = nil,
         guestMAC: VPhoneMACAddress? = nil,
+        reachesPeers: Bool = false,
+        hasFixedAddress: Bool = true,
+        peerBaseDirectory: URL? = nil,
     ) {
         self.hostAddress = hostAddress
         self.guestAddress = guestAddress
@@ -210,6 +229,9 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         self.vmName = vmName
         self.vmID = vmID
         self.guestMAC = guestMAC
+        self.reachesPeers = reachesPeers
+        self.hasFixedAddress = hasFixedAddress
+        self.peerBaseDirectory = peerBaseDirectory
     }
 
     /// The guest's subnet.

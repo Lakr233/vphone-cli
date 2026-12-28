@@ -34,6 +34,19 @@ vphone-cli vm config <name> --network tunnel
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
 
+## 가상 머신 간 상호 연결
+
+`nat`와 `tunnel` 모드에서는 같은 서브넷에서 실행 중인 가상 머신이 `vphone-hv` 내부의 사용자 공간 L2 스위치를 통해 Bonjour(mDNS)와 IPv6 링크 로컬(`fe80::`)을 포함해 서로 직접 통신합니다. 가상 Apple Watch와 가상 iPhone의 페어링도 이 경로를 사용합니다. DHCP를 사용하는 각 머신에는 서브넷 내에서 겹치지 않는 주소(`192.168.127.3`, `.4`, `.5`, …)가 자동으로 할당되며 중지 시 해제됩니다.
+
+다른 가상 머신으로부터 격리하려면 끌 수 있습니다.
+
+```sh
+vphone-cli vm config <name> --nat-peers off   # 다른 가상 머신으로부터 격리
+vphone-cli vm config <name> --nat-peers on    # 기본값
+```
+
+Launchpad에서는 머신 Settings…의 Network 섹션에 있는 **다른 머신에 접근**(Reach other machines)입니다. 다음 시작부터 적용됩니다.
+
 ## 실행 중인 가상 머신의 네트워크 분리하기
 
 `vm network`는 실행 중인 가상 머신에 작용합니다. `--mode` 선택은 다음 시작을 위해 저장되며, 링크와 네트워크 조절기 변경은 저장되지 않습니다:

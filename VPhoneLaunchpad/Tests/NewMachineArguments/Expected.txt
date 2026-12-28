@@ -1085,6 +1085,9 @@ bundle-0 vm config Machine-0 --library-root LIBRARY --mac 5a:94:ef:12:30:99
 == settings: names
 bundle-0 vm config Machine-0 --library-root LIBRARY --mac-name off --mdns on
 
+== settings: isolate from other machines
+bundle-0 vm config Machine-0 --library-root LIBRARY --nat-peers off
+
 == settings: port forwards
 bundle-0 vm config Machine-0 --library-root LIBRARY --clear-forwards --forward tcp:127.0.0.1:8022:22 --forward tcp:127.0.0.1:8080:80 --forward udp:0.0.0.0:5353:53
 

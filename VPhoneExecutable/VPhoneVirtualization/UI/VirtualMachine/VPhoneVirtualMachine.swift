@@ -64,6 +64,9 @@ class VPhoneVirtualMachine: NSObject {
     /// The active network configuration running in the VM, kept separately from
     /// disk so rollback restores the live network even if `config.plist` changed.
     private(set) var currentNetworkConfig: VPhoneVirtualMachineManifest.NetworkConfig
+    /// Whether a warm-snapshot load needs a NIC carrier bounce once vCPUs start
+    /// so the guest renews DHCP for the newly acquired lease.
+    let needsSnapshotNetworkLinkBounce: Bool
     /// Guards against overlapping async network mode switches.
     private(set) var isSwitchingNetworkMode = false
     /// Guest OS family for this VM (drives balloon & power-source eligibility).
@@ -88,6 +91,27 @@ class VPhoneVirtualMachine: NSObject {
     /// `pause()` is called.
     var isPaused = false
 
+    static let snapshotLeaseFileName = "leased-ipv4.txt"
+
+    static func writeSnapshotLease(_ address: VPhoneIPv4Address?, toSnapshotDirectory path: String) {
+        let url = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(snapshotLeaseFileName)
+        guard (try? VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: url)) != nil else { return }
+        if let address {
+            try? "\(address)\n".write(to: url, atomically: true, encoding: .utf8)
+            try? VPhoneHostFilePermissions.makeAccessible(at: url)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    static func readSnapshotLease(fromSnapshotDirectory path: String) -> VPhoneIPv4Address? {
+        let url = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(snapshotLeaseFileName)
+        guard (try? VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: url)) == true,
+              let text = try? String(contentsOf: url, encoding: .utf8)
+        else { return nil }
+        return VPhoneIPv4Address(dotted: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     @MainActor
     func snapshotSave(to path: String, overwrite: Bool = false, keepPausedForExit: Bool = false) async throws {
         guard !isChangingPause else { throw PauseError.busy }
@@ -95,9 +119,11 @@ class VPhoneVirtualMachine: NSObject {
         defer { VPhoneMemoryDump.endSaving(self) }
         let backend = hypervisorBackend
         let wasPaused = isPaused
+        let leasedAddress = userspaceNetwork?.configuration.guestAddress
         try await Task.detached(priority: .userInitiated) {
             try backend.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: keepPausedForExit)
         }.value
+        Self.writeSnapshotLease(leasedAddress, toSnapshotDirectory: path)
         if !wasPaused && !keepPausedForExit {
             NotificationCenter.default.post(name: VPhoneMemoryDump.guestResumedNotification, object: nil)
         }
@@ -278,6 +304,9 @@ class VPhoneVirtualMachine: NSObject {
         // VirtIO-net, so skip userspace networking in DFU mode to avoid binding
         // host port forwards or spawning network worker threads during restore.
         var guestNetFD: Int32 = -1
+        var bounceLinkAfterSnapshotLoad = false
+        let snapshotLoadDir = options.snapshotLoadDir.flatMap { $0.isEmpty ? nil : $0 }
+        let savedSnapshotLease = snapshotLoadDir.flatMap(Self.readSnapshotLease(fromSnapshotDirectory:))
         if options.isDFU {
             networkPlan = nil
             userspaceNetwork = nil
@@ -290,21 +319,39 @@ class VPhoneVirtualMachine: NSObject {
             )
             networkPlan = plan
 
-            if let userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
+            if var userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
                 for: manifest.networkConfig,
                 vmName: vmName,
                 vmID: identity.udid,
             ) {
-                userspaceNetwork = try VPhoneUserspaceNetwork(
+                if snapshotLoadDir != nil,
+                   !userspaceCfg.hasFixedAddress,
+                   let savedSnapshotLease,
+                   userspaceCfg.subnet.isAssignable(savedSnapshotLease),
+                   savedSnapshotLease != userspaceCfg.hostAddress
+                {
+                    userspaceCfg.guestAddress = savedSnapshotLease
+                }
+                let network = try VPhoneUserspaceNetwork(
                     configuration: userspaceCfg,
                     guestFileDescriptorOut: &guestNetFD,
                 )
-                print("[vphone] Network: \(Self.describe(plan)) (userspace net-fd)")
+                userspaceNetwork = network
+                if snapshotLoadDir != nil, !userspaceCfg.hasFixedAddress {
+                    bounceLinkAfterSnapshotLoad = savedSnapshotLease == nil
+                        || network.configuration.guestAddress != savedSnapshotLease
+                }
+                let description = Self.describe(plan, leasedGuestAddress: network.configuration.guestAddress)
+                let leasedNote = (!userspaceCfg.hasFixedAddress && plan.attachment == .sharedNAT)
+                    ? "  lease \(network.configuration.guestAddress)/\(network.configuration.prefixLength)"
+                    : ""
+                print("[vphone] Network: \(description)\(leasedNote) (userspace net-fd)")
             } else {
                 userspaceNetwork = nil
                 print("[vphone] Network: \(Self.describe(plan))")
             }
         }
+        needsSnapshotNetworkLinkBounce = bounceLinkAfterSnapshotLoad
 
         let balloonActive = Self.isBalloonActive(options: options, bundleURL: bundleURL)
         let balloonFloorBytes: UInt64 = balloonActive ? (options.minimumMemorySize ?? 0) : 0
@@ -573,9 +620,13 @@ class VPhoneVirtualMachine: NSObject {
         var status: [String: Any] = [:]
         status["mode"] = networkMode.rawValue
         if let plan = networkPlan {
-            status["configured"] = Self.describe(plan)
+            status["configured"] = Self.describe(plan, leasedGuestAddress: userspaceNetwork?.configuration.guestAddress)
             status["mac"] = plan.macAddress?.description ?? currentNetworkConfig.macAddress
             status["guest_ipv4"] = plan.guestIPv4?.description ?? ""
+            status["reaches_peers"] = plan.reachesPeers
+            if let leased = userspaceNetwork?.configuration.guestAddress {
+                status["leased_ipv4"] = leased.description
+            }
             status["forwards"] = plan.portForwards.map(\.description)
             status["local_host_name"] = plan.localHostName.map { "\($0).local" } ?? ""
         }
@@ -621,9 +672,14 @@ class VPhoneVirtualMachine: NSObject {
             vmName: vmName,
             vmID: udid,
         )
+        let old = userspaceNetwork
         var guestFD: Int32 = -1
         let network = try userspace.map {
-            try VPhoneUserspaceNetwork(configuration: $0, guestFileDescriptorOut: &guestFD)
+            try VPhoneUserspaceNetwork(
+                configuration: $0,
+                replacing: old,
+                guestFileDescriptorOut: &guestFD,
+            )
         }
         if let network {
             // `start()` may resolve a SOCKS5 proxy host with a 5 s deadline;
@@ -633,7 +689,6 @@ class VPhoneVirtualMachine: NSObject {
             }.value
         }
 
-        let old = userspaceNetwork
         let wasLinkUp = hypervisorBackend.isNetworkLinkUp
         let createdConditioner = network != nil && networkConditioner == nil
         if let network {
@@ -680,8 +735,14 @@ class VPhoneVirtualMachine: NSObject {
         networkPlan = plan
         networkMode = config.mode
         currentNetworkConfig = config
-        old?.stop()
-        print("[vphone] Network: \(Self.describe(plan))")
+        VPhoneUserspaceNetwork.completeReplacement(old: old, new: network)
+        let description = Self.describe(plan, leasedGuestAddress: network?.configuration.guestAddress)
+        let leasedNote = network.flatMap { net in
+            (net.configuration.hasFixedAddress || plan.attachment != .sharedNAT)
+                ? nil
+                : "  lease \(net.configuration.guestAddress)/\(net.configuration.prefixLength)"
+        } ?? ""
+        print("[vphone] Network: \(description)\(leasedNote)")
         return plan
     }
 

@@ -312,6 +312,10 @@ extension NewMachineArgumentsRun {
             await form.turn("Resolve this Mac's name in the guest", false)
             await form.turn("Reachable as Machine-0.local", true)
         }),
+        ("settings: isolate from other machines", [nat], { form in
+            await form.show(page: "Network")
+            await form.turn("Reach other machines", false)
+        }),
         ("settings: port forwards", [forwarding], { form in
             await form.show(page: "Port Forwarding")
             await form.type("Mac Port", "8080")

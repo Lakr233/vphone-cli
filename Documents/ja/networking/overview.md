@@ -34,6 +34,19 @@ vphone-cli vm config <name> --network tunnel
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
 
+## 仮想マシン同士の通信
+
+`nat` と `tunnel` モードでは、同じサブネット上で実行中の仮想マシンは `vphone-hv` 内のユーザ空間 L2 スイッチ経由で直接通信できます（Bonjour / mDNS や IPv6 リンクローカル `fe80::` を含む）。仮想 Apple Watch と仮想 iPhone のペアリングはこの経路を使います。DHCP を使用する各マシンにはサブネット上の重複しないアドレス（`192.168.127.3`、`.4`、`.5` など）が自動で割り当てられ、停止時に解放されます。
+
+ほかの仮想マシンから隔離したい場合は無効にできます。
+
+```sh
+vphone-cli vm config <name> --nat-peers off   # ほかの仮想マシンから隔離する
+vphone-cli vm config <name> --nat-peers on    # 標準
+```
+
+Launchpad では、マシンの Settings… の Network セクションにある**ほかのマシンにアクセス**（Reach other machines）です。次回の起動から反映されます。
+
 ## 実行中の仮想マシンのネットワークを切断する
 
 `vm network` は実行中の仮想マシンに対して動作します。`--mode` の選択は次回の起動用に保存され、リンクとネットワーク調整の変更は保存されません:

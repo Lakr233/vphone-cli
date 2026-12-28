@@ -21,7 +21,7 @@ Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`
    vphone-launchpad-cli guest rpc <name> device.network
    ```
 
-   `en0`에 `192.168.127.3`이 표시되어야 합니다. `fe80::` 주소만 표시되면 DHCP가 아직 끝나지 않은 것입니다. 몇 초 기다린 뒤 다시 시도하세요.
+   `en0`에 `192.168.127.3`(같은 서브넷에 다른 머신이 이미 실행 중이면 `vphone-cli vm network <name> --json`의 `leased_ipv4`, 예: `192.168.127.4`)이 표시되어야 합니다. `fe80::` 주소만 표시되면 DHCP가 아직 끝나지 않은 것입니다. 몇 초 기다린 뒤 다시 시도하세요.
 3. 게스트에서 페이지를 엽니다.
 
    ```sh
@@ -38,7 +38,7 @@ Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`
 
 | 항목 | 값 |
 | --- | --- |
-| 게스트 주소 | DHCP로 받는 `192.168.127.3/24`, 또는 [고정 주소](addresses.md#고정-주소) |
+| 게스트 주소 | DHCP로 받는 `192.168.127.3/24`(다른 머신이 실행 중이면 `192.168.127.0/24`의 다음 빈 주소), 또는 [고정 주소](addresses.md#고정-주소) |
 | 게이트웨이와 DNS | `192.168.127.1`, 또는 고정 주소 서브넷의 첫 번째 주소 |
 | MTU | 1500 |
 | DNS | `192.168.127.1`로 보낸 질의는 Mac의 확인자로 전달됩니다 |
@@ -54,7 +54,7 @@ Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`
 vphone-cli vm config <name> --intercept socks5://host:1080
 ```
 
-이 설정은 `tunnel` 모드에서만 적용됩니다. 가상 머신이 실행 중일 때 `tunnel`로 전환하면 현재 설정이 사용되며, `tunnel`에서 다른 모드로 전환하면 저장된 가로채기 설정이 지워집니다. 그렇지 않으면 다음 시작 시 반영됩니다. 게스트의 각 TCP 연결은 원래 목적지에 대한 SOCKS5 CONNECT로 프록시를 통해 열립니다. 게이트웨이로 향하는 트래픽은 여전히 Mac의 루프백(`127.0.0.1`)으로 직접 연결되며 프록시를 거치지 않습니다.
+이 설정은 `tunnel` 모드에서만 적용됩니다. 가상 머신이 실행 중일 때 `tunnel`로 전환하면 현재 설정이 사용되며, `tunnel`에서 다른 모드로 전환하면 저장된 가로채기 설정이 지워집니다. 그렇지 않으면 다음 시작 시 반영됩니다. 게스트의 각 TCP 연결은 원래 목적지에 대한 SOCKS5 CONNECT로 프록시를 통해 열립니다. 게이트웨이로 향하는 트래픽은 여전히 Mac의 루프백(`127.0.0.1`)으로 직접 연결되며 프록시를 거치지 않습니다. 같은 서브넷에서 실행 중인 다른 가상 머신으로 가는 직접 게스트 간 트래픽도 로컬 피어 스위치에 머물며 `--intercept`(및 `--intercept-udp`)를 거치지 않습니다. 그 경로를 닫으려면 `--nat-peers off`를 지정하세요.
 
 QUIC는 프록시가 전달하지 않는 UDP 위에서 동작하므로 QUIC 앱은 프록시를 우회합니다. `--intercept-block-quic`를 추가하면 게스트의 443 포트 UDP를 버려, 그런 앱이 프록시가 전달할 수 있는 TCP로 폴백하게 만듭니다.
 
@@ -92,8 +92,8 @@ Launchpad에서 시작한 VM은 Launchpad의 환경을 받으며, 여기에는 �
 
 ## 제한 사항
 
-- **IPv4만 지원합니다.** 게스트는 IPv6 주소를 받지 않으며, IPv6 트래픽은 버려집니다.
-- **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. 게스트는 [macOS에 연결](../machines/xcode-and-finder.md)된 동안에만 Mac 자체의 usbmuxd에 나타납니다. 그 밖의 경우에는 머신이 실행되는 동안 `vphone-cli vm info <name>`이 출력하는 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`으로 이 도구들이 머신의 usbmuxd를 사용하도록 지정하세요.
+- **인터넷 연결은 IPv4만 지원합니다.** 게스트에는 IPv6 인터넷 경로가 없지만, `--nat-peers off`가 설정되지 않은 한 IPv6 링크 로컬(`fe80::`)과 멀티캐스트 프레임(mDNS `ff02::fb` 포함)은 같은 서브넷의 실행 중인 머신 간에 직접 전달됩니다.
+- **Mac과 LAN에서는 포워딩된 포트와 호스트 링크를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트와 [호스트 링크](host-link.md) 외에는 Mac이나 LAN에서 이 네트워크로 게스트에 접근할 수 없지만, 같은 서브넷에서 실행 중인 다른 가상 머신끼리는(`--nat-peers off`를 설정하지 않은 한) 서로 직접 통신합니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. 게스트는 [macOS에 연결](../machines/xcode-and-finder.md)된 동안에만 Mac 자체의 usbmuxd에 나타납니다. 그 밖의 경우에는 머신이 실행되는 동안 `vphone-cli vm info <name>`이 출력하는 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`으로 이 도구들이 머신의 usbmuxd를 사용하도록 지정하세요.
 - **ping은 게이트웨이까지만 도달합니다.** 인터넷으로의 ICMP는 전달되지 않으므로, TCP와 UDP가 동작하더라도 게스트에서 `ping 1.1.1.1`은 실패합니다.
 - **처리량은 `vphone-hv`에 의해 제한됩니다.** 모든 패킷이 그 프로세스에서 처리됩니다. 다운로드와 동영상은 동작합니다.
 
