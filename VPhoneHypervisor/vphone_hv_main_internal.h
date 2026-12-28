@@ -413,6 +413,8 @@ void     vphone_hv_sptm_handle_shared_or_nest_op(uint32_t pop, uint64_t x0, uint
                                                  uint64_t *kick_l1s, uint32_t *kick_l1_cnt, bool *kick_bcast,
                                                  uint8_t *tlbi_k, uint64_t *tlbi_va);
 bool     vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
+/* Gives the vCPU the ELR, SPSR, ESR and FAR_EL1 that the guest's kernel has while SPTM runs. */
+void     vphone_hv_put_el1_exception_regs(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf);
 void     vphone_hv_trap_reset(void);
 void     vphone_hv_uart_flush(void);
 void     vphone_hv_uart_observe_char(char ch);

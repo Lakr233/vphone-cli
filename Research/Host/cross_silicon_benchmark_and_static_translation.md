@@ -20,7 +20,7 @@ FairPlay-encrypted App Store IPAs (`Geekbench 6`, `3DMark`) require UIKit, Sprin
 
 ---
 
-## 2. Ten Performance, Static Translation, Shadow MMU, and QoS Optimizations
+## 2. Performance, Static Translation, Shadow MMU, and QoS Optimizations
 
 ### 2.1 Dual-Mode `SCXTNUM_EL1` Hardware Scratchpad (`vphone_hv_vcpu.c`, `vphone_hv_boot.c`, `vphone_hv_trap.c`)
 
@@ -108,6 +108,25 @@ Before the last three, one heavy app launch on an M2 host took about 7.8M `ASPSR
 ### 2.10 Time-Bounded 20 µs Post-I/O VirtIO-blk Poll (`vphone_hv_pci_blk.c`, `vphone_hv_qos.c`)
 
 Promoted `VPHONE_HV_QOS_ROLE_IO_FAST` to `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`) and replaced the 256-iteration (~60 ns) worker spin in `blk_worker_main` with a time-bounded **20 µs** poll immediately following a serviced I/O batch (`hot_poll = true`), sleeping at `0%` CPU in `pthread_cond_wait` whenever idle. This lifted encrypted APFS 4 KiB random read throughput by **`+48.9%` on M5 Pro (`3,572 → 5,318 IOPS`)** and **`+45.8%` on M3 Ultra (`4,075 → 5,942 IOPS`)**.
+
+### 2.11 Register Accesses of an SPTM Call (`vphone_hv_trap.c`)
+
+A call into SPTM costs two exits, `GENTER` and `GEXIT`. In each the VMM exchanges the registers of the guest's kernel for those of SPTM. Calls into `Hypervisor.framework` in one such pair that changes nothing (`make test-guarded-calls` checks these numbers; the VMM reads the `PC` once more in each exit, and `X0` to `X3` when the call changes page tables):
+
+| Registers that work | Before: reads / writes | After: reads / writes |
+| --- | ---: | ---: |
+| M1, M2 (`AMAIR_EL1` holds `ASPSR_GL1`) | 13 / 20 | 14 / 14 |
+| the same with `SCXTNUM_EL0` | 13 / 22 | 16 / 14 |
+| M3 | 13 / 19 | 14 / 14 |
+| M4, M5 | 13 / 21 | 16 / 14 |
+| M6 | 13 / 21 | 16 / 14 |
+
+- **`ELR`, `SPSR`, `ESR` and `FAR_EL1` at `GEXIT`: four writes gone.** While SPTM runs, the vCPU's registers always equal the saved copy `el1_saved[2..5]` when the guest goes on. SPTM cannot reach the registers: its accesses are rewritten to HVCs, and a write now changes the copy and the register. TXM runs at EL0. An exception inside GXF overwrites the registers, but it goes to a slot of `VBAR_GL1`, and the HVC there puts them back before SPTM's handler runs. Before SPTM has set `VBAR_GL1` there are no such slots, so `GEXIT` still writes the registers then. A snapshot saved inside GXF by an older build can hold a write that is only in the copy; loading a snapshot brings the registers up to date.
+- **`SCXTNUM_EL0` at `GENTER` and `GEXIT`: compared, and written only if it differs.** It cannot be left out at `GENTER`. EL0 does not run inside GXF, but it ran before, and it can write this register without an exit. SPTM saves what it reads in `SPRR_PERM_EL0` when it starts TXM and writes it back afterwards, which would turn a value that a program chose into the guest's `SPRR_PERM_EL0`.
+- **`CONTEXTIDR_EL1` (`ESR_GL1`) at `GENTER`: compared, and written only if it differs.** Nearly every call has the same syndrome.
+- **`ASPSR_GL1` at `GENTER`: written only when bit 0 was clear**, where the register was just read. With `AFSR1_EL1` it has to be written, because the register is 0 outside GXF. `AFSR1_EL1` was already written only once in each direction.
+
+No guest has run with this yet, and no time was measured: these are counts. On a vCPU that never ran, a read and a write cost the same on an M5 Pro (8 to 10 ns, median of 401 rounds of 2000 calls), so what the comparisons save depends on what a write costs after an exit.
 
 ---
 

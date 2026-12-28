@@ -866,6 +866,8 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     memset(cpu->root_cache, 0, sizeof(cpu->root_cache));
     memset(cpu->root_cache_rr, 0, sizeof(cpu->root_cache_rr));
     vphone_hv_snap_restore_vcpu_arch(cpu->vcpu, &g_snap_loaded->vcpus[cpu_id]);
+    /* Older builds left what SPTM wrote to these registers in el1_saved until GEXIT. */
+    if (cpu->gxf.guarded) vphone_hv_put_el1_exception_regs(cpu->vcpu, &cpu->gxf);
     uint64_t sctlr = 0ULL;
     (void)hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, &sctlr);
     if ((sctlr & 1ULL) != 0ULL && cpu->gxf.guest_ttbr0_el1 != 0ULL && cpu->shadow) {

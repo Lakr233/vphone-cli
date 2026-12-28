@@ -284,16 +284,11 @@ static void damage_saved_flag(uint8_t value) {
     close(fd);
 }
 
-/* Saves the guest, puts `flag` in the file and loads it. A flush then has to go through the stub, or wait for
- * the one that is running. Waiting for a stub that is not running would be for good. */
-static void check_load(uint64_t app_pc, bool in_stub, uint8_t flag) {
-    char parent[] = "/tmp/vphone-tlbi-stub-XXXXXX";
-    assert(mkdtemp(parent) != NULL);
+/* Runs the guest until it has saved itself. `parent` is an empty folder. */
+static void save_guest(const char *parent, void (*guest)(uint32_t run_no)) {
     snprintf(g_snap_dir, sizeof(g_snap_dir), "%s/snap", parent);
-    g_saved_pc = app_pc;
-    g_saved_in_stub = in_stub;
     fresh_cpu(0U);
-    g_guest = guest_is_saved;
+    g_guest = guest;
     g_runs = 0U;
     g_kicked = dispatch_semaphore_create(0);
     atomic_store(&vphone_hv_g_clean_exit, 0);
@@ -301,6 +296,16 @@ static void check_load(uint64_t app_pc, bool in_stub, uint8_t flag) {
     vphone_hv_ap_vcpu_run(0U, 1U, &g_exit, 0ULL, 0ULL, &g_vctx);
     assert(pthread_join(g_saver, NULL) == 0);
     atomic_store(&vphone_hv_g_clean_exit, 0);
+}
+
+/* Saves the guest, puts `flag` in the file and loads it. A flush then has to go through the stub, or wait for
+ * the one that is running. Waiting for a stub that is not running would be for good. */
+static void check_load(uint64_t app_pc, bool in_stub, uint8_t flag) {
+    char parent[] = "/tmp/vphone-tlbi-stub-XXXXXX";
+    assert(mkdtemp(parent) != NULL);
+    g_saved_pc = app_pc;
+    g_saved_in_stub = in_stub;
+    save_guest(parent, guest_is_saved);
     damage_saved_flag(flag);
 
     vphone_hv_vmm_ctx_t vctx = {0};
@@ -321,6 +326,36 @@ static void check_load(uint64_t app_pc, bool in_stub, uint8_t flag) {
     assert(pc() == k_stub_va + k_stub_vaa_is && cpu->gxf.deferred_tlbi == TLBI_NONE);
     stub_done();
     assert(pc() == app_pc && cpsr() == k_el0 && x0() == k_app_x0);
+    vphone_hv_g_active_vctx = NULL;
+    assert(vphone_snap_remove_tree(parent) == 0);
+}
+
+static const hv_sys_reg_t k_kernel_regs[4] = {HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
+
+/* SPTM runs and has written the kernel's exception registers. Older builds kept that in el1_saved alone. */
+static void guest_is_saved_in_gxf(uint32_t run_no) {
+    assert(run_no == 1U);
+    vphone_hv_t_cpu->gxf.guarded = 1;
+    for (uint32_t i = 0; i < 4U; i++) {
+        vphone_hv_t_cpu->gxf.el1_saved[2U + i] = 100U + i;
+        g_sys_regs[(uint16_t)k_kernel_regs[i]] = 0ULL;
+    }
+    guest_is_at(0xfffffe0007002000ULL, k_el1h_masked);
+    assert(pthread_create(&g_saver, NULL, save_and_stop, NULL) == 0);
+    dispatch_semaphore_wait(g_kicked, DISPATCH_TIME_FOREVER);
+}
+
+static void test_loaded_snapshot_has_what_sptm_wrote(void) {
+    char parent[] = "/tmp/vphone-tlbi-stub-XXXXXX";
+    assert(mkdtemp(parent) != NULL);
+    save_guest(parent, guest_is_saved_in_gxf);
+    vphone_hv_vmm_ctx_t vctx = {0};
+    assert(vphone_hv_snapshot_load_ap_meta(g_snap_dir, &vctx) == 0);
+    vphone_hv_ap_cpu_t *cpu = fresh_cpu(0U);
+    vphone_hv_t_cpu = cpu;
+    assert(vphone_hv_snapshot_restore_vcpu(cpu, 0U) == 0);
+    assert(cpu->gxf.guarded);
+    for (uint32_t i = 0; i < 4U; i++) assert(g_sys_regs[(uint16_t)k_kernel_regs[i]] == 100U + i);
     vphone_hv_g_active_vctx = NULL;
     assert(vphone_snap_remove_tree(parent) == 0);
 }
@@ -476,6 +511,7 @@ int main(void) {
     test_kick_is_not_lost(ram, sh, pause_and_resume);
     test_kick_is_not_lost(ram, sh, halt_and_step);
     test_loaded_snapshot_knows_whether_the_stub_runs();
+    test_loaded_snapshot_has_what_sptm_wrote();
 
     vphone_hv_t_cpu = NULL;
     vphone_shadow_destroy(sh);
