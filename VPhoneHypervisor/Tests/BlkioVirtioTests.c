@@ -193,7 +193,7 @@ static void test_local(void) {
         guest_close(&g);
     }
     struct guest g;
-    vphone_blkio_options_t o = { .trace_path = trace, .inject_read_us = 5000U };
+    vphone_blkio_options_t o = { .trace_path = trace, .inject_read_us = 20000U };
     guest_open(&g, img, &o, 1);
     for (uint32_t r = 0; r < 8U; r++) guest_post(&g, r, BLK_T_IN, r * 512U, 4096U, true, 16U, 1U);
     guest_kick(&g);
@@ -203,9 +203,14 @@ static void test_local(void) {
     size_t n = 0;
     vphone_blktrace_rec_t *v = vphone_blktrace_load(trace, &n, NULL);
     CHECK(v && n == 9U && v[0].op == VPHONE_BLKIO_READ, "trace has %zu records", n);
-    uint32_t worst = 0;
-    for (size_t i = 0; i < n; i++) if (v[i].latency_ns > worst) worst = v[i].latency_ns;
-    CHECK(worst >= 20000000U, "serial worker: the last of 8 reads took only %u ns", worst);
+    uint32_t worst = 0, best = UINT32_MAX;
+    for (size_t i = 0; i < n; i++) {
+        if (v[i].op != VPHONE_BLKIO_READ) continue;
+        if (v[i].latency_ns > worst) worst = v[i].latency_ns;
+        if (v[i].latency_ns < best) best = v[i].latency_ns;
+    }
+    CHECK(best >= 20000000U, "a read took only %u ns", best);
+    CHECK(worst < 8U * 20000000U, "8 reads side by side took %u ns", worst);
     free(v);
     (void)unlink(img);
     (void)unlink(trace);

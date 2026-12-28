@@ -74,6 +74,7 @@ void vphone_pci_int_dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t 
         }
     } else if (dev->kind == DEV_KIND_BLK) {
         vphone_pci_int_blkio_on_reset_locked(dev);
+        vphone_pci_int_blk_on_reset_locked(dev);
     } else if (dev->kind == DEV_KIND_INPUT) {
         dev->u.input.pending_head = dev->u.input.pending_tail = 0U;
     } else if (dev->kind == DEV_KIND_SND) {
