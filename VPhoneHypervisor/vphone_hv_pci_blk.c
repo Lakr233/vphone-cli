@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/queue.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -16,6 +17,9 @@
 /* ---- VirtIO-blk Backend ---- */
 #define BLK_T_APPLE_IN_EXT         0x100U
 #define BLK_T_APPLE_OUT_EXT        0x101U
+#define BLK_DISCARD_SEGS           16U /* Told to the guest */
+
+typedef struct { uint64_t sector; uint32_t num_sectors, flags; } __attribute__((packed)) blk_discard_seg_t;
 
 /* The same for a local and a remote disk: the guest must not see the difference. */
 const char *vphone_pci_int_blk_id(uint8_t apple_role) {
@@ -256,7 +260,7 @@ static void blk_exec_chain(
         if (read_only) {
             status = BLK_S_IOERR;
         } else {
-            struct { uint64_t sector; uint32_t num_sectors; uint32_t flags; } __attribute__((packed)) seg;
+            blk_discard_seg_t seg;
             uint32_t data_r = (chain->r_bytes > sizeof(hdr)) ? (chain->r_bytes - (uint32_t)sizeof(hdr)) : 0U;
             uint64_t total_sectors = blk_size / 512ULL;
             for (uint32_t off = 0; off + sizeof(seg) <= data_r; off += (uint32_t)sizeof(seg)) {
@@ -292,117 +296,396 @@ static void blk_exec_chain(
     *out_used_len = used_len;
 }
 
-#define BLK_BATCH_MAX 32U
-typedef struct { uint16_t head; vq_chain_t chain; uint8_t status; uint32_t used_len; } blk_req_t;
+/* ---- Request queue ----
+ *
+ * One worker thread belongs to the disk. It pops requests and runs them itself, so a guest that waits
+ * for every request never pays for a second thread. Helpers join only while requests take long enough
+ * to be worth a handover (BLK_SLOW_US), and only when there is a request another thread could start:
+ * reads of cached data stay on one thread. A helper is created the first time it is needed and sleeps
+ * when it is not. Every thread looks at the virtqueue again before it sleeps, and one at most polls.
+ *
+ * Order. Requests are kept in the order of the virtqueue. One may start when no unfinished request in
+ * front of it conflicts with it:
+ *  - A read waits for the read it continues, so a stream reaches the host in order. The host reads ahead
+ *    only for such a stream. Other reads run side by side, overlapping ones too.
+ *  - Whatever changes the disk (write, discard) and FLUSH and the Apple barrier run one after another,
+ *    in order. So a FLUSH, and a barrier, starts after every write in front of it is done, and nothing
+ *    is written behind it before it is done.
+ *  - A read conflicts with the writes and discards it overlaps, in both directions: it sees all older
+ *    ones and no newer one. It passes the others, and FLUSH and the barrier.
+ *  - Anything else, WRITE ZEROES included (which is not offered to the guest), runs alone.
+ * This holds across batches, not only within one. Each request is completed as soon as it is done, so
+ * completions can be out of order; interrupts of requests that finish together are merged.
+ *
+ * All of it is under the device lock, except the I/O itself, the interrupt and the atomics, which let
+ * the vCPU skip the lock when it rings the doorbell. */
+
+#define BLK_QUEUE_MAX   32U  /* Requests taken from the virtqueue and not yet completed */
+#define BLK_HELPERS     3U   /* An iPadOS guest starts as fast with 1 to 3 as with 7 */
+#define BLK_POLL_US     20ULL
+#define BLK_SLOW_US     40ULL /* A handover to a sleeping thread costs 5 to 10 us */
+#define BLK_SLOW_STEP   8U    /* Two slow requests among eight fast ones bring the helpers in ... */
+#define BLK_SLOW_MAX    24U   /* ... and 16 fast ones in a row send them away */
+#define BLK_IRQ_HOLD_US 50ULL /* Looked at between requests: a finished one waits this long for others, plus the next request, however slow that is */
+
+typedef enum { BLK_READ, BLK_CHANGE, BLK_ORDER, BLK_ALONE } blk_access_t;
+
+typedef struct blk_req {
+    TAILQ_ENTRY(blk_req) link;
+    uint64_t     first, end; /* Sectors; empty for BLK_ORDER and BLK_ALONE */
+    uint64_t     t_pop;
+    uint32_t     used_len, depth;
+    uint16_t     head;
+    uint8_t      status;
+    bool         running;
+    blk_access_t access;
+    vq_chain_t   chain;
+} blk_req_t;
+
+typedef struct {
+    TAILQ_HEAD(blk_req_list, blk_req) open, free; /* open: in the order of the virtqueue */
+    uint32_t         nopen, nrunning;
+    uint32_t         nhelpers, idle, calls;       /* calls: helpers told to wake up that have not yet */
+    uint32_t         drain_waiters;
+    bool             irq_due, raising;
+    uint64_t         irq_since;
+    uint64_t         poll_ticks, slow_ticks, hold_ticks;
+    _Atomic uint32_t looking; /* Threads that will look at the virtqueue before any slow I/O */
+    _Atomic uint32_t spare;   /* Helpers that can be called */
+    _Alignas(128) _Atomic uint32_t slow; /* Score of late: up with each request over BLK_SLOW_US, down with others */
+    _Alignas(128) pthread_cond_t helper_cond, drained;
+    pthread_t        helpers[BLK_HELPERS];
+    blk_req_t        reqs[BLK_QUEUE_MAX];
+} blk_queue_t;
 
 static uint64_t blk_us_to_ticks(uint64_t us) {
-    static mach_timebase_info_data_t tb;
-    if (tb.denom == 0U) {
-        if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0U) {
-            tb.numer = 125U;
-            tb.denom = 3U;
+    mach_timebase_info_data_t tb;
+    if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0U) tb = (mach_timebase_info_data_t){ 125U, 3U };
+    return (us * 1000ULL * (uint64_t)tb.denom) / (uint64_t)tb.numer;
+}
+
+static uint64_t blk_end_sector(uint64_t first, uint64_t n) { return n > UINT64_MAX - first ? UINT64_MAX : first + n; }
+
+static void blk_classify(blk_req_t *r) {
+    const vq_chain_t *ch = &r->chain;
+    struct virtio_blk_req_hdr hdr;
+    r->access = BLK_ALONE;
+    r->first = r->end = 0ULL;
+    if (ch->r_bytes < sizeof(hdr) || ch->w_bytes < 1U) return;
+    vphone_pci_int_iov_copy(ch->r, ch->nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
+    switch (hdr.type) {
+    case BLK_T_IN:
+    case BLK_T_APPLE_IN_EXT:
+        r->access = BLK_READ;
+        r->first = hdr.sector;
+        r->end = blk_end_sector(hdr.sector, ((uint64_t)ch->w_bytes - 1ULL + 511ULL) / 512ULL);
+        break;
+    case BLK_T_OUT:
+    case BLK_T_APPLE_OUT_EXT: {
+        uint64_t len = hdr.type == BLK_T_OUT ? ch->r_bytes - (uint64_t)sizeof(hdr) + 511ULL : ch->r_bytes;
+        r->access = BLK_CHANGE;
+        r->first = hdr.sector;
+        r->end = blk_end_sector(hdr.sector, len / 512ULL);
+        break;
+    }
+    case BLK_T_FLUSH:
+    case BLK_T_APPLE_BARRIER:
+        r->access = BLK_ORDER;
+        break;
+    case BLK_T_DISCARD: {
+        uint32_t n = (ch->r_bytes - (uint32_t)sizeof(hdr)) / (uint32_t)sizeof(blk_discard_seg_t);
+        if (n == 0U || n > BLK_DISCARD_SEGS) break; /* Alone */
+        r->access = BLK_CHANGE;
+        r->first = UINT64_MAX;
+        for (uint32_t i = 0; i < n; i++) {
+            blk_discard_seg_t s;
+            vphone_pci_int_iov_copy(ch->r, ch->nr, (uint32_t)(sizeof(hdr) + i * sizeof(s)), &s, (uint32_t)sizeof(s), false);
+            uint64_t end = blk_end_sector(s.sector, s.num_sectors);
+            if (s.sector < r->first) r->first = s.sector;
+            if (end > r->end) r->end = end;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* a is in front of b. */
+static bool blk_conflict(const blk_req_t *a, const blk_req_t *b) {
+    if (a->access == BLK_READ && b->access == BLK_READ) return b->first == a->end;
+    if (a->access == BLK_ALONE || b->access == BLK_ALONE) return true;
+    if (a->access != BLK_READ && b->access != BLK_READ) return true;
+    return a->first < b->end && b->first < a->end;
+}
+
+/* The oldest request that may start now. */
+static blk_req_t *blk_startable_locked(blk_queue_t *q) {
+    blk_req_t *r, *e;
+    if (q->nrunning == 0U) return TAILQ_FIRST(&q->open);
+    TAILQ_FOREACH(r, &q->open, link) {
+        if (r->running) continue;
+        for (e = TAILQ_FIRST(&q->open); e != r && !blk_conflict(e, r); e = TAILQ_NEXT(e, link)) {}
+        if (e == r) return r;
+    }
+    return NULL;
+}
+
+/* Takes what fits from the virtqueue. What does not is taken when a request completes. */
+static void blk_fill_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    if (dev->u.blk.stop || atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) return;
+    atomic_store_explicit(&dev->u.blk.kicked, 0U, memory_order_seq_cst);
+    bool measure = dev->u.blk.trace || dev->u.blk.inject_read_us || dev->u.blk.inject_write_us;
+    uint64_t now = 0ULL;
+    blk_req_t *r;
+    while ((r = TAILQ_FIRST(&q->free)) && vphone_pci_int_vq_pop(dev->bus, &dev->vqs[0], &r->head, &r->chain)) {
+        TAILQ_REMOVE(&q->free, r, link);
+        blk_classify(r);
+        r->running = false;
+        r->depth = ++q->nopen;
+        TAILQ_INSERT_TAIL(&q->open, r, link);
+        if (measure && !now) now = vphone_blktrace_now();
+        r->t_pop = now;
+    }
+}
+
+static void *blk_helper_main(void *arg);
+
+static bool blk_is_slow(blk_queue_t *q) { return atomic_load_explicit(&q->slow, memory_order_relaxed) > BLK_SLOW_STEP; }
+
+static void blk_call_helper_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    if (atomic_load_explicit(&q->spare, memory_order_relaxed) == 0U) return;
+    atomic_fetch_sub_explicit(&q->spare, 1U, memory_order_relaxed);
+    q->calls++;
+    if (q->idle >= q->calls) {
+        pthread_cond_signal(&q->helper_cond);
+    } else if (q->nhelpers < BLK_HELPERS &&
+               pthread_create(&q->helpers[q->nhelpers], NULL, blk_helper_main, dev) == 0) {
+        q->nhelpers++;
+    } /* else a helper that is about to start or to go idle takes the call, and the others do the work */
+}
+
+static void blk_wake_drain_locked(blk_queue_t *q) {
+    if (q->drain_waiters > 0U && q->nopen == 0U) pthread_cond_broadcast(&q->drained);
+}
+
+/* Raises the interrupt for all completions so far. Those that arrive meanwhile share the next one. */
+static bool blk_raise_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    if (!q->irq_due || q->raising) return false;
+    q->raising = true;
+    while (q->irq_due) {
+        pending_irq_t irq = {0};
+        q->irq_due = false;
+        if (!dev->u.blk.stop && dev->vqs[0].enable) {
+            vphone_pci_int_dev_prepare_irq_locked(dev, dev->vqs[0].msix_vector, 1U, &irq);
+        }
+        if (!irq.fire) continue;
+        pthread_mutex_unlock(&dev->lock);
+        vphone_pci_int_dispatch_irqs(dev->bus, &irq, 1U);
+        pthread_mutex_lock(&dev->lock);
+    }
+    q->raising = false;
+    blk_wake_drain_locked(q);
+    return true;
+}
+
+static void blk_complete_locked(vphone_pci_dev_t *dev, blk_queue_t *q, blk_req_t *r, uint64_t now) {
+    if (!dev->u.blk.stop && dev->vqs[0].enable) {
+        bool notify = false;
+        if (r->chain.w_bytes >= 1U) {
+            vphone_pci_int_iov_copy(r->chain.w, r->chain.nw, r->chain.w_bytes - 1U, &r->status, 1U, true);
+        }
+        vphone_pci_int_vq_push(dev->bus, &dev->vqs[0], r->head, r->used_len, &notify);
+        if (notify && !q->irq_due) {
+            q->irq_due = true;
+            q->irq_since = now;
         }
     }
-    return (us * 1000ULL * (uint64_t)tb.denom) / (uint64_t)tb.numer;
+    TAILQ_REMOVE(&q->open, r, link);
+    TAILQ_INSERT_HEAD(&q->free, r, link);
+    q->nopen--;
+    q->nrunning--;
+    blk_wake_drain_locked(q);
+}
+
+/* Runs requests until none is left that this thread could start. Returns whether it ran any. */
+static bool blk_serve_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    const bool measure = dev->u.blk.trace || dev->u.blk.inject_read_us || dev->u.blk.inject_write_us;
+    bool ran = false;
+    uint64_t now = 0ULL;
+    for (;;) {
+        /* While requests are fast, what was taken is finished first: fewer looks at memory the guest writes. */
+        blk_req_t *r = blk_is_slow(q) ? NULL : blk_startable_locked(q);
+        /* The guest is told before FLUSH and the barrier, before each request while requests are slow, and before this thread
+         * has nothing to do. While they are fast, a read that turns out to be slow still holds up what finished before it. */
+        if (q->irq_due && (!r || r->access == BLK_ORDER || now - q->irq_since > q->hold_ticks) && blk_raise_locked(dev, q)) continue;
+        if (!r) {
+            blk_fill_locked(dev, q);
+            if (!(r = blk_startable_locked(q))) return ran;
+        }
+        r->running = true;
+        q->nrunning++;
+        ran = true;
+        const bool slow = blk_is_slow(q);
+        if (slow) {
+            atomic_fetch_sub_explicit(&q->looking, 1U, memory_order_seq_cst);
+            /* The doorbell counted on this thread until now. */
+            if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst)) blk_fill_locked(dev, q);
+            if (blk_startable_locked(q)) blk_call_helper_locked(dev, q);
+        }
+        pthread_mutex_unlock(&dev->lock);
+
+        uint64_t t0 = mach_absolute_time();
+        blk_exec_chain(dev->bus, dev->u.blk.fd, dev->u.blk.read_only, dev->u.blk.base_offset, dev->u.blk.size_bytes,
+                       dev->u.blk.cfg.apple_role, &r->chain, &r->status, &r->used_len);
+        if (measure) vphone_pci_int_blk_measure(dev, &r->chain, r->t_pop, r->status, r->depth);
+        now = mach_absolute_time();
+
+        pthread_mutex_lock(&dev->lock);
+        if (slow) atomic_fetch_add_explicit(&q->looking, 1U, memory_order_seq_cst);
+        const uint32_t was = atomic_load_explicit(&q->slow, memory_order_relaxed);
+        uint32_t score = was;
+        if (now - t0 > q->slow_ticks) score = score + BLK_SLOW_STEP < BLK_SLOW_MAX ? score + BLK_SLOW_STEP : BLK_SLOW_MAX;
+        else if (score > 0U) score--;
+        if (score != was) atomic_store_explicit(&q->slow, score, memory_order_relaxed);
+        blk_complete_locked(dev, q, r, now);
+    }
+}
+
+/* Watches for the doorbell for a moment after I/O. A guest that has one request outstanding, such as
+ * APFS metadata and dyld, sends the next within a few us, and is served without a wakeup. */
+static bool blk_poll_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    if (atomic_load_explicit(&q->looking, memory_order_relaxed) != 1U) return false; /* Somebody else does */
+    bool got = false;
+    pthread_mutex_unlock(&dev->lock);
+    uint64_t deadline = mach_absolute_time() + q->poll_ticks;
+    do {
+        for (uint32_t s = 0; s < 32U && !got; s++) {
+            got = atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire) != 0U;
+            __asm__ volatile("yield" ::: "memory");
+        }
+    } while (!got && !dev->u.blk.stop && !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire) &&
+             mach_absolute_time() < deadline);
+    pthread_mutex_lock(&dev->lock);
+    return got;
+}
+
+/* Until every request is completed and the guest has its interrupt. */
+static void blk_drain_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
+    q->drain_waiters++;
+    while (q->nopen > 0U || q->raising) pthread_cond_wait(&q->drained, &dev->lock);
+    q->drain_waiters--;
+}
+
+/* Serves until there is nothing left to do. The vCPU sets kicked and then reads sleeping and looking; here
+ * they are set first and kicked is read after them, so a doorbell is always seen by one side. */
+static void blk_run_locked(vphone_pci_dev_t *dev, blk_queue_t *q, bool worker) {
+    do {
+        atomic_fetch_add_explicit(&q->looking, 1U, memory_order_seq_cst);
+        if (worker) atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
+        while (blk_serve_locked(dev, q) && blk_poll_locked(dev, q)) {}
+        if (worker) atomic_store_explicit(&dev->u.blk.sleeping, 1U, memory_order_seq_cst);
+        atomic_fetch_sub_explicit(&q->looking, 1U, memory_order_seq_cst);
+    } while (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) && !dev->u.blk.stop &&
+             !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire));
+}
+
+static void *blk_helper_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
+    pthread_setname_np("vphone-blk-helper");
+    vphone_pci_dev_t *dev = arg;
+    blk_queue_t *q = dev->u.blk.batch;
+    pthread_mutex_lock(&dev->lock);
+    for (;;) {
+        q->idle++;
+        while (q->calls == 0U && !dev->u.blk.stop) pthread_cond_wait(&q->helper_cond, &dev->lock);
+        q->idle--;
+        if (q->calls == 0U) break;
+        q->calls--;
+        blk_run_locked(dev, q, false);
+        atomic_fetch_add_explicit(&q->spare, 1U, memory_order_relaxed);
+    }
+    pthread_mutex_unlock(&dev->lock);
+    return NULL;
 }
 
 static void *blk_worker_main(void *arg) {
     vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
-    blk_req_t *batch = (blk_req_t *)dev->u.blk.batch;
-    if (!batch) return NULL;
-    const uint64_t poll_budget_ticks = blk_us_to_ticks(20ULL);
-    bool hot_poll = false;
-    while (1) {
-        vphone_pci_worker_quiesce_point(dev->bus);
-        /* Time-bounded 20 us adaptive poll right after servicing an I/O batch catches
-         * queue-depth-1 APFS metadata & dyld bursts in <100 ns without condvar wakeups,
-         * while dropping straight to 0% CPU condvar sleep as soon as I/O goes idle. */
-        bool got = atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire) != 0U;
-        if (!got && hot_poll) {
-            uint64_t deadline = mach_absolute_time() + poll_budget_ticks;
-            while (mach_absolute_time() < deadline) {
-                for (uint32_t s = 0; s < 32U; s++) {
-                    if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire)) { got = true; break; }
-                    __asm__ volatile("yield" ::: "memory");
-                }
-                if (got || dev->u.blk.stop ||
-                    atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) break;
-            }
-        }
-        hot_poll = false;
-        pthread_mutex_lock(&dev->lock);
-        if (!got) {
-            while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) &&
-                   !dev->u.blk.stop &&
-                   !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
-                atomic_store_explicit(&dev->u.blk.sleeping, 1U, memory_order_seq_cst);
-                if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) ||
-                    dev->u.blk.stop ||
-                    atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
-                    atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
-                    break;
-                }
-                pthread_cond_wait(&dev->u.blk.cond, &dev->lock);
-                atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
-            }
-        }
-        if (dev->u.blk.stop) { pthread_mutex_unlock(&dev->lock); break; }
+    blk_queue_t *q = dev->u.blk.batch;
+    if (!q) return NULL;
+    pthread_mutex_lock(&dev->lock);
+    while (!dev->u.blk.stop) {
+        blk_run_locked(dev, q, true);
         if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+            /* Nothing is taken from the virtqueue any more, and the helpers have no state to save. */
+            blk_drain_locked(dev, q);
             pthread_mutex_unlock(&dev->lock);
+            vphone_pci_worker_quiesce_point(dev->bus);
+            pthread_mutex_lock(&dev->lock);
             continue;
         }
-        while (!dev->u.blk.stop && !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
-            atomic_store_explicit(&dev->u.blk.kicked, 0U, memory_order_seq_cst);
-            virtq_t *vq = &dev->vqs[0];
-            uint32_t n = 0;
-            while (n < BLK_BATCH_MAX && vphone_pci_int_vq_pop(dev->bus, vq, &batch[n].head, &batch[n].chain)) n++;
-            if (!n) break;
-            hot_poll = true;
-            int fd = dev->u.blk.fd;
-            bool ro = dev->u.blk.read_only;
-            uint64_t boff = dev->u.blk.base_offset;
-            uint64_t bsz = dev->u.blk.size_bytes;
-            uint8_t role = dev->u.blk.cfg.apple_role;
-            pthread_mutex_unlock(&dev->lock);
-
-            bool measure = dev->u.blk.trace || dev->u.blk.inject_read_us || dev->u.blk.inject_write_us;
-            uint64_t t_pop = measure ? vphone_blktrace_now() : 0ULL;
-            for (uint32_t i = 0; i < n; i++) {
-                blk_exec_chain(
-                    dev->bus, fd, ro, boff, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len
-                );
-                if (measure) vphone_pci_int_blk_measure(dev, &batch[i].chain, t_pop, batch[i].status, i + 1U);
-            }
-
-            pending_irq_t irq = {0};
-            pthread_mutex_lock(&dev->lock);
-            if (!dev->u.blk.stop && dev->vqs[0].enable) {
-                bool notify = false;
-                for (uint32_t i = 0; i < n; i++) {
-                    if (batch[i].chain.w_bytes >= 1U)
-                        vphone_pci_int_iov_copy(
-                            batch[i].chain.w, batch[i].chain.nw,
-                            batch[i].chain.w_bytes - 1U, &batch[i].status, 1U, true
-                        );
-                    vphone_pci_int_vq_push(dev->bus, &dev->vqs[0], batch[i].head, batch[i].used_len, &notify);
-                }
-                if (notify) vphone_pci_int_dev_prepare_irq_locked(dev, dev->vqs[0].msix_vector, 1U, &irq);
-            }
-            pthread_mutex_unlock(&dev->lock);
-            if (irq.fire) vphone_pci_int_dispatch_irqs(dev->bus, &irq, 1U);
-            pthread_mutex_lock(&dev->lock);
+        while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) && !dev->u.blk.stop &&
+               !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+            pthread_cond_wait(&dev->u.blk.cond, &dev->lock);
         }
-        pthread_mutex_unlock(&dev->lock);
     }
+    /* What was taken is still carried out, but the guest is no longer told. */
+    blk_run_locked(dev, q, true);
+    blk_drain_locked(dev, q);
+    pthread_cond_broadcast(&q->helper_cond);
+    pthread_mutex_unlock(&dev->lock);
+    for (uint32_t i = 0; i < q->nhelpers; i++) pthread_join(q->helpers[i], NULL);
+    pthread_cond_destroy(&q->helper_cond);
+    pthread_cond_destroy(&q->drained);
     return NULL;
 }
 
+static blk_queue_t *blk_queue_create(void) {
+    blk_queue_t *q = NULL;
+    if (posix_memalign((void **)&q, _Alignof(blk_queue_t), sizeof(*q)) != 0) return NULL;
+    memset(q, 0, sizeof(*q));
+    TAILQ_INIT(&q->open);
+    TAILQ_INIT(&q->free);
+    for (uint32_t i = 0; i < BLK_QUEUE_MAX; i++) TAILQ_INSERT_TAIL(&q->free, &q->reqs[i], link);
+    pthread_cond_init(&q->helper_cond, NULL);
+    pthread_cond_init(&q->drained, NULL);
+    q->poll_ticks = blk_us_to_ticks(BLK_POLL_US);
+    q->slow_ticks = blk_us_to_ticks(BLK_SLOW_US);
+    q->hold_ticks = blk_us_to_ticks(BLK_IRQ_HOLD_US);
+    atomic_init(&q->spare, BLK_HELPERS);
+    atomic_init(&q->slow, BLK_SLOW_MAX); /* A disk just attached is not in the page cache */
+    return q;
+}
+
+/* The guest gets its buffers back with the reset, so no request may still use them. The virtqueue is
+ * disabled already: what completes here is not reported. */
+void vphone_pci_int_blk_on_reset_locked(vphone_pci_dev_t *dev) {
+    blk_queue_t *q = dev->u.blk.engine ? NULL : dev->u.blk.batch;
+    if (!q) return;
+    q->irq_due = false;
+    q->drain_waiters++;
+    while (q->nopen > 0U) pthread_cond_wait(&q->drained, &dev->lock);
+    q->drain_waiters--;
+}
+
+/* The doorbell, on the vCPU's thread; also called to begin a quiesce. */
 void vphone_pci_int_blk_wakeup_worker(vphone_pci_dev_t *dev) {
     atomic_store_explicit(&dev->u.blk.kicked, 1U, memory_order_seq_cst);
-    if (atomic_load_explicit(&dev->u.blk.sleeping, memory_order_seq_cst)) {
+    blk_queue_t *q = dev->u.blk.engine ? NULL : dev->u.blk.batch;
+    const bool asleep = atomic_load_explicit(&dev->u.blk.sleeping, memory_order_seq_cst) != 0U;
+    const bool slow = q && blk_is_slow(q);
+    if (!asleep && !slow) return; /* The worker is back in a few us, if it does not look right now */
+    if (slow && atomic_load_explicit(&q->looking, memory_order_seq_cst) > 0U &&
+        !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) return;
+    if (asleep) {
         pthread_mutex_lock(&dev->lock);
         pthread_cond_signal(&dev->u.blk.cond);
+        pthread_mutex_unlock(&dev->lock);
+    } else if (atomic_load_explicit(&q->spare, memory_order_relaxed) > 0U) {
+        /* Every thread is in a request that may take a while. One of them may have taken this one already. */
+        pthread_mutex_lock(&dev->lock);
+        if (vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0])) blk_call_helper_locked(dev, q);
         pthread_mutex_unlock(&dev->lock);
     }
 }
@@ -472,7 +755,7 @@ int vphone_pci_attach_blk_opts(
     dev->u.blk.cfg.blk_size = 512U; dev->u.blk.cfg.writeback = 1U;
     if (!read_only) {
         dev->u.blk.cfg.max_discard_sectors = 0x100000U;
-        dev->u.blk.cfg.max_discard_seg = 16U;
+        dev->u.blk.cfg.max_discard_seg = BLK_DISCARD_SEGS;
         dev->u.blk.cfg.discard_sector_alignment = 8U; /* 4 KiB APFS block alignment */
     }
     dev->u.blk.cfg.apple_role = apple_role;
@@ -485,7 +768,7 @@ int vphone_pci_attach_blk_opts(
         if (opts->trace_path && opts->trace_path[0]) dev->u.blk.trace = vphone_blktrace_open(opts->trace_path, bytes);
     }
     if (!engine) {
-        dev->u.blk.batch = malloc(BLK_BATCH_MAX * sizeof(blk_req_t));
+        dev->u.blk.batch = blk_queue_create();
         if (!dev->u.blk.batch) {
             close(fd);
             vphone_blktrace_close(dev->u.blk.trace);

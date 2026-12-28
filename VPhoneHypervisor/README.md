@@ -18,6 +18,7 @@ Standalone, Full-SIP ARM64 `Hypervisor.framework` virtual machine monitor for Ap
 | `vphone_hv_shadow.c` | Per-vCPU O(1) dirty-VA + bijective 64-bit effective SPRR permission key (`vphone_shadow_eff_perm_key`) + SPRR-delta (`idx_mask`) + 512-entry (256x2 2-way) root-cached `Shadow TTBR0` translating Apple SPRR `EL0` attributes to architectural ARMv8 PTEs while preserving 16-bit ASIDs; where `SCXTNUM_EL0` works, EL0 runs copies of the shared cache pages that read `SPRR_PERM_EL0`, while `!scxtnum0` hosts (M3) use a Guest-EL1 inline `el0_ec0` trampoline backed by host-maintained per-vCPU fast-state caves (`make test-code-copies`, `make test-shadow-tlbi`, `make test-owed-flush-model`, `make test-tlbi-stub`) |
 | `vphone_hv_pci.c` | PCIe ECAM (`0x40000000`), BARs (`0x50000000+`), MSI-X + INTx fallback (`0x1fff0040`), Modern VirtIO 1.0 `blk` (`00:01.0`, `queue_size=512`), dual-port `vsock` (`00:02.0`, `1339` `vphoned` + `1338` camera), `net` (`00:03.0`, userspace `SOCK_DGRAM` FD bridge), `rng` (`00:04.0`), `input` multi-touch (`00:05.0`) + keyboard (`00:06.0`), and `snd` (`00:07.0`, macOS `AudioToolbox` PCM output) |
 | `vphone_hv_blkio.h` | Asynchronous disk engine for remote disks: `vphone_hv_blkio.c` (sessions, lifecycle), `_read.c` (cache tiers, loads, read-ahead), `_send.c` (write-behind, flush, barriers), `_nbd.c` (NBD client), `_cache.c` (cache file, boot set), `_file.c` (local backend, thread pool), and `vphone_hv_blktrace.c` (traces). See [Remote disk](#remote-disk) |
+| `vphone_hv_pci_blk.c` | VirtIO-blk device on a plain local image: one worker and helpers for slow reads. See [Local disk](#local-disk) |
 | `vphone_hv_pci_blkio.c` | VirtIO-blk device on top of that engine |
 | `vphone_hv_blkbench.c` | `blkbench`: the engine without a guest, and trace replay |
 | `vphone_hv_periph.c` | ARM PrimeCell `PL061` GPIO button controller (`0x20060000`, `SPI 37`: Home / Power / Vol+ / Vol-) and `pvpanic` (`0x20070000`) |
@@ -101,9 +102,24 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 
 Interrupts that reach the guest's kernel outside GXF are not counted: the GIC delivers them without an exit. Timer interrupts and those between vCPUs therefore show only when they arrive inside GXF.
 
+## Local disk
+
+A plain path given to `--disk` is read and written through the host's page cache. One worker thread takes requests from the virtqueue and runs them itself, and polls for 20 µs after I/O, so a guest with one request outstanding is never handed to another thread. When requests take longer than 40 µs, reads from the SSD in practice, up to 3 helpers start other requests beside it, and each request is completed when it is done. Reads of cached data stay on the worker. Helpers are created when first needed and sleep when idle.
+
+What may run side by side:
+
+- **Reads** do, except that a read which continues another one waits for it: the host reads ahead only for a stream that arrives in order.
+- **Writes, discards, FLUSH and the Apple barrier** run one after another in the order of the virtqueue. FLUSH and the barrier therefore complete only after every write before them. On the root disk both leave the data in the page cache; on the util disk both run `F_FULLFSYNC`.
+- **A read and a write or discard that overlap** keep their order. A read passes the others, FLUSH and the barrier.
+- Everything else runs alone.
+
+A snapshot, a device reset and a detach wait until all requests taken from the virtqueue are done. Requests that finish while an interrupt is being raised share the next one. While requests are fast, an interrupt covers up to 50 µs of them and the request after that; if that one turns out to be slow, those before it wait for it, as they did when a batch had one interrupt.
+
+`make test-blk-queue` holds requests in flight to check all of this, and compares random overlapping requests with a model that runs them in order; it repeats it under ASan and TSan. `make blk-queue-bench` builds a benchmark that needs no guest: `./blk-queue-bench <scratch file> [seconds] [filter]` creates a 2 GiB file and measures reads, mixed and sequential I/O at depths 1, 2, 4 and 32.
+
 ## Remote disk
 
-`--disk nbd://host[:port]/export[,nbd://host2[:port]/export]` serves the disk from an NBD server (fixed newstyle, no TLS, no authentication). The second address is a failover endpoint for the *same* volume. `nbd+unix:///export?socket=<path>` and `file://<path>` use the same engine. Plain paths keep the synchronous worker in `vphone_hv_pci_blk.c`. In `vphone_hv_config_t` the options are the `disk_io` struct. DFU mode needs a local image.
+`--disk nbd://host[:port]/export[,nbd://host2[:port]/export]` serves the disk from an NBD server (fixed newstyle, no TLS, no authentication). The second address is a failover endpoint for the *same* volume. `nbd+unix:///export?socket=<path>` and `file://<path>` use the same engine. Plain paths are served by `vphone_hv_pci_blk.c` ([Local disk](#local-disk)). In `vphone_hv_config_t` the options are the `disk_io` struct. DFU mode needs a local image.
 
 ```sh
 ./vphone-hv --fw-dir ./fw --boot-disk --disk nbd://10.0.0.2:10809/vm1,nbd://10.0.0.3:10809/vm1 \
@@ -152,7 +168,7 @@ make blkbench
 ./blkbench nbd://10.0.0.2:10809/vm1 --replay boot.trace [--think] [--allow-writes]
 ```
 
-Write-behind, the memory and file caches, read-ahead and boot-set prefetch can each be switched off (`--disk-no-…`, or by leaving out the path). On a plain image the injected latency is added one request after another, as the synchronous worker would meet it.
+Write-behind, the memory and file caches, read-ahead and boot-set prefetch can each be switched off (`--disk-no-…`, or by leaving out the path). On a plain image the injected latency is added on the thread that runs the request, so reads wait for it side by side (at most 4), and writes and flushes one after another.
 
 `make test-blkio` runs the engine against a fake server that delays, reorders, drops, lies and crashes, then repeats it under ASan and TSan. It uses `/opt/homebrew/bin/qemu-nbd` (or `$QEMU_NBD`) for one more test if present.
 
