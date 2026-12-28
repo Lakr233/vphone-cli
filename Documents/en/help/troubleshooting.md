@@ -4,7 +4,7 @@ Find the symptom or error message you see, then follow the fix under it. For net
 
 ## `host preflight` fails, or the VM does not start
 
-vphone runs only on a physical Apple Silicon Mac with macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
+vphone runs only on a physical Apple Silicon Mac with macOS 26 or newer (tested and supported; older macOS versions are unsupported). Run the preflight from the `VPhone.bundle` you use:
 
 ```sh
 vphone-cli host preflight

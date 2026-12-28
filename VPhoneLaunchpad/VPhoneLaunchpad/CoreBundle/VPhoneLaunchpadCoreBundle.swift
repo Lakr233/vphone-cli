@@ -731,7 +731,7 @@ final class VPhoneLaunchpadCoreBundle {
             progress.steps = [.download: .passed, .verify: .passed, .install: .passed, .policy: .passed, .preflight: .failed]
             progress.error = VPhoneLaunchpadError(
                 String(localized: "Host preflight failed. Fix the issue and retry, or skip to use this version anyway."),
-                detail: "vphone-hv needs macOS 15.2 or later. This Mac runs macOS 15.1.0.",
+                detail: "vphone-hv requires macOS 26 or later (tested and supported). This Mac runs macOS 15.7.0.",
             )
             self.progress = progress
             installed = VPhoneLaunchpadPreview.releases.dropFirst().map { release in

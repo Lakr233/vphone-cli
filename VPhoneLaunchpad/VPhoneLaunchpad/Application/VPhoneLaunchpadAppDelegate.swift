@@ -47,7 +47,40 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         mainWindow.window?.delegate = self
         mainWindow.open()
         isLaunched = true
+        guard confirmLaunchOnCurrentMacOS() else {
+            return
+        }
         importOpened()
+    }
+
+    /// Shown on every launch after opening the main window (so the control
+    /// socket for `vphone-launchpad-cli` is already up) when running on a
+    /// macOS version older than 26, without a "do not show again" suppression,
+    /// so users know older host OS releases are untested and unsupported.
+    private func confirmLaunchOnCurrentMacOS() -> Bool {
+        #if DEBUG
+            if VPhoneLaunchpadPreview.isActive {
+                return true
+            }
+        #endif
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        guard !VPhoneLaunchpadHostSetup.isSupportedMacOS(version) else {
+            return true
+        }
+        let versionText = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Unsupported macOS Version")
+        alert.informativeText = String(
+            localized: "vphone is tested and supported on macOS 26 or later. This Mac runs macOS \(versionText). Errors and bug reports on older macOS versions are not supported.",
+        )
+        alert.addButton(withTitle: String(localized: "Continue"))
+        alert.addButton(withTitle: String(localized: "Quit"))
+        if alert.runModal() == .alertSecondButtonReturn {
+            VPhoneLaunchpadRelaunch.quit()
+            return false
+        }
+        return true
     }
 
     func applicationSupportsSecureRestorableState(_: NSApplication) -> Bool {

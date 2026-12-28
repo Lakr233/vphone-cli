@@ -9,7 +9,7 @@ Run a virtual iPhone on an Apple Silicon Mac.
 
 ![Virtual iPhone running on macOS](Documents/demo.jpeg)
 
-vphone-cli runs iOS and cloudOS for security research, reverse engineering, and debugging. It needs an Apple Silicon Mac with macOS 15.2 or newer. Guests run on Apple's public `Hypervisor.framework`, so System Integrity Protection stays fully enabled.
+vphone-cli runs iOS and cloudOS for security research, reverse engineering, and debugging. It needs an Apple Silicon Mac with macOS 26 or newer. Guests run on Apple's public `Hypervisor.framework`, so System Integrity Protection stays fully enabled.
 
 A running guest can [connect to your Mac over USB](https://lakr233.github.io/vphone-cli/launchpad/usb-connection) for Xcode and Finder, like an iPhone on a cable.
 

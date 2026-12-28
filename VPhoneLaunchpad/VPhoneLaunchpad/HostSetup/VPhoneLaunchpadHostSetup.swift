@@ -35,7 +35,7 @@ struct VPhoneLaunchpadHostCheck: Identifiable, Equatable {
 final class VPhoneLaunchpadHostSetup {
     private(set) var checks: [VPhoneLaunchpadHostCheck] = [
         .init(kind: .chip, title: String(localized: "Apple Silicon")),
-        .init(kind: .macOS, title: String(localized: "macOS 15.2 or later")),
+        .init(kind: .macOS, title: String(localized: "macOS 26 or later")),
         .init(kind: .physicalMac, title: String(localized: "Physical Mac")),
         .init(kind: .libraryVolume, title: String(localized: "Library on APFS")),
         .init(kind: .developerTools, title: String(localized: "Developer Tools")),
@@ -295,13 +295,21 @@ final class VPhoneLaunchpadHostSetup {
         return (.passed, sysctlString("machdep.cpu.brand_string") ?? "arm64")
     }
 
-    private nonisolated static func macOSVersion() -> (VPhoneLaunchpadStatus, String) {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
+    nonisolated static let supportedMacOSMajorVersion = 26
+
+    nonisolated static func isSupportedMacOS(_ version: OperatingSystemVersion) -> Bool {
+        version.majorVersion >= supportedMacOSMajorVersion
+    }
+
+    nonisolated static func macOSVersionStatus(for version: OperatingSystemVersion) -> (VPhoneLaunchpadStatus, String) {
         let text = "\(version.majorVersion).\(version.minorVersion)"
-        let floor = OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)
-        return ProcessInfo.processInfo.isOperatingSystemAtLeast(floor)
+        return isSupportedMacOS(version)
             ? (.passed, text)
             : (.failed, String(localized: "macOS \(text) is not supported"))
+    }
+
+    private nonisolated static func macOSVersion() -> (VPhoneLaunchpadStatus, String) {
+        macOSVersionStatus(for: ProcessInfo.processInfo.operatingSystemVersion)
     }
 
     private nonisolated static func physicalMac() -> (VPhoneLaunchpadStatus, String) {

@@ -4,7 +4,7 @@
 
 ## `host preflight`가 실패하거나 가상 머신이 시작되지 않음
 
-vphone은 macOS 15.2 이상을 실행하는 물리 Apple Silicon Mac에서만 실행됩니다. 사용하는 `VPhone.bundle`에서 사전 점검을 실행하세요.
+vphone은 macOS 26 이상(테스트 및 지원 대상, 이전 macOS 버전은 미지원)을 실행하는 물리 Apple Silicon Mac에서만 실행됩니다. 사용하는 `VPhone.bundle`에서 사전 점검을 실행하세요.
 
 ```sh
 vphone-cli host preflight

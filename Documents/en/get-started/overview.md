@@ -18,7 +18,7 @@ vphone-cli runs a virtual iPhone on an Apple Silicon Mac, for security research,
 
 ## Requirements
 
-- A physical Apple Silicon Mac running macOS 15.2 or newer. It does not work in a macOS VM.
+- A physical Apple Silicon Mac running macOS 26 or newer (tested and supported; older macOS versions are unsupported). It does not work in a macOS VM.
 - Free disk space. Each VM has a 64 GB virtual disk by default, and firmware takes more.
 - A network connection. Restoring the system fetches signing tickets online.
 - No host security changes. System Integrity Protection (SIP) stays fully enabled, with no macOS Recovery step. See [Host Setup](host-setup.md).

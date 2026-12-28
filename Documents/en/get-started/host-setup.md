@@ -5,7 +5,7 @@ Check that your Mac can run vphone. You change no host security setting: System 
 ## Requirements
 
 - An Apple Silicon Mac. vphone is checked on M1, M2, M3, M4, M5 and M6.
-- macOS 15.2 or newer.
+- macOS 26 or newer (tested and supported; errors on older macOS versions are not supported).
 - A physical Mac. `vphone-hv` does not run inside a macOS VM.
 
 ## Macs with M1
@@ -22,7 +22,7 @@ Every machine runs in `vphone-hv`, which ships in `VPhone.bundle/Contents/MacOS`
 vphone-cli host preflight
 ```
 
-The preflight fails when the Mac runs a macOS older than 15.2 or is itself a VM, or when `vphone-hv` is missing its entitlement.
+The preflight fails when the Mac runs a macOS older than 15.2 or is itself a VM, or when `vphone-hv` is missing its entitlement, and warns on macOS versions older than 26 (which are unsupported). Launchpad also displays an unsupported-macOS notice on every launch when running on macOS older than 26.
 
 ## Administrator password
 

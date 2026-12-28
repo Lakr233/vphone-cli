@@ -1,6 +1,6 @@
 # Legacy Versions (Deprecated)
 
-vphone 1.x and 2.x are deprecated and get no fixes. No Mac needs them: from 3.3.0, vphone runs on every Apple Silicon Mac with macOS 15.2 or newer. Install the current version from [Downloads](../get-started/downloads.md). Read this page only to move an old machine, or if you still have an old release.
+vphone 1.x and 2.x are deprecated and get no fixes. No Mac needs them: from 3.3.0, vphone runs on every Apple Silicon Mac with macOS 26 or newer. Install the current version from [Downloads](../get-started/downloads.md). Read this page only to move an old machine, or if you still have an old release.
 
 ## Move a 2.x machine to the current version
 

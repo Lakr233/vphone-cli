@@ -30537,40 +30537,6 @@
         }
       }
     },
-    "macOS 15.2 or later" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 or later"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 以降"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 이상"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 trở lên"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 或更高版本"
-          }
-        }
-      }
-    },
     "macOS refused vphone-launchpad's helper access to %@. A library on an external or network volume needs Full Disk Access for the helper: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, enter %@, then try again." : {
       "localizations" : {
         "en" : {
@@ -31417,6 +31383,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在升级模板…"
+          }
+        }
+      }
+    },
+    "macOS 26 or later" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 26 or later"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 26 以降"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 26 이상"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 26 trở lên"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 26 或更高版本"
+          }
+        }
+      }
+    },
+    "Unsupported macOS Version" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported macOS Version"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サポート対象外の macOS バージョン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지원되지 않는 macOS 버전"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên bản macOS không được hỗ trợ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支持的 macOS 版本"
+          }
+        }
+      }
+    },
+    "vphone is tested and supported on macOS 26 or later. This Mac runs macOS %@. Errors and bug reports on older macOS versions are not supported." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone is tested and supported on macOS 26 or later. This Mac runs macOS %@. Errors and bug reports on older macOS versions are not supported."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone は macOS 26 以降でのみテストおよびサポートされています。この Mac は macOS %@ を実行しています。古い macOS バージョンでのエラーや不具合報告はサポート対象外です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone은 macOS 26 이상에서만 테스트 및 지원됩니다. 이 Mac은 macOS %@을(를) 실행 중입니다. 이전 macOS 버전의 오류 및 버그 제보는 지원되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone chỉ được kiểm thử và hỗ trợ trên macOS 26 trở lên. Máy Mac này đang chạy macOS %@. Các lỗi và báo cáo sự cố trên phiên bản macOS cũ hơn không được hỗ trợ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone 仅在 macOS 26 及更高版本上测试与支持。当前 Mac 运行的是 macOS %@，旧版本 macOS 上的错误与问题报告不予受理。"
           }
         }
       }
