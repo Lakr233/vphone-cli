@@ -43,6 +43,12 @@ static struct {
     uint64_t ctrl;
 } g_avp_rtc;
 
+/* A device asserted its line or sent a message. */
+static void irq_raised(void) {
+    atomic_fetch_add_explicit(&vphone_hv_g_irq_raised_cnt, 1ULL, memory_order_relaxed);
+    vphone_hv_vcpu_notify_irq();
+}
+
 static uint64_t avp_rtc_mono_us(void) {
     struct timespec ts = {0, 0};
     (void)clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
@@ -66,7 +72,7 @@ static void avp_rtc_ensure_init_locked(void) {
 static void avp_rtc_update_irq_locked(void) {
     bool lvl = (g_avp_rtc.imsc & g_avp_rtc.ris) != 0ULL;
     hv_gic_set_spi(VPHONE_SPI_AVP_RTC, lvl);
-    if (lvl) vphone_hv_vcpu_notify_irq();
+    if (lvl) irq_raised();
 }
 
 uint64_t vphone_avp_rtc_read_locked(uint64_t off) {
@@ -314,19 +320,19 @@ void vphone_avp_cfg_dma_write_locked(uint64_t req_gpa) {
 void vphone_hv_pci_msi_cb(uint64_t a, uint32_t d, uint32_t fb, void *ctx) {
     (void)ctx;
     if (a && hv_gic_send_msi(a, d) == HV_SUCCESS) {
-        vphone_hv_vcpu_notify_irq();
+        irq_raised();
         return;
     }
     if (fb >= 32U && fb < 1020U) {
         hv_gic_set_spi(fb, true);
-        vphone_hv_vcpu_notify_irq();
+        irq_raised();
     }
 }
 
 void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx) {
     (void)ctx;
     hv_gic_set_spi(spi, lvl);
-    if (lvl) vphone_hv_vcpu_notify_irq();
+    if (lvl) irq_raised();
 }
 
 static uint32_t aes_resolve_spi_locked(void) {
@@ -352,7 +358,7 @@ static void aes_sync_irq_locked(bool allow_resolve) {
     uint32_t en = __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE);
     bool lvl = (st & en) != 0U;
     hv_gic_set_spi(spi, lvl);
-    if (lvl) vphone_hv_vcpu_notify_irq();
+    if (lvl) irq_raised();
 }
 
 void vphone_aes_write(uint64_t off, uint64_t val) {

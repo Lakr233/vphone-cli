@@ -133,12 +133,6 @@ static atomic_int g_preempted_pt_overflow = 0;
 /* Where SPTM hands an interrupted call to XNU. It is not in XNU's vector table at VBAR_EL1. */
 static _Atomic uint64_t g_sptm_delegate_pc = 0;
 
-static inline bool is_pt_modifying_sptm_op(uint32_t op) {
-    /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
-    return (op >= 1U && op <= 15U && op != 13U) ||
-           op == 21U || op == 39U || op == 42U || op == 43U || op == 44U;
-}
-
 /* Calls whose handler needs only their registers and may run twice. RETYPE (1) is the one interrupted most often, by far;
  * all that its handler does concerns the one page in X0. */
 static inline bool is_exact_replayable_sptm_op(uint32_t op) {
@@ -340,7 +334,7 @@ void vphone_hv_sptm_on_genter(vphone_hv_ap_cpu_t *cpu, uint32_t gimm, uint64_t p
     } else if (!gimm) {
         cpu->pending_op = 0U;
         uint32_t op = (uint32_t)(x16 & 0xffffU);
-        if ((x16 >> 16) == 0ULL && is_pt_modifying_sptm_op(op)) {
+        if ((x16 >> 16) == 0ULL && vphone_hv_is_pt_modifying_sptm_op(op)) {
             cpu->pending_op = op;
             cpu->pending_x16 = x16;
             cpu->pending_x0 = x0;
@@ -356,7 +350,7 @@ uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t
     vphone_hv_gxf_state_t *gxf = &cpu->gxf;
     uint32_t pop = cpu->pending_op;
     cpu->pending_op = 0U;
-    if (is_pt_modifying_sptm_op(pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc) {
+    if (vphone_hv_is_pt_modifying_sptm_op(pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc) {
         /* This PT-modifying SPTM call was interrupted and delegated to XNU;
          * tag the thread so its subsequent sptm_return_from_exception resyncs. */
         preempted_pt_mark(tid, pop, cpu->pending_x0, cpu->pending_x1, cpu->pending_x2, cpu->pending_x3, gxf->genter_ret_pc);
@@ -943,11 +937,12 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
     } else if (imm >= 0x4740U && imm < 0x4760U) {
         vphone_hv_t_cpu->genter_cnt++; uint32_t gimm = imm - 0x4740U;
         uint64_t x16 = !gimm ? vphone_hv_get_gpr(16) : 0ULL;
+        vphone_hv_count_genter(&vphone_hv_t_cpu->calls, gimm, x16);
         bool is_resume = (gimm == 1U) || (!gimm && is_sptm_resume_x16(x16));
         uint64_t tid = 0ULL, x0 = 0ULL, x1 = 0ULL, x2 = 0ULL;
         if (is_resume) {
             if (preempted_pt_any_active()) hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
-        } else if (!gimm && (x16 >> 16) == 0ULL && is_pt_modifying_sptm_op((uint32_t)(x16 & 0xffffU))) {
+        } else if (!gimm && (x16 >> 16) == 0ULL && vphone_hv_is_pt_modifying_sptm_op((uint32_t)(x16 & 0xffffU))) {
             x0 = vphone_hv_get_gpr(0); x1 = vphone_hv_get_gpr(1); x2 = vphone_hv_get_gpr(2);
             vphone_hv_t_cpu->pending_x3 = vphone_hv_get_gpr(3);
         }
@@ -984,7 +979,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         uint32_t cur_pop = vphone_hv_t_cpu->pending_op;
         uint64_t tid = 0ULL;
         if (cur_pop == 0xffU ||
-            (is_pt_modifying_sptm_op(cur_pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc)) {
+            (vphone_hv_is_pt_modifying_sptm_op(cur_pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc)) {
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
         }
         uint32_t pop = vphone_hv_sptm_on_gexit(vphone_hv_t_cpu, tid, elr_gl1);
@@ -1323,7 +1318,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         set_elr_gl1(vcpu, gxf, cv[0]);
         set_spsr_gl1(vcpu, gxf, cv[1]);
         set_esr_gl1(vcpu, gxf, cv[2]);
-        vphone_hv_t_cpu->vbar_cnt++; return emulate_vbar_slot(gxf, slot);
+        vphone_hv_t_cpu->vbar_cnt++; vphone_hv_t_cpu->calls.vector[slot]++; return emulate_vbar_slot(gxf, slot);
     } else if (imm == 0x5058U) {
         vphone_hv_t_cpu->el0_ec0_cnt++;
         uint64_t hook_base = vctx->el0_ec0_hvc_va ? vctx->el0_ec0_hvc_va : vctx->hooks.el0_ec0_hook_va;

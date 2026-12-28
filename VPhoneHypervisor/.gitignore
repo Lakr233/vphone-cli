@@ -17,6 +17,9 @@ PowerSourceTests
 ShadowTLBITests
 OwedFlushModel
 TLBIStubTests
+GuardedCallTests
+blk-queue-bench
+blk-queue-tests*
 RamEntryTests
 SepMboxTests
 NvramBankTests
