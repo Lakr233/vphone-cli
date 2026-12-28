@@ -17,9 +17,9 @@
 #define SHADOW_BANK_PAGES    (VPHONE_SHADOW_PAGES / SHADOW_BANKS)
 #define SHADOW_CHUNK_PAGES   1024U
 #define SHADOW_NUM_CHUNKS    (VPHONE_SHADOW_PAGES / SHADOW_CHUNK_PAGES)
-#define SHADOW_HASH_BITS     14U
+#define SHADOW_HASH_BITS     16U
 #define SHADOW_HASH_SZ       (1U << SHADOW_HASH_BITS)
-#define SHADOW_GPA_HASH_BITS 14U
+#define SHADOW_GPA_HASH_BITS 16U
 #define SHADOW_GPA_HASH_SZ   (1U << SHADOW_GPA_HASH_BITS)
 #define SHADOW_MAX_ROOTS     512U
 #define SHADOW_QUAR_SZ       256U
@@ -45,8 +45,10 @@ _Static_assert(CODE_COPY_MAX < 65535U && CODE_COPY_NUM_CHUNKS <= 64U &&
                    CODE_COPY_HTAB_SZ >= CODE_COPY_MAX * 2U,
                "CODE_COPY_MAX must fit in uint16_t 1-based slots, 64-bit chunk mask, and <=50% load hash table");
 
-_Static_assert(VPHONE_SHADOW_PAGES <= 32767 && (VPHONE_SHADOW_PAGES % SHADOW_BANKS) == 0,
-               "VPHONE_SHADOW_PAGES must fit in int16_t two-bank indices");
+_Static_assert(VPHONE_SHADOW_PAGES <= 65534U && SHADOW_NUM_CHUNKS <= 64U &&
+                   (VPHONE_SHADOW_PAGES % SHADOW_BANKS) == 0U &&
+                   (VPHONE_SHADOW_PAGES % SHADOW_CHUNK_PAGES) == 0U,
+               "VPHONE_SHADOW_PAGES must fit in 1-based uint16_t root tags (< 0xffff) and 64-bit chunk mask");
 
 typedef struct { atomic_uint_fast64_t l2_pa, owner; } l2_owner_slot_t;
 
@@ -206,7 +208,7 @@ typedef struct {
     uint64_t guest_pa, sprr0, sprr1, eff_key, shared_gen, last_sync_seq;
     uint64_t tag_ep, tag_nf, tag_rv, tag_sv;
     uint32_t refcnt;
-    int16_t  parent_idx, next_hash, next_gpa, next_free;
+    int32_t  parent_idx, next_hash, next_gpa, next_free;
     uint16_t parent_slot;
     uint8_t  level, bank, in_use, initialized, tag_valid;
 } shadow_page_meta_t;
@@ -227,9 +229,10 @@ struct vphone_shadow {
     uint8_t *guest_ram, *arena;
     uint64_t dram_base, dram_size, ipa_base, sync_seq;
     shadow_page_meta_t *meta;
-    int16_t  key_heads[SHADOW_HASH_SZ], gpa_heads[SHADOW_GPA_HASH_SZ];
-    uint32_t active_bank, bank_bump[SHADOW_BANKS], bank_live[SHADOW_BANKS], chunk_mapped_mask;
-    int16_t  free_head[SHADOW_BANKS], quarantine[SHADOW_BANKS][SHADOW_QUAR_SZ];
+    int32_t  key_heads[SHADOW_HASH_SZ], gpa_heads[SHADOW_GPA_HASH_SZ];
+    uint32_t active_bank, bank_bump[SHADOW_BANKS], bank_live[SHADOW_BANKS];
+    uint64_t chunk_mapped_mask;
+    int32_t  free_head[SHADOW_BANKS], quarantine[SHADOW_BANKS][SHADOW_QUAR_SZ];
     uint16_t qpos[SHADOW_BANKS];
     uint64_t roots[SHADOW_MAX_ROOTS];
     _Atomic uint64_t full_syncs, va_syncs, ptes, tlbis;
@@ -416,8 +419,8 @@ static inline uint64_t shadow_leaf(vphone_shadow_t *sh, uint64_t pte, const sprr
 static inline void recycle_zeroed_page(vphone_shadow_t *sh, uint32_t idx) {
     uint32_t b = sh->meta[idx].bank;
     uint16_t qp = sh->qpos[b];
-    int16_t old = sh->quarantine[b][qp];
-    sh->quarantine[b][qp] = (int16_t)idx;
+    int32_t old = sh->quarantine[b][qp];
+    sh->quarantine[b][qp] = (int32_t)idx;
     sh->qpos[b] = (uint16_t)((qp + 1U) & (SHADOW_QUAR_SZ - 1U));
     if (old >= 0) { sh->meta[old].next_free = sh->free_head[b]; sh->free_head[b] = old; }
 }
@@ -477,7 +480,7 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uin
                           uint8_t level, bool alloc, uint32_t *out_idx, bool *out_reset) {
     uint64_t eff_key = vphone_shadow_eff_perm_key(sprr0, sprr1);
     uint32_t kh = key_hash(gpa, eff_key, level);
-    for (int16_t cur = sh->key_heads[kh]; cur >= 0; cur = sh->meta[cur].next_hash) {
+    for (int32_t cur = sh->key_heads[kh]; cur >= 0; cur = sh->meta[cur].next_hash) {
         const shadow_page_meta_t *m = &sh->meta[cur];
         if (m->guest_pa == gpa && m->eff_key == eff_key && m->level == level) {
             *out_idx = (uint32_t)cur;
@@ -491,12 +494,12 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uin
     else { switch_active_bank(sh); if (out_reset) *out_reset = true; return false; }
 
     uint32_t chunk = idx / SHADOW_CHUNK_PAGES;
-    if (!(sh->chunk_mapped_mask & (1U << chunk))) {
+    if (!(sh->chunk_mapped_mask & (1ULL << chunk))) {
         size_t chunk_off = (size_t)chunk * SHADOW_CHUNK_PAGES * VPHONE_PAGE_SZ;
         size_t chunk_sz = (size_t)SHADOW_CHUNK_PAGES * VPHONE_PAGE_SZ;
         if (hv_vm_map(sh->arena + chunk_off, sh->ipa_base + chunk_off, chunk_sz,
                       HV_MEMORY_READ | HV_MEMORY_WRITE) == HV_SUCCESS)
-            sh->chunk_mapped_mask |= (1U << chunk);
+            sh->chunk_mapped_mask |= (1ULL << chunk);
     }
     uint8_t *page_ptr = sh->arena + (size_t)idx * VPHONE_PAGE_SZ;
     memset(page_ptr, 0, VPHONE_PAGE_SZ);
@@ -505,9 +508,9 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uin
     meta_init_empty(m, b);
     m->guest_pa = gpa; m->sprr0 = sprr0; m->sprr1 = sprr1; m->eff_key = eff_key;
     m->level = level; m->in_use = 1U;
-    m->next_hash = sh->key_heads[kh]; sh->key_heads[kh] = (int16_t)idx;
+    m->next_hash = sh->key_heads[kh]; sh->key_heads[kh] = (int32_t)idx;
     uint32_t gh = gpa_hash(gpa);
-    m->next_gpa = sh->gpa_heads[gh]; sh->gpa_heads[gh] = (int16_t)idx;
+    m->next_gpa = sh->gpa_heads[gh]; sh->gpa_heads[gh] = (int32_t)idx;
     sh->bank_live[b]++;
     *out_idx = idx;
     return true;
@@ -521,7 +524,7 @@ static inline void unlink_child_slot(vphone_shadow_t *sh, uint64_t old_se,
     shadow_page_meta_t *cm = &sh->meta[cidx];
     if (cm->refcnt > 0U) {
         cm->refcnt--;
-        if (cm->parent_idx == (int16_t)parent_idx && cm->parent_slot == (uint16_t)slot)
+        if (cm->parent_idx == (int32_t)parent_idx && cm->parent_slot == (uint16_t)slot)
             cm->parent_idx = -1;
         if (cm->refcnt == 0U && !cm->in_use && cm->bank == sh->active_bank)
             recycle_zeroed_page(sh, cidx);
@@ -565,7 +568,7 @@ static bool link_child(vphone_shadow_t *sh, uint32_t parent_idx, uint32_t slot,
         if (old_se & 3ULL) *tlbi = true;
         s_tbl[slot] = new_se;
         shadow_page_meta_t *cm = &sh->meta[cidx];
-        if (++cm->refcnt == 1U) { cm->parent_idx = (int16_t)parent_idx; cm->parent_slot = (uint16_t)slot; }
+        if (++cm->refcnt == 1U) { cm->parent_idx = (int32_t)parent_idx; cm->parent_slot = (uint16_t)slot; }
         else cm->parent_idx = -1;
     }
     *out_child_gpa = gpa; *out_child_idx = cidx;
@@ -575,7 +578,7 @@ static bool link_child(vphone_shadow_t *sh, uint32_t parent_idx, uint32_t slot,
 static uint32_t collect_gpa_variants(const vphone_shadow_t *sh, uint64_t gpa, uint8_t level,
                                      bool require_init, uint32_t *out, uint32_t max_out) {
     uint32_t cnt = 0, gh = gpa_hash(gpa);
-    for (int16_t cur = sh->gpa_heads[gh]; cur >= 0; cur = sh->meta[cur].next_gpa) {
+    for (int32_t cur = sh->gpa_heads[gh]; cur >= 0; cur = sh->meta[cur].next_gpa) {
         const shadow_page_meta_t *m = &sh->meta[cur];
         if (m->guest_pa == gpa && m->level == level && (!require_init || m->initialized)) {
             if (cnt < max_out) out[cnt] = (uint32_t)cur;
@@ -1682,7 +1685,7 @@ uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uin
     uint32_t gh = gpa_hash(guest_pa), flags = 0U;
     pthread_rwlock_rdlock(&sh->rwlock);
     bool hit_gpa = false;
-    for (int16_t cur = sh->gpa_heads[gh]; cur >= 0; cur = sh->meta[cur].next_gpa) {
+    for (int32_t cur = sh->gpa_heads[gh]; cur >= 0; cur = sh->meta[cur].next_gpa) {
         if (sh->meta[cur].guest_pa == guest_pa) { hit_gpa = true; break; }
     }
     pthread_rwlock_unlock(&sh->rwlock);
@@ -1690,12 +1693,12 @@ uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uin
 
     pthread_rwlock_wrlock(&sh->rwlock);
     uint64_t single_owner = 0ULL;
-    int16_t *gprev = &sh->gpa_heads[gh], cur = *gprev;
+    int32_t *gprev = &sh->gpa_heads[gh], cur = *gprev;
 
     while (cur >= 0) {
         uint32_t idx = (uint32_t)cur;
         shadow_page_meta_t *m = &sh->meta[idx];
-        int16_t next_g = m->next_gpa;
+        int32_t next_g = m->next_gpa;
         if (m->guest_pa != guest_pa) { gprev = &m->next_gpa; cur = next_g; continue; }
 
         if (m->level == 1U) flags |= VPHONE_SHADOW_INV_L1;
@@ -1707,7 +1710,7 @@ uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uin
         m->next_gpa = -1;
 
         uint32_t kh = key_hash(m->guest_pa, m->eff_key, m->level);
-        for (int16_t *kprev = &sh->key_heads[kh]; *kprev >= 0; kprev = &sh->meta[*kprev].next_hash) {
+        for (int32_t *kprev = &sh->key_heads[kh]; *kprev >= 0; kprev = &sh->meta[*kprev].next_hash) {
             if ((uint32_t)(*kprev) == idx) { *kprev = m->next_hash; break; }
         }
         m->next_hash = -1;
@@ -1812,7 +1815,7 @@ vphone_shadow_t *vphone_shadow_create(uint8_t *guest_ram, uint64_t dram_base,
 void vphone_shadow_destroy(vphone_shadow_t *sh) {
     if (!sh) return;
     for (uint32_t c = 0; c < SHADOW_NUM_CHUNKS; c++) {
-        if (sh->chunk_mapped_mask & (1U << c)) {
+        if (sh->chunk_mapped_mask & (1ULL << c)) {
             size_t chunk_off = (size_t)c * SHADOW_CHUNK_PAGES * VPHONE_PAGE_SZ;
             size_t chunk_sz = (size_t)SHADOW_CHUNK_PAGES * VPHONE_PAGE_SZ;
             (void)hv_vm_unmap(sh->ipa_base + chunk_off, chunk_sz);

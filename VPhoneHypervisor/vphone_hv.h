@@ -212,7 +212,7 @@ size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out
 bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
-#define VPHONE_SHADOW_ARENA_SZ  (256ULL * 1024 * 1024)
+#define VPHONE_SHADOW_ARENA_SZ  (768ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)
 #define VPHONE_DIRTY_RING_SZ    16U
 
