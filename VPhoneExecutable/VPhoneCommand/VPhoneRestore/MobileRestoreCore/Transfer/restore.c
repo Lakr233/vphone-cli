@@ -24,6 +24,7 @@
 #ifdef HAVE_CONFIG_H
 #include <config.h>
 #endif
+#include <arpa/inet.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@
 #include <math.h>
 #include <libimobiledevice/restore.h>
 #include <libimobiledevice/property_list_service.h>
+#include <libimobiledevice/service.h>
 #include <libimobiledevice-glue/thread.h>
 #ifdef HAVE_REVERSE_PROXY
 #include <libimobiledevice/reverse_proxy.h>
@@ -54,6 +56,7 @@
 #include "restore.h"
 #include "common.h"
 #include "endianness.h"
+#include "vphone_restore_bridge.h"
 
 #define CREATE_PARTITION_MAP          11
 #define CREATE_FILESYSTEM             12
@@ -839,6 +842,150 @@ static int _restore_service_send(restore_service_client_t service, plist_t plist
 			break;
 	}
 	return -1;
+}
+
+static int _restore_encode_framed_binary_plist(plist_t plist, uint8_t **frame_buf, size_t *frame_cap, size_t *out_len)
+{
+	if (!plist || !frame_buf || !frame_cap || !out_len) {
+		return -1;
+	}
+	char *bin_data = NULL;
+	uint32_t bin_len = 0;
+	plist_to_bin(plist, &bin_data, &bin_len);
+	if (!bin_data || bin_len == 0 || bin_len > UINT32_MAX - 4U) {
+		if (bin_data) {
+			plist_mem_free(bin_data);
+		}
+		return -1;
+	}
+
+	size_t total = (size_t)bin_len + 4U;
+	if (*frame_cap < total) {
+		uint8_t *grown = (uint8_t *)realloc(*frame_buf, total);
+		if (!grown) {
+			plist_mem_free(bin_data);
+			return -1;
+		}
+		*frame_buf = grown;
+		*frame_cap = total;
+	}
+
+	uint32_t be_len = htonl(bin_len);
+	memcpy(*frame_buf, &be_len, 4U);
+	memcpy(*frame_buf + 4U, bin_data, bin_len);
+	plist_mem_free(bin_data);
+	*out_len = total;
+	return 0;
+}
+
+static int _restore_service_send_framed_binary(restore_service_client_t service, plist_t plist, uint8_t **frame_buf, size_t *frame_cap)
+{
+	if (!service) {
+		return -1;
+	}
+	if (service->type == SERVICE_TYPE_RESTORED) {
+		return restored_send((restored_client_t)service->client, plist);
+	}
+	if (service->type != SERVICE_TYPE_PLIST) {
+		return -1;
+	}
+
+	service_client_t svc = NULL;
+	if (property_list_service_get_service_client((property_list_service_client_t)service->client, &svc) != PROPERTY_LIST_SERVICE_E_SUCCESS || !svc) {
+		return -1;
+	}
+
+	size_t frame_len = 0;
+	if (_restore_encode_framed_binary_plist(plist, frame_buf, frame_cap, &frame_len) != 0) {
+		return -1;
+	}
+
+	/* Write the 4-byte big-endian length header and binary plist payload in a
+	 * single service_send call (looping only on partial writes) instead of the
+	 * two-write framing used by property_list_service_send_binary_plist(). */
+	size_t sent_total = 0;
+	while (sent_total < frame_len) {
+		uint32_t sent_now = 0;
+		size_t remaining = frame_len - sent_total;
+		uint32_t step = remaining > (size_t)UINT32_MAX ? UINT32_MAX : (uint32_t)remaining;
+		service_error_t serr = service_send(svc, (const char *)(*frame_buf + sent_total), step, &sent_now);
+		if (serr != SERVICE_E_SUCCESS || sent_now == 0) {
+			return -1;
+		}
+		sent_total += sent_now;
+	}
+	return RESTORE_E_SUCCESS;
+}
+
+static uint32_t _restore_file_data_chunk_size_from_plist(plist_t message)
+{
+	if (!message || !PLIST_IS_DICT(message)) {
+		return VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE;
+	}
+	plist_t node = plist_access_path(message, 2, "Arguments", "DataChunkSize");
+	if (!node || plist_get_node_type(node) != PLIST_INT || plist_int_val_is_negative(node)) {
+		return VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE;
+	}
+	uint64_t requested = 0;
+	plist_get_uint_val(node, &requested);
+	if (requested == 0) {
+		return VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE;
+	}
+	if (requested > VPHONE_RESTORE_MAX_FILE_DATA_CHUNK_SIZE) {
+		return VPHONE_RESTORE_MAX_FILE_DATA_CHUNK_SIZE;
+	}
+	return (uint32_t)requested;
+}
+
+uint32_t vphone_restore_file_data_chunk_size(const void *plist_bytes, size_t plist_size)
+{
+	if (!plist_bytes || plist_size == 0 || plist_size > (size_t)UINT32_MAX) {
+		return VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE;
+	}
+	plist_t message = NULL;
+	plist_from_memory((const char *)plist_bytes, (uint32_t)plist_size, &message, NULL);
+	uint32_t chunk_size = _restore_file_data_chunk_size_from_plist(message);
+	if (message) {
+		plist_free(message);
+	}
+	return chunk_size;
+}
+
+int vphone_restore_encode_file_data_frame(const void *data, size_t size, uint8_t **out_frame, size_t *out_size)
+{
+	if (!out_frame || !out_size) {
+		return -1;
+	}
+	*out_frame = NULL;
+	*out_size = 0;
+
+	plist_t dict = plist_new_dict();
+	if (!dict) {
+		return -1;
+	}
+	if (data != NULL) {
+		plist_dict_set_item(dict, "FileData", plist_new_data((const char *)data, size));
+	} else {
+		plist_dict_set_item(dict, "FileDataDone", plist_new_bool(1));
+	}
+
+	uint8_t *buf = NULL;
+	size_t cap = 0;
+	size_t len = 0;
+	int rc = _restore_encode_framed_binary_plist(dict, &buf, &cap, &len);
+	plist_free(dict);
+	if (rc != 0) {
+		free(buf);
+		return -1;
+	}
+	*out_frame = buf;
+	*out_size = len;
+	return 0;
+}
+
+void vphone_restore_free_buffer(void *ptr)
+{
+	free(ptr);
 }
 
 static int _restore_service_recv_timeout(restore_service_client_t service, plist_t *plist, unsigned int timeout)
@@ -4506,6 +4653,8 @@ struct _restore_send_file_data_ctx {
 	restore_service_client_t service;
 	int last_progress;
 	uint32_t tag;
+	uint8_t *frame_buf;
+	size_t frame_cap;
 };
 
 static int _restore_send_file_data(struct _restore_send_file_data_ctx* rctx, const void* data, size_t size, size_t done, size_t total_size)
@@ -4518,7 +4667,7 @@ static int _restore_send_file_data(struct _restore_send_file_data_ctx* rctx, con
 		// Send FileDataDone to mark end of transfer
 		plist_dict_set_item(dict, "FileDataDone", plist_new_bool(1));
 	}
-	restored_error_t restore_error = _restore_service_send(rctx->service, dict, 0);
+	restored_error_t restore_error = _restore_service_send_framed_binary(rctx->service, dict, &rctx->frame_buf, &rctx->frame_cap);
 	if (restore_error != RESTORE_E_SUCCESS) {
 		plist_free(dict);
 		logger(LL_ERROR, "%s: Failed to send data (%d)\n", __func__, restore_error);
@@ -4646,7 +4795,10 @@ int restore_send_personalized_boot_object_v3(struct idevicerestore_client_t* cli
 
 	logger(LL_INFO, "Sending %s now (%" PRIu64 " bytes)...\n", component, (uint64_t)size);
 
+	uint32_t chunk_size = _restore_file_data_chunk_size_from_plist(message);
+
 	struct _restore_send_file_data_ctx rctx;
+	memset(&rctx, 0, sizeof(rctx));
 	rctx.client = client;
 	rctx.service = service;
 	rctx.last_progress = 0;
@@ -4658,8 +4810,9 @@ int restore_send_personalized_boot_object_v3(struct idevicerestore_client_t* cli
 
 	int64_t i = size;
 	while (i > 0) {
-		int blob_size = i > 8192 ? 8192 : i;
+		size_t blob_size = (uint64_t)i > chunk_size ? chunk_size : (size_t)i;
 		if (_restore_send_file_data(&rctx, ((char*)data + size - i), blob_size, size-i, size) < 0) {
+			free(rctx.frame_buf);
 			free(data);
 			_restore_service_free(service);
 			finalize_progress(rctx.tag);
@@ -4671,6 +4824,7 @@ int restore_send_personalized_boot_object_v3(struct idevicerestore_client_t* cli
 	free(data);
 
 	_restore_send_file_data(&rctx, NULL, 0, size-i, size);
+	free(rctx.frame_buf);
 	finalize_progress(rctx.tag);
 
 	_restore_service_free(service);
@@ -4794,7 +4948,10 @@ int restore_send_source_boot_object_v4(struct idevicerestore_client_t* client, p
 		return -1;
 	}
 
+	uint32_t chunk_size = _restore_file_data_chunk_size_from_plist(message);
+
 	struct _restore_send_file_data_ctx rctx;
+	memset(&rctx, 0, sizeof(rctx));
 	rctx.client = client;
 	rctx.service = service;
 	rctx.last_progress = 0;
@@ -4805,11 +4962,12 @@ int restore_send_source_boot_object_v4(struct idevicerestore_client_t* client, p
 	if (sent_file) {
 		logger(LL_INFO, "Sending %s now (%" PRIu64 " bytes)\n", component, fsize);
 		register_progress(rctx.tag, component);
-		ret = ipsw_extract_send(client->ipsw, path, 8192, (ipsw_send_cb)_restore_send_file_data, &rctx);
+		ret = ipsw_extract_send(client->ipsw, path, (int)chunk_size, (ipsw_send_cb)_restore_send_file_data, &rctx);
 	} else {
 		logger(LL_INFO, "Skipping missing optional component %s\n", component);
 		ret = _restore_send_file_data(&rctx, NULL, 0, 0, 0);
 	}
+	free(rctx.frame_buf);
 	if (ret < 0) {
 		free(path);
 		_restore_service_free(service);
@@ -5100,7 +5258,10 @@ int restore_send_recovery_os_image(struct idevicerestore_client_t* client, plist
 
 	logger(LL_INFO, "Sending %s now (%" PRIu64 " bytes)\n", component, fsize);
 
+	uint32_t chunk_size = _restore_file_data_chunk_size_from_plist(message);
+
 	struct _restore_send_file_data_ctx rctx;
+	memset(&rctx, 0, sizeof(rctx));
 	rctx.client = client;
 	rctx.service = service;
 	rctx.last_progress = 0;
@@ -5108,13 +5269,15 @@ int restore_send_recovery_os_image(struct idevicerestore_client_t* client, plist
 
 	register_progress(rctx.tag, component);
 
-	if (ipsw_extract_send(client->ipsw, path, 8192, (ipsw_send_cb)_restore_send_file_data, &rctx) < 0) {
+	if (ipsw_extract_send(client->ipsw, path, (int)chunk_size, (ipsw_send_cb)_restore_send_file_data, &rctx) < 0) {
+		free(rctx.frame_buf);
 		free(path);
 		_restore_service_free(service);
 		finalize_progress(rctx.tag);
 		logger(LL_ERROR, "Failed to send component %s\n", component);
 		return -1;
 	}
+	free(rctx.frame_buf);
 	free(path);
 
 	_restore_service_free(service);
