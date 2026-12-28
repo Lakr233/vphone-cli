@@ -569,3 +569,49 @@ Validation on iPhone17,3 with iOS 27.3 (24C69), bundle 3.4.0-local:
 
 Tests: `make -C VPhoneGuestComponents test-camfix-zoom`. CI runs it with the
 other guest-component host tests.
+
+## Dual Capture PiP and movies (2026-12-28)
+
+Camera Dual Capture needs two cameras in one session, a visible front PiP,
+and a saved movie that contains that PiP. The virtual cameras already
+publish Back and Front, but every format answered
+`isMultiCamSupported=false`, so `AVCaptureMultiCamSession` refused them.
+`VCamSourceBacking.m` now publishes
+`kFigCaptureSourceFormatKey_MultiCamSupported`. Data-output delivery and
+the preview pump take the camera of each connection instead of the
+session's first camera.
+
+The capture graph still never runs, so Camera never sees
+`AVCaptureSessionDidStartRunningNotification` or
+`AVCaptureVideoPreviewLayerDidStartRunningNotification`. libcamfix posts
+those after a vcam session starts and after a preview layer first paints.
+Dual Capture then leaves the PiP at alpha 0 until the front PiP layer
+posts start again after the graph change; the graph-config hook posts
+that.
+
+Camera skips sending PiP metrics when the computed size equals its
+default. libcamfix builds `CAMMultiCamPIPMetrics` from the live PiP view
+on the main thread, using a portrait canvas of the virtual camera's short
+and long sides and CameraUI's `ChromeVideoResolution` (0 HD, 1 720p, 2
+4K, 3 2.8K). The initializer is called only when
+`method_getTypeEncoding` still matches a `CMTime`, `CGRect`, two
+`CGFloat`s, a `CGColorRef` and an `NSInteger`. Cached metrics, the
+preview controller and the capture engine sit behind one lock; the
+controller and engine are weak. The movie recorder reads the cached
+metrics, puts them back on the engine, and does not hop to the main
+thread. The compositing-data initializer is called only when its
+arguments are objects or `CMSampleBuffer` pointers.
+
+Dual Capture recording uses Camera's client compositing delegate. A
+portrait frame is rotated into a landscape buffer with
+`vImageRotate90_Planar8` and `vImageRotate90_Planar16U`, composited, then
+rotated back only when the input was portrait. A landscape connection
+keeps its 1280x720 movie.
+
+Private CameraUI names this path uses:
+`CAMPreviewViewController`, `CAMMultiCamPIPMetrics`,
+`CAMPIPVideoPreviewView`, `CAMCaptureEngine`, `CUCaptureController`,
+`frontPIPVideoPreviewView`, `frontPIPVideoPreviewLayer`,
+`setMultiCamPictureInPictureMetrics:`,
+`ensureMultiCamPictureInPictureCompositingResources`,
+`didChangeToGraphConfiguration:animated:`.

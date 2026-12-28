@@ -207,7 +207,7 @@ BOOL cfx_shm_frame_size(int cam, uint32_t *w, uint32_t *h) {
 // Same format, size and attachments, in an IOSurface-backed buffer: camera
 // buffers are IOSurfaces, and video encoders expect that, while the data
 // plane's buffers are plain memory.
-static CVPixelBufferRef cfx_iosurface_copy(CVPixelBufferRef src) {
+CVPixelBufferRef cfx_iosurface_copy(CVPixelBufferRef src) CF_RETURNS_RETAINED {
   size_t w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src);
   OSType fmt = CVPixelBufferGetPixelFormatType(src);
   NSDictionary *attrs = @{(NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}};

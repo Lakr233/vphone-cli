@@ -68,22 +68,58 @@ int cfx_session_vcam_index(AVCaptureSession *session) {
   return -1;
 }
 
-int cfx_output_vcam_index(id output) {
+int cfx_session_vcam_count(AVCaptureSession *session) {
+  int seen = 0;
+  int count = 0;
   @try {
-    NSArray *conns = [output valueForKey:@"connections"];
-    for (AVCaptureConnection *conn in conns) {
-      for (AVCaptureInputPort *port in conn.inputPorts) {
-        id input = port.input;
-        if ([input isKindOfClass:[AVCaptureDeviceInput class]]) {
-          AVCaptureDevice *d = ((AVCaptureDeviceInput *)input).device;
-          int cam = cfx_vcam_index_for_uid(d.uniqueID);
-          if (cam >= 0) return cam;
-        }
+    for (AVCaptureInput *inp in session.inputs) {
+      if (![inp isKindOfClass:[AVCaptureDeviceInput class]]) continue;
+      AVCaptureDevice *d = ((AVCaptureDeviceInput *)inp).device;
+      int cam = cfx_vcam_index_for_uid(d.uniqueID);
+      if (cam < 0 || (seen & (1 << cam))) continue;
+      seen |= 1 << cam;
+      count++;
+    }
+  } @catch (NSException *e) {}
+  return count;
+}
+
+int cfx_connection_vcam_index(id connection) {
+  if (!connection) return -1;
+  @try {
+    for (AVCaptureInputPort *port in [connection valueForKey:@"inputPorts"]) {
+      id input = port.input;
+      if ([input isKindOfClass:[AVCaptureDeviceInput class]]) {
+        AVCaptureDevice *d = ((AVCaptureDeviceInput *)input).device;
+        int cam = cfx_vcam_index_for_uid(d.uniqueID);
+        if (cam >= 0) return cam;
       }
     }
   } @catch (NSException *e) {
     cfxlog(@"connection probe exception: %@", e);
   }
+  return -1;
+}
+
+int cfx_output_vcam_index(id output) {
+  @try {
+    NSArray *conns = [output valueForKey:@"connections"];
+    for (AVCaptureConnection *conn in conns) {
+      int cam = cfx_connection_vcam_index(conn);
+      if (cam >= 0) return cam;
+    }
+  } @catch (NSException *e) {
+    cfxlog(@"connection probe exception: %@", e);
+  }
+  return -1;
+}
+
+int cfx_preview_layer_vcam_index(id layer) {
+  @try {
+    int cam = cfx_connection_vcam_index([layer valueForKey:@"connection"]);
+    if (cam >= 0) return cam;
+    return cfx_session_vcam_index([layer valueForKey:@"session"]);
+  } @catch (NSException *e) {}
   return -1;
 }
 

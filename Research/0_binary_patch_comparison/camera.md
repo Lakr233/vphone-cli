@@ -2,6 +2,20 @@
 
 # Camera
 
+## Camera hook: Dual Capture PiP and movies (2026-12-28)
+
+no new patch and no new library; `libvcamcaptured.dylib` and
+`libcamfix.dylib` change behaviour only. Virtual camera formats now publish
+`kFigCaptureSourceFormatKey_MultiCamSupported`, so
+`AVCaptureMultiCamSession` accepts them. libcamfix delivers each data-output
+connection and preview layer from that connection's camera, posts the
+session-start and preview-start notifications the idle graph never sends,
+and records Dual Capture movies through Camera's client compositing path.
+PiP metrics, the preview controller and the capture engine are cached under
+one lock; the preview controller and engine are weak. Details and
+validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#dual-capture-pip-and-movies-2026-12-28).
+
 ## Camera session teardown (2026-10-29)
 
 Source-only change in libcamfix.
