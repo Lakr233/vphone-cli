@@ -57,11 +57,40 @@ the proxy: early-boot workers exited, and the proxy waited 1, 2, 4 and 8 s
 between them. The proxy logs each worker exit with its status or signal to
 `/var/log/vphoned.log`, which the plist names as stdout and stderr. The plist
 also sets `ThrottleInterval` to 1 so launchd restarts the proxy itself one
-second after it exits, not the default ten, and `ProcessType` to
-`Interactive` so boot-time CPU and I/O throttling does not apply. A pipe
+second after it exits, not the default ten, and `ProcessType` to `App`, for
+the priority described below. A pipe
 makes the worker exit if launchd kills the proxy, so the old worker cannot
 retain the ports after launchd starts a replacement. The worker writes
 `vphoned: the proxy is gone; worker exiting` to the log as it goes.
+
+Both processes start as apps, the proxy through `ProcessType`, the worker
+through `posix_spawnattr_setprocesstype_np`. XNU gives the main thread of an app
+user-interactive QoS before its first instruction, and that of a daemon, also an
+`Interactive` one, none (`task_compute_main_thread_qos`). At boot iOS starts about
+150 processes within three seconds, and every CPU of the guest is taken. A
+process of ordinary priority then waits for most of the time that it takes to
+start, already in dyld, before it could raise its own priority. A `nice` value of
+-20 did not help. Once the worker listens, its main thread goes back to the
+default QoS.
+
+Measured on an M6 with an iPhone17,3 guest (iOS 27.3, cloudOS 27.2, 6 CPUs), eight
+starts each, from the start of `vphone-hv` to the first answer of `/v1/health`:
+
+| Disk reads of the VM | Both as daemons | Both as apps |
+|---|---|---|
+| one at a time | 2.64 s (2.60 to 2.68) | 2.61 s (2.55 to 2.85) |
+| side by side | 5.48 s (4.82 to 6.12) | 2.10 s (2.06 to 2.13) |
+
+With slow disk reads the guest's CPUs often wait, and vphoned finds a free one.
+With fast ones they are all taken from the first second on. In a start measured
+from inside, on an iPad16,1 guest (iPadOS 27.0.1), the proxy was ready to run for
+1.9 of the 2.0 s that it took to start, and used 0.13 s of CPU.
+
+A child inherits the process type. `vp_spawn` therefore starts every program that
+vphoned runs for a caller (`processes.spawn`, scripts, sessions, package tools)
+as an `Interactive` daemon, which is what they were before. Without that the main
+thread of a command would stay user-interactive for as long as it runs.
+`vp_spawn_as` is for the worker alone.
 
 The proxy moves itself to jetsam band 180 (`JETSAM_PRIORITY_DEFAULT`, the
 worker's band) with `memorystatus_control(MEMORYSTATUS_CMD_SET_PRIORITY_PROPERTIES)`

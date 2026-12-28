@@ -13,7 +13,7 @@
 // tvOS has posix_spawn and execv, and libSystem exports them there as on iOS,
 // but the AppleTVOS SDK declares them unavailable. vphoned is built for both
 // from one source, so it calls the same libSystem symbols under these names.
-int vp_spawn(pid_t * _Nullable pid, const char * _Nonnull path,
+int vp_posix_spawn(pid_t * _Nullable pid, const char * _Nonnull path,
     const posix_spawn_file_actions_t _Nullable * _Nullable actions,
     const posix_spawnattr_t _Nullable * _Nullable attributes,
     char * _Nullable const argv[_Nonnull], char * _Nullable const envp[_Nullable]) __asm__("_posix_spawn");
@@ -32,6 +32,40 @@ int vp_spawnattr_destroy(posix_spawnattr_t _Nullable * _Nonnull attributes) __as
 int vp_spawnattr_setflags(posix_spawnattr_t _Nullable * _Nonnull attributes, short flags)
     __asm__("_posix_spawnattr_setflags");
 int vp_execv(const char * _Nonnull path, char * _Nullable const argv[_Nonnull]) __asm__("_execv");
+
+// Private in libsystem_kernel's spawn_private.h.
+int posix_spawnattr_setprocesstype_np(posix_spawnattr_t _Nullable * _Nonnull attributes, const int type);
+enum {
+    VPSpawnProcessTypeApp = 0x100,
+    VPSpawnProcessTypeInteractiveDaemon = 0x400,
+};
+
+/// Starts @path as a process of @type. A type that is refused is not an error:
+/// the program then starts as this one did.
+static inline int vp_spawn_as(int type, pid_t * _Nullable pid, const char * _Nonnull path,
+    const posix_spawn_file_actions_t _Nullable * _Nullable actions,
+    const posix_spawnattr_t _Nullable * _Nullable attributes,
+    char * _Nullable const argv[_Nonnull], char * _Nullable const envp[_Nullable]) {
+    posix_spawnattr_t own = NULL;
+    if (attributes == NULL) {
+        int error = vp_spawnattr_init(&own);
+        if (error != 0) return error;
+    }
+    (void)posix_spawnattr_setprocesstype_np(attributes != NULL ? (posix_spawnattr_t *)attributes : &own, type);
+    int error = vp_posix_spawn(pid, path, actions, attributes != NULL ? attributes : &own, argv, envp);
+    if (attributes == NULL) vp_spawnattr_destroy(&own);
+    return error;
+}
+
+/// For every program that vphoned runs. A child inherits the process type, and
+/// vphoned's own, an app's, would keep the main thread of a shell command ahead
+/// of all others for as long as it runs.
+static inline int vp_spawn(pid_t * _Nullable pid, const char * _Nonnull path,
+    const posix_spawn_file_actions_t _Nullable * _Nullable actions,
+    const posix_spawnattr_t _Nullable * _Nullable attributes,
+    char * _Nullable const argv[_Nonnull], char * _Nullable const envp[_Nullable]) {
+    return vp_spawn_as(VPSpawnProcessTypeInteractiveDaemon, pid, path, actions, attributes, argv, envp);
+}
 
 // Keep legacy bridge pointers explicitly unspecified: their Swift import stays
 // unchanged while sharing this header with APIs that declare nonnull pointers.

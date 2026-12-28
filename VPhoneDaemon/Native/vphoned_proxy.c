@@ -180,7 +180,11 @@ int vp_native_run_proxy(void) {
         snprintf(fd_argument, sizeof(fd_argument), "%d", pipe_fds[0]);
         char *arguments[] = {executable, "--io", fd_argument, NULL};
         pid_t child = -1;
-        error = vp_spawn(&child, executable, &file_actions, NULL, arguments, environ);
+        // XNU gives the main thread of an app user-interactive QoS before its first
+        // instruction (task_compute_main_thread_qos), and that of a daemon none.
+        // While iOS starts all its services, dyld alone waited 0.4 to 1.7 s for a
+        // CPU to do 0.05 s of work, and the worker can raise itself only after it.
+        error = vp_spawn_as(VPSpawnProcessTypeApp, &child, executable, &file_actions, NULL, arguments, environ);
         vp_spawn_file_actions_destroy(&file_actions);
         close(pipe_fds[0]);
         if (error != 0) {

@@ -61,6 +61,9 @@ do {
     acceptSource = source
     vp_native_confirm_cached_binary()
     NSLog("vphoned: HTTP/WebSocket API listening on vsock 1339")
+    // The proxy started this thread ahead of iOS's other services, so that the
+    // API answers early. What follows must not hold up the lock screen.
+    pthread_set_qos_class_self_np(QOS_CLASS_DEFAULT, 0)
 
     // Run boot-time XPC, HID and bootstrap maintenance asynchronously off the
     // server bind path so the host control probe connects immediately.
