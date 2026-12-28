@@ -42,18 +42,19 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        guard confirmLaunchOnCurrentMacOS() else {
-            return
-        }
         dockPolicy.start()
         statusItem.start()
         mainWindow.window?.delegate = self
         mainWindow.open()
         isLaunched = true
+        guard confirmLaunchOnCurrentMacOS() else {
+            return
+        }
         importOpened()
     }
 
-    /// Shown on every launch before opening the main window when running on a
+    /// Shown on every launch after opening the main window (so the control
+    /// socket for `vphone-launchpad-cli` is already up) when running on a
     /// macOS version older than 26, without a "do not show again" suppression,
     /// so users know older host OS releases are untested and unsupported.
     private func confirmLaunchOnCurrentMacOS() -> Bool {

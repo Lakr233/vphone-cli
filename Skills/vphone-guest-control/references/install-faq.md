@@ -46,7 +46,7 @@ user on an ad hoc build must reset after every switch. `status` →
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | No `csrutil` step is needed; the command comes from deprecated 2.x instructions. If the Mac is not Apple silicon there is no workaround: vphone needs an Apple silicon Mac on macOS 15.2 or newer |
+| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | No `csrutil` step is needed; the command comes from deprecated 2.x instructions. If the Mac is not Apple silicon there is no workaround: vphone needs an Apple silicon Mac on macOS 26 or newer |
 | "Can I keep SIP on?" (#445) | Yes. SIP stays fully enabled and nothing changes in Recovery. M1 needs 3.3.0 or newer |
 
 ## The host cannot run vphone at all
