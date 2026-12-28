@@ -131,7 +131,9 @@ int vphone_pci_balloon_configure(vphone_pci_bus_t *bus, int64_t target_mb,
                dev->u.balloon.target_dram_bytes < dev->u.balloon.min_dram_bytes) {
         dev->u.balloon.target_dram_bytes = dev->u.balloon.min_dram_bytes;
     }
-    uint32_t want_pages = (uint32_t)((bus->dram_size - dev->u.balloon.target_dram_bytes) >> 12);
+    /* Apple's iOS VirtIO balloon driver interprets cfg.num_pages in 16 KiB guest
+     * pages (whereas inflate/deflate virtqueue entries still report 4 KiB PFNs). */
+    uint32_t want_pages = (uint32_t)((bus->dram_size - dev->u.balloon.target_dram_bytes) >> 14);
     if (want_pages != dev->u.balloon.cfg.num_pages) {
         dev->u.balloon.cfg.num_pages = want_pages;
         dev->config_generation++;

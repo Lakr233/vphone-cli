@@ -1268,7 +1268,37 @@ static void test_read_fresh_ram(void) {
     printf("[PASS] test_read_fresh_ram\n");
 }
 
+static void test_balloon_configure_16k_pages(void) {
+    const uint64_t dram_bytes = 64ULL << 20; /* 64 MiB */
+    uint8_t *ram = mmap(NULL, (size_t)dram_bytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    assert(ram != MAP_FAILED);
+    vphone_pci_bus_t *bus = vphone_pci_create(ram, VPHONE_DRAM_BASE, dram_bytes, NULL, NULL);
+    assert(bus != NULL && vphone_pci_attach_balloon(bus, 16ULL << 20) == 0);
+    vphone_pci_dev_t *dev = &bus->slots[8];
+    assert(dev->u.balloon.cfg.num_pages == 0U);
+
+    /* Request 16 MiB reclaim (target 48 MiB out of 64 MiB): 16 MiB / 16 KiB = 1024 pages. */
+    assert(vphone_pci_balloon_configure(bus, 48, -1, -1) == 0);
+    assert(dev->u.balloon.cfg.num_pages == 1024U);
+    assert(dev->config_generation == 1U);
+
+    /* Below min_mb (16 MiB) clamps to 16 MiB: 48 MiB / 16 KiB = 3072 pages. */
+    assert(vphone_pci_balloon_configure(bus, 8, -1, -1) == 0);
+    assert(dev->u.balloon.cfg.num_pages == 3072U);
+    assert(dev->config_generation == 2U);
+
+    /* Restoring full DRAM (64 MiB) resets cfg.num_pages to 0. */
+    assert(vphone_pci_balloon_configure(bus, 64, -1, -1) == 0);
+    assert(dev->u.balloon.cfg.num_pages == 0U);
+    assert(dev->config_generation == 3U);
+
+    vphone_pci_destroy(bus);
+    assert(munmap(ram, (size_t)dram_bytes) == 0);
+    printf("[PASS] test_balloon_configure_16k_pages\n");
+}
+
 int main(void) {
+    test_balloon_configure_16k_pages();
     test_read_fresh_ram();
     test_vsock_restore_port_counter();
     test_write_clone_and_permissions();
