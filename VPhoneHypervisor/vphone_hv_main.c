@@ -79,7 +79,7 @@ vphone_pci_power_t *vphone_hv_g_power = NULL;
 hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS] = {0};
 atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS] = {0};
 atomic_uint_fast64_t vphone_hv_g_ap_active_l1[VPHONE_MAX_AP_CPUS] = {0};
-atomic_uint_fast64_t vphone_hv_g_psci_on_cnt = 0, vphone_hv_g_wfi_cnt = 0, vphone_hv_g_uart_w_cnt = 0, vphone_hv_g_tlbi_cnt = 0;
+atomic_uint_fast64_t vphone_hv_g_psci_on_cnt = 0, vphone_hv_g_wfi_cnt = 0, vphone_hv_g_uart_w_cnt = 0, vphone_hv_g_tlbi_cnt = 0, vphone_hv_g_irq_raised_cnt = 0;
 uint32_t vphone_hv_g_s3_descs[MAX_S3_DESCS] = {0}, vphone_hv_g_s3_desc_cnt = 0;
 vphone_hv_ap_cpu_t vphone_hv_g_cpu_ctxs[VPHONE_MAX_AP_CPUS] = {0};
 __thread vphone_hv_ap_cpu_t *vphone_hv_t_cpu = NULL;
@@ -473,6 +473,7 @@ void vphone_hv_reset_globals(void) {
     atomic_store(&vphone_hv_g_wfi_cnt, 0ULL);
     atomic_store(&vphone_hv_g_uart_w_cnt, 0ULL);
     atomic_store(&vphone_hv_g_tlbi_cnt, 0ULL);
+    atomic_store(&vphone_hv_g_irq_raised_cnt, 0ULL);
     memset(vphone_hv_g_s3_descs, 0, sizeof(vphone_hv_g_s3_descs));
     vphone_hv_g_s3_desc_cnt = 0U;
     vphone_hv_trap_reset();
@@ -486,6 +487,47 @@ static double bench_ticks_to_ms(uint64_t t0, uint64_t t1) {
     if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0U) { tb.numer = 125U; tb.denom = 3U; }
     double ns = (double)(t1 - t0) * (double)tb.numer / (double)tb.denom;
     return ns / 1e6;
+}
+
+static void write_stat_slots(FILE *f, const char *name, const char *key, const uint64_t *v, uint32_t n, bool pt) {
+    bool first = true;
+    fprintf(f, ", \"%s\": [", name);
+    for (uint32_t i = 0; i < n; i++) {
+        if (v[i] == 0ULL) continue;
+        fprintf(f, "%s{\"%s\": %u", first ? "" : ", ", key, i);
+        if (pt) fprintf(f, ", \"page_table\": %s", vphone_hv_is_pt_modifying_sptm_op(i) ? "true" : "false");
+        fprintf(f, ", \"hits\": %llu}", (unsigned long long)v[i]);
+        first = false;
+    }
+    fprintf(f, "]");
+}
+
+void vphone_hv_write_call_stats(FILE *f, const vphone_hv_ap_cpu_t *cpus, uint32_t cpu_cnt) {
+    vphone_hv_call_stats_t t;
+    memset(&t, 0, sizeof(t));
+    uint64_t *sum = (uint64_t *)&t;
+    for (uint32_t c = 0; c < cpu_cnt; c++) {
+        const uint64_t *v = (const uint64_t *)&cpus[c].calls;
+        for (size_t i = 0; i < sizeof(t) / sizeof(*sum); i++) sum[i] += v[i];
+    }
+    uint64_t pt = 0, not_pt = 0, vec[4] = {0};
+    for (uint32_t i = 0; i < VPHONE_SPTM_OP_STATS; i++) {
+        if (vphone_hv_is_pt_modifying_sptm_op(i)) pt += t.op[i];
+        else not_pt += t.op[i];
+    }
+    for (uint32_t i = 0; i < 16U; i++) vec[i & 3U] += t.vector[i];
+    fprintf(f, "  \"sptm_calls\": {\"page_table\": %llu, \"no_page_table\": %llu", (unsigned long long)pt, (unsigned long long)not_pt);
+    write_stat_slots(f, "ops", "op", t.op, VPHONE_SPTM_OP_STATS, true);
+    write_stat_slots(f, "tables", "table", t.table, VPHONE_SPTM_GROUP_STATS, false);
+    write_stat_slots(f, "domains", "domain", t.domain, VPHONE_SPTM_GROUP_STATS, false);
+    write_stat_slots(f, "entries", "type", t.entry, VPHONE_SPTM_GROUP_STATS, false);
+    write_stat_slots(f, "genter_imm", "imm", t.imm, 32U, false);
+    fprintf(f, "},\n  \"gxf_exceptions\": {\"sync\": %llu, \"irq\": %llu, \"fiq\": %llu, \"serror\": %llu",
+            (unsigned long long)vec[0], (unsigned long long)vec[1], (unsigned long long)vec[2], (unsigned long long)vec[3]);
+    write_stat_slots(f, "slots", "slot", t.vector, 16U, false);
+    fprintf(f, "},\n  \"interrupts\": {\"in_gxf\": %llu, \"raised_by_devices\": %llu},\n",
+            (unsigned long long)(vec[1] + vec[2]),
+            (unsigned long long)atomic_load_explicit(&vphone_hv_g_irq_raised_cnt, memory_order_relaxed));
 }
 
 static void write_bench_json_file(
@@ -557,6 +599,7 @@ static void write_bench_json_file(
                 k ? ", " : "", ow, is_r ? "MRS" : "MSR", op1, crn, crm, op2, (unsigned long long)s3_tot[idx]);
     }
     fprintf(f, "],\n");
+    vphone_hv_write_call_stats(f, vphone_hv_g_cpu_ctxs, vphone_hv_g_smp_cpus);
     fprintf(f, "  \"shadow\": {\"roots\": %u, \"pages\": %llu, \"full\": %llu, \"va\": %llu, \"ptes\": %llu, \"tlbis\": %llu, \"stub_tlbi\": %llu, \"code_copies\": %u},\n",
             roots, (unsigned long long)pgs, (unsigned long long)full, (unsigned long long)va,
             (unsigned long long)ptes, (unsigned long long)tlbis,

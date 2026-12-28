@@ -72,7 +72,7 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 | `--width <W> --height <H>` | `1488x2266` | `PGDisplay` portrait framebuffer dimensions |
 | `--headless` | off | Run without opening the interactive AppKit + Metal display window (auto-enabled when `--wd > 0` or `--png` is set) |
 | `--png <path>` | none | Export live rendered `PGDisplay` Metal frame to PNG on exit |
-| `--bench-json <path>` | none | Write structured VMM telemetry JSON (boot phase timings, per-category HVC counts, top-12 S3 traps, shadow MMU, PG/PCI/SEP stats) on exit |
+| `--bench-json <path>` | none | Write structured VMM telemetry JSON (boot phase timings, per-category HVC counts, top-12 S3 traps, [SPTM calls](#sptm-call-statistics), shadow MMU, PG/PCI/SEP stats) on exit |
 | `--no-aot-cache` | off | Bypass persistent content-addressed AOT firmware translation cache (`~/Library/Caches/com.vphone.hypervisor/`) |
 | `--vsock-sock <path>` | `/tmp/vphone_vsock.sock` | Host Unix socket bridged to guest VirtIO-vsock CID `3` port `1339` (`vphoned`) |
 | `--camera-sock <path>` | none | Optional host Unix socket bridged to guest VirtIO-vsock CID `3` port `1338` (camera) |
@@ -83,6 +83,23 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 | `--config <path>` | none | Machine `config.plist` path tag for `vphone-cli` process ownership and `vm stop` |
 | `--wd <sec>` | `14` | Bounded watchdog duration in seconds (`0` disables watchdog) |
 | `--verbose` | off | Verbose VMM trap logging |
+
+### SPTM call statistics
+
+`--bench-json` says what brought the vCPUs into the guarded state (GXF) and what interrupted them there. Each vCPU adds to plain counters of its own on an exit that happens anyway. `make test-guarded-calls` covers them.
+
+| Member | Meaning |
+| --- | --- |
+| `sptm_calls.page_table`, `.no_page_table` | Calls to SPTM's first dispatch table that change page tables, and those that do not. Only the first kind makes the VMM publish page-table changes of the call itself. Every return still picks up what other vCPUs published and any TLB flush that is owed |
+| `sptm_calls.ops` | The same calls by operation number (`X16[15:0]`); 127 stands for all higher ones |
+| `sptm_calls.tables`, `.domains` | Calls to other dispatch tables (`X16[47:32]`), and to other domains (`X16[55:48]`) |
+| `sptm_calls.entries` | `GENTER #0` that is no call but resumes one or acknowledges an exception (`X16[63:56]`, iOS 27.2 and later) |
+| `sptm_calls.genter_imm` | `GENTER` with an immediate other than 0; 1 resumes a call before iOS 27.2 |
+| `gxf_exceptions` | Exceptions taken inside GXF, by kind and by slot of `VBAR_GL1` (8 to 11: TXM was running). `SVC` from TXM is not among them; `hvc.txm_svc` counts it |
+| `interrupts.in_gxf` | IRQ and FIQ among them |
+| `interrupts.raised_by_devices` | How often a device model asserted its line or sent an MSI |
+
+Interrupts that reach the guest's kernel outside GXF are not counted: the GIC delivers them without an exit. Timer interrupts and those between vCPUs therefore show only when they arrive inside GXF.
 
 ## Remote disk
 
