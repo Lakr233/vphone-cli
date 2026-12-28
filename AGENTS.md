@@ -145,7 +145,7 @@ A form or sheet keeps its height while it is on screen: a row without a value sh
 
 ## Pull Requests
 
-- Every pull request must fill in `.github/pull_request_template.md`, including `## AI assistance` and a complete `## Self Agent Review Report` covering all three review stages (**Stage 1: Requirement**, **Stage 2: Implementation approach**, **Stage 3: Code & Verification**) following `.github/prompts/codex-pr-review.md`.
+- Every pull request must fill in `.github/pull_request_template.md`, including `## AI assistance` and a complete `## Self Agent Review Report` covering all three review stages (**Stage 1: Requirement**, **Stage 2: Implementation approach**, **Stage 3: Code & Verification**) following `.github/prompts/auto-code-review.md`.
 - `.github/workflows/pr-hygiene.yml` enforces the presence and non-placeholder content of `## Self Agent Review Report` and `## AI assistance`, runs `.github/scripts/*.test.cjs`, and checks that no `.py` files are tracked.
 - `.github/workflows/pr-review.yml` runs the automated three-stage Codex review (`vphone Bot`) against the default branch's policy without executing PR code.
 

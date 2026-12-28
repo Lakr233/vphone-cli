@@ -1,18 +1,18 @@
 # Reviews every pull request with Claude Code in three stages (requirement, approach, code) and
-# publishes one advisory review signed "vphone Bot" with a verdict label (codex-review:pass,
+# publishes one advisory review signed "vphone Bot" with a verdict label (auto-code-review:pass,
 # :changes, :clarify, :evidence when all that is missing is a host/guest run or a screenshot, or
-# :error when the run itself failed), plus codex-review:limit when automatic follow-ups pause.
-# The rules it reviews by are .github/prompts/codex-pr-review.md; .github/scripts/pr-review.cjs
+# :error when the run itself failed), plus auto-code-review:limit when automatic follow-ups pause.
+# The rules it reviews by are .github/prompts/auto-code-review.md; .github/scripts/pr-review.cjs
 # finds the pull requests, checks the model's answer and publishes it.
 #
 # A pull request is reviewed again when its commits, title, description or target branch
 # change, except: an already-passed pull request is only re-reviewed when its target branch or
 # normalized diff actually changes; an unchanged diff with unchanged title/description is
 # skipped; follow-up rounds from the second follow-up onward wait for a cooldown; and automatic
-# follow-ups pause with codex-review:limit after repeated non-passing rounds or consecutive
+# follow-ups pause with auto-code-review:limit after repeated non-passing rounds or consecutive
 # requirement/approach rejections. Drafts, bots' pull requests and those labelled bot-skip are
-# left alone. After codex-review:error nothing retries by itself (take the label off or run
-# this workflow by hand with the number); after codex-review:limit run this workflow by hand
+# left alone. After auto-code-review:error nothing retries by itself (take the label off or run
+# this workflow by hand with the number); after auto-code-review:limit run this workflow by hand
 # with the number to trigger another review.
 #
 # pull_request_target is intentionally avoided so sweeps run the default branch's code with
@@ -24,8 +24,8 @@
 # Needs secret ANTHROPIC_API_KEY (and optional ANTHROPIC_BASE_URL when using a custom endpoint).
 # Optional variables: ANTHROPIC_MODEL (default: opus; also read from secret of that name),
 # ANTHROPIC_EFFORT (default: high), CLAUDE_MAX_BUDGET_USD (default: 5),
-# CODEX_MAX_REVIEWS_PER_SWEEP (5), CODEX_MAX_REVIEW_ROUNDS (5),
-# CODEX_MAX_STAGE12_REJECTIONS (3), CODEX_REVIEW_COOLDOWN_MINUTES (30),
+# REVIEW_MAX_REVIEWS_PER_SWEEP (5), REVIEW_MAX_REVIEW_ROUNDS (5),
+# REVIEW_MAX_STAGE12_REJECTIONS (3), REVIEW_COOLDOWN_MINUTES (30),
 # REVIEW_BOT_LOGINS (github-actions[bot]).
 name: PR Review
 
@@ -38,7 +38,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: 'Optional PR number to review immediately (also overrides codex-review:error, codex-review:limit and cooldown)'
+        description: 'Optional PR number to review immediately (also overrides auto-code-review:error, auto-code-review:limit and cooldown)'
         required: false
         type: string
 
@@ -72,10 +72,10 @@ jobs:
         uses: actions/github-script@v7
         env:
           REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
-          MAX_REVIEWS_PER_SWEEP: ${{ vars.CODEX_MAX_REVIEWS_PER_SWEEP }}
-          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
-          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
-          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
+          MAX_REVIEWS_PER_SWEEP: ${{ vars.REVIEW_MAX_REVIEWS_PER_SWEEP }}
+          MAX_REVIEW_ROUNDS: ${{ vars.REVIEW_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.REVIEW_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.REVIEW_COOLDOWN_MINUTES }}
           PR_NUMBER: ${{ inputs.pr_number || '' }}
         with:
           script: |
@@ -117,9 +117,9 @@ jobs:
         env:
           REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
           PR_NUMBER: ${{ matrix.pr_number }}
-          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
-          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
-          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
+          MAX_REVIEW_ROUNDS: ${{ vars.REVIEW_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.REVIEW_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.REVIEW_COOLDOWN_MINUTES }}
           RETRY_ERROR: ${{ inputs.pr_number && 'true' || 'false' }}
           MANUAL_RUN: ${{ inputs.pr_number && 'true' || 'false' }}
         with:
@@ -161,7 +161,7 @@ jobs:
           fi
           RAW_OUT="${RUNNER_TEMP}/claude-review-raw.json"
           RESULT_PATH="${RUNNER_TEMP}/claude-review-result.json"
-          PROMPT="$(cat .github/prompts/codex-pr-review.md)"
+          PROMPT="$(cat .github/prompts/auto-code-review.md)"
           claude --bare -p "$PROMPT" \
             --model "$ANTHROPIC_MODEL" \
             --effort "$ANTHROPIC_EFFORT" \
@@ -195,9 +195,9 @@ jobs:
         env:
           REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
           PR_NUMBER: ${{ matrix.pr_number }}
-          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
-          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
-          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
+          MAX_REVIEW_ROUNDS: ${{ vars.REVIEW_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.REVIEW_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.REVIEW_COOLDOWN_MINUTES }}
           REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
           REVIEW_RESULT_PATH: ${{ steps.run_claude.outputs.result_path }}
         with:
@@ -207,7 +207,7 @@ jobs:
             process.env.REVIEW_RESULT = fs.readFileSync(process.env.REVIEW_RESULT_PATH, 'utf8');
             await publishReview({ github, context, core });
 
-      # A failed review gets codex-review:error so the sweeps do not retry it in a loop.
+      # A failed review gets auto-code-review:error so the sweeps do not retry it in a loop.
       - name: Mark a failed review
         if: failure() && steps.prepare.outputs.should_review == 'true'
         uses: actions/github-script@v7

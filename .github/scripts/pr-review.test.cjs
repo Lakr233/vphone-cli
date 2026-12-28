@@ -394,7 +394,7 @@ test('rejects a modified review snapshot', async t => {
 });
 
 test('prompt JSON examples satisfy the publisher contract', () => {
-    const prompt = fs.readFileSync(path.resolve(__dirname, '../prompts/codex-pr-review.md'), 'utf8');
+    const prompt = fs.readFileSync(path.resolve(__dirname, '../prompts/auto-code-review.md'), 'utf8');
     const examples = [...prompt.matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]));
     assert.equal(examples.length, 2);
     validateResult(JSON.stringify(examples[0]));
@@ -599,7 +599,7 @@ test('an error label set after discovery stops a sweep, not a run by hand for th
     h.state.pull.labels = [{ name: label('error') }];
     const skipped = await h.prepare();
     assert.equal(skipped.skipped, true);
-    assert.match(skipped.reason, /codex-review:error/);
+    assert.match(skipped.reason, /auto-code-review:error/);
     assert.equal(h.state.outputs.should_review, 'false');
     assert.deepEqual(h.labels(), [label('error')]);
 
@@ -693,7 +693,7 @@ test('discoverReviews outputs an empty array when no open PRs need review', asyn
     assert.deepEqual(h.state.reviewCalls, []);
 });
 
-test('discoverReviews manual PR_NUMBER retries codex-review:error and rejects invalid input', async () => {
+test('discoverReviews manual PR_NUMBER retries auto-code-review:error and rejects invalid input', async () => {
     const pulls = [
         { ...pull(), number: 301, labels: [{ name: label('error') }] },
         { ...pull(), number: 302, labels: [{ name: 'bot-skip' }] },
@@ -906,7 +906,7 @@ index 1111111..2222222 100644
     h.state.reviews = [review({ body: passBody, commit_id: HEAD })];
     h.state.pull.labels = [{ name: label('pass') }];
 
-    // Editing title/body on an already-passed PR skips without clearing codex-review:pass.
+    // Editing title/body on an already-passed PR skips without clearing auto-code-review:pass.
     h.state.pull.body += '\nUpdated checklist.';
     const descSkip = await h.prepare();
     assert.equal(descSkip.skipped, true);
@@ -979,7 +979,7 @@ test('non-passing PR skips unchanged diff + unchanged description, but reviews w
     assert.equal(edited.mode, 'follow_up_commits');
 });
 
-test('publishReview pauses automatically on the 5th non-passing round and attaches codex-review:limit', async t => {
+test('publishReview pauses automatically on the 5th non-passing round and attaches auto-code-review:limit', async t => {
     const h = harness(t);
     h.state.reviews = [1, 2, 3, 4].map(id => review({
         id,
@@ -994,7 +994,7 @@ test('publishReview pauses automatically on the 5th non-passing round and attach
 
     assert.equal(h.state.outputs.published, 'true');
     assert.equal(h.state.outputs.verdict, 'needs_changes');
-    assert.match(h.state.posts[0].body, /Automatic reviews paused \(`codex-review:limit`\)/);
+    assert.match(h.state.posts[0].body, /Automatic reviews paused \(`auto-code-review:limit`\)/);
     assert.match(h.state.posts[0].body, /5 non-passing automated review rounds/);
     assert.deepEqual(h.labels().sort(), [label('needs_changes'), LIMIT_LABEL.name].sort());
 });
@@ -1016,7 +1016,7 @@ test('publishReview pauses early on the 3rd consecutive requirement/approach rej
     value.approach.summary = value.code.summary = '等待前序阶段通过。';
     await h.publish(value);
 
-    assert.match(h.state.posts[0].body, /自动评审已暂停（`codex-review:limit`）/);
+    assert.match(h.state.posts[0].body, /自动评审已暂停（`auto-code-review:limit`）/);
     assert.match(h.state.posts[0].body, /连续 3 轮/);
     assert.deepEqual(h.labels().sort(), [label('needs_changes'), LIMIT_LABEL.name].sort());
 });
@@ -1041,7 +1041,7 @@ test('legacy over-limit PR is paused once by prepareReview without running Codex
         submitted_at: `2026-09-13T0${id}:00:00Z`,
         body: '**⚠️ Needs changes** (1 Major)\n\n**Requirement — Pass**\n\n**Approach — Pass**\n\n*vphone Bot*',
     }));
-    // New commit arrives on a legacy PR that has not yet been labeled codex-review:limit.
+    // New commit arrives on a legacy PR that has not yet been labeled auto-code-review:limit.
     const paused = await h.prepare();
     assert.equal(paused.skipped, true);
     assert.equal(paused.limited, true);
@@ -1054,14 +1054,14 @@ test('legacy over-limit PR is paused once by prepareReview without running Codex
     const noticeReview = review({ id: 99, commit_id: HEAD, body: h.state.posts[0].body, submitted_at: '2026-09-13T06:00:00Z' });
     assert.equal(botReviews([noticeReview, ...h.state.reviews]).length, 5);
 
-    // Subsequent sweeps skip immediately via codex-review:limit without listing reviews.
+    // Subsequent sweeps skip immediately via auto-code-review:limit without listing reviews.
     const dh = discoverHarness([h.state.pull], { [h.state.pull.number]: [noticeReview, ...h.state.reviews] });
     const sweep = await dh.discover();
     assert.deepEqual(sweep.prs, []);
     assert.deepEqual(dh.state.reviewCalls, []);
-    assert.match(sweep.skipped[0].reason, /codex-review:limit/);
+    assert.match(sweep.skipped[0].reason, /auto-code-review:limit/);
 
-    // Manual workflow_dispatch overrides codex-review:limit and clears it if the review passes.
+    // Manual workflow_dispatch overrides auto-code-review:limit and clears it if the review passes.
     const manualDisc = await dh.discover({ PR_NUMBER: String(h.state.pull.number) });
     assert.deepEqual(manualDisc.prs, [h.state.pull.number]);
 
@@ -1156,7 +1156,7 @@ test('manual dispatch immediately retries the exact inputs that triggered the 5t
     assert.deepEqual((await dh.discover()).prs, []);
     assert.deepEqual((await dh.discover({ PR_NUMBER: String(h.state.pull.number) })).prs, [h.state.pull.number]);
 
-    // Manual prepare + publish succeeds on the same inputs and clears codex-review:limit on pass.
+    // Manual prepare + publish succeeds on the same inputs and clears auto-code-review:limit on pass.
     h.env.MANUAL_RUN = 'true';
     const manualSnap = await h.prepare();
     assert.equal(h.state.outputs.should_review, 'true');
@@ -1174,7 +1174,7 @@ test('manual dispatch immediately retries the exact inputs that triggered the 5t
     assert.equal((await h.publish(result())).skipped, true);
 });
 
-test('re-applying the round cap on a materially changed head clears a stale codex-review:pass label', async t => {
+test('re-applying the round cap on a materially changed head clears a stale auto-code-review:pass label', async t => {
     const h = harness(t);
     const prevCommit = '9'.repeat(40);
     const oldPassBody = renderReview(result(), {
