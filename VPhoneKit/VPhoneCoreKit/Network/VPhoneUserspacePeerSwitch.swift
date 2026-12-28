@@ -49,11 +49,46 @@ final class VPhoneUserspacePeerLease: @unchecked Sendable {
     private static let log = Logger(subsystem: "com.vphone.tunnel", category: "lease")
 
     let address: VPhoneIPv4Address
+    let baseDirectoryPath: String
+    let subnet: VPhoneIPv4Subnet
+    let hostAddress: VPhoneIPv4Address
+    let preferredAddress: VPhoneIPv4Address
+    let hasFixedAddress: Bool
     private let descriptorLock: OSAllocatedUnfairLock<Int32>
 
-    private init(address: VPhoneIPv4Address, descriptor: Int32) {
+    private init(
+        address: VPhoneIPv4Address,
+        baseDirectoryPath: String,
+        subnet: VPhoneIPv4Subnet,
+        hostAddress: VPhoneIPv4Address,
+        preferredAddress: VPhoneIPv4Address,
+        hasFixedAddress: Bool,
+        descriptor: Int32,
+    ) {
         self.address = address
+        self.baseDirectoryPath = baseDirectoryPath
+        self.subnet = subnet
+        self.hostAddress = hostAddress
+        self.preferredAddress = preferredAddress
+        self.hasFixedAddress = hasFixedAddress
         descriptorLock = OSAllocatedUnfairLock(initialState: descriptor)
+    }
+
+    var isLocked: Bool {
+        descriptorLock.withLock { $0 >= 0 }
+    }
+
+    func matches(_ configuration: VPhoneUserspaceNetworkConfiguration) -> Bool {
+        guard isLocked,
+              let baseDirectory = configuration.peerBaseDirectory,
+              baseDirectory.standardizedFileURL.path == baseDirectoryPath,
+              configuration.subnet == subnet,
+              configuration.hostAddress == hostAddress,
+              configuration.hasFixedAddress == hasFixedAddress
+        else { return false }
+        return hasFixedAddress
+            ? configuration.guestAddress == address
+            : configuration.guestAddress == preferredAddress
     }
 
     deinit {
@@ -87,6 +122,19 @@ final class VPhoneUserspacePeerLease: @unchecked Sendable {
         preferredAddress: VPhoneIPv4Address,
         hasFixedAddress: Bool,
     ) -> VPhoneUserspacePeerLease {
+        let basePath = baseDirectory.standardizedFileURL.path
+        func makeLease(_ address: VPhoneIPv4Address, descriptor: Int32) -> VPhoneUserspacePeerLease {
+            VPhoneUserspacePeerLease(
+                address: address,
+                baseDirectoryPath: basePath,
+                subnet: subnet,
+                hostAddress: hostAddress,
+                preferredAddress: preferredAddress,
+                hasFixedAddress: hasFixedAddress,
+                descriptor: descriptor,
+            )
+        }
+
         let subnetURL = VPhoneUserspacePeerDirectory.subnetDirectory(baseDirectory: baseDirectory, subnet: subnet)
         let leasesURL = subnetURL.appendingPathComponent("leases", isDirectory: true)
         guard VPhoneUserspacePeerDirectory.ensureOwnedDirectory(baseDirectory.path),
@@ -94,23 +142,23 @@ final class VPhoneUserspacePeerLease: @unchecked Sendable {
               VPhoneUserspacePeerDirectory.ensureOwnedDirectory(leasesURL.path)
         else {
             Self.log.error("peer lease directory unavailable at \(leasesURL.path, privacy: .public)")
-            return VPhoneUserspacePeerLease(address: preferredAddress, descriptor: -1)
+            return makeLease(preferredAddress, descriptor: -1)
         }
 
         if hasFixedAddress {
             if let fd = tryLock(preferredAddress, in: leasesURL.path) {
-                return VPhoneUserspacePeerLease(address: preferredAddress, descriptor: fd)
+                return makeLease(preferredAddress, descriptor: fd)
             }
             let message = "[vphone] Warning: IPv4 address \(preferredAddress) on \(subnet) is already in use by another running VM"
             Self.log.warning("\(message, privacy: .public)")
             fputs(message + "\n", stderr)
-            return VPhoneUserspacePeerLease(address: preferredAddress, descriptor: -1)
+            return makeLease(preferredAddress, descriptor: -1)
         }
 
         let firstAssignable = subnet.network.raw &+ 1
         let lastAssignable = subnet.broadcast.raw &- 1
         guard firstAssignable <= lastAssignable else {
-            return VPhoneUserspacePeerLease(address: preferredAddress, descriptor: -1)
+            return makeLease(preferredAddress, descriptor: -1)
         }
 
         let totalAssignable = UInt64(lastAssignable) - UInt64(firstAssignable) + 1
@@ -121,13 +169,13 @@ final class VPhoneUserspacePeerLease: @unchecked Sendable {
             if candidate != hostAddress, subnet.isAssignable(candidate),
                let fd = tryLock(candidate, in: leasesURL.path)
             {
-                return VPhoneUserspacePeerLease(address: candidate, descriptor: fd)
+                return makeLease(candidate, descriptor: fd)
             }
             candidateRaw = candidateRaw == lastAssignable ? firstAssignable : (candidateRaw &+ 1)
         }
 
         Self.log.error("no free IPv4 lease available on \(subnet.description, privacy: .public); falling back to \(preferredAddress.description, privacy: .public)")
-        return VPhoneUserspacePeerLease(address: preferredAddress, descriptor: -1)
+        return makeLease(preferredAddress, descriptor: -1)
     }
 
     private static func tryLock(_ address: VPhoneIPv4Address, in leasesDirectory: String) -> Int32? {

@@ -21,7 +21,7 @@ In Launchpad, pick `tunnel` in the Network section of the machine's Settings….
    vphone-launchpad-cli guest rpc <name> device.network
    ```
 
-   `en0` should show `192.168.127.3`. If it shows only an `fe80::` address, DHCP has not finished yet. Wait a few seconds and try again.
+   `en0` should show `192.168.127.3` (or the machine's `leased_ipv4` from `vphone-cli vm network <name> --json`, such as `192.168.127.4`, when another machine is already running on the subnet). If it shows only an `fe80::` address, DHCP has not finished yet. Wait a few seconds and try again.
 3. Open a page in the guest:
 
    ```sh
@@ -54,7 +54,7 @@ Stop the machine, then:
 vphone-cli vm config <name> --intercept socks5://host:1080
 ```
 
-This applies only in `tunnel` mode. Switching to `tunnel` while the VM runs picks up the current setting; switching away from `tunnel` clears saved interception settings. Otherwise it takes effect at the next start. Each guest TCP connection is opened through the proxy with a SOCKS5 CONNECT to its original destination. Traffic to the gateway still connects directly to the Mac's loopback (`127.0.0.1`) and never goes through the proxy.
+This applies only in `tunnel` mode. Switching to `tunnel` while the VM runs picks up the current setting; switching away from `tunnel` clears saved interception settings. Otherwise it takes effect at the next start. Each guest TCP connection is opened through the proxy with a SOCKS5 CONNECT to its original destination. Traffic to the gateway still connects directly to the Mac's loopback (`127.0.0.1`) and never goes through the proxy. Direct guest-to-guest traffic to other running machines on the same subnet also stays on the local peer switch and bypasses `--intercept` (and `--intercept-udp`); add `--nat-peers off` when you want to close that path.
 
 QUIC rides UDP, which the proxy does not carry, so a QUIC app would bypass the proxy. Add `--intercept-block-quic` to drop guest UDP to port 443, which makes those apps fall back to TCP the proxy can carry:
 

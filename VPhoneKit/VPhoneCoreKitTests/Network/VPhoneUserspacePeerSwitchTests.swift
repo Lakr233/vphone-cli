@@ -27,7 +27,10 @@ struct VPhoneUserspacePeerSwitchTests {
         let descriptor: Int32
         let network: VPhoneUserspaceNetwork
 
-        init(configuration: VPhoneUserspaceNetworkConfiguration) throws {
+        init(
+            configuration: VPhoneUserspaceNetworkConfiguration,
+            replacing previous: VPhoneUserspaceNetwork? = nil,
+        ) throws {
             var pair: [Int32] = [-1, -1]
             guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else {
                 throw VPhoneUserspaceNetworkError.socketPairFailed(errno: errno)
@@ -35,6 +38,7 @@ struct VPhoneUserspacePeerSwitchTests {
             descriptor = pair[0]
             network = try VPhoneUserspaceNetwork(
                 configuration: configuration,
+                replacing: previous,
                 guestDescriptor: pair[0],
                 hostDescriptor: pair[1],
             )
@@ -89,7 +93,13 @@ struct VPhoneUserspacePeerSwitchTests {
         )
     }
 
-    private func dhcpFrame(mac: VPhoneMACAddress, type: VPhoneDHCPMessage.MessageType, xid: UInt32 = 0x1122_3344) -> [UInt8] {
+    private func dhcpFrame(
+        mac: VPhoneMACAddress,
+        type: VPhoneDHCPMessage.MessageType,
+        xid: UInt32 = 0x1122_3344,
+        clientAddress: VPhoneIPv4Address = .any,
+        requestedAddress: VPhoneIPv4Address? = nil,
+    ) -> [UInt8] {
         var message = [UInt8](repeating: 0, count: 236)
         message[0] = 1
         message[1] = 1
@@ -99,21 +109,35 @@ struct VPhoneUserspacePeerSwitchTests {
         message[6] = UInt8(truncatingIfNeeded: xid >> 8)
         message[7] = UInt8(truncatingIfNeeded: xid)
         message[10] = 0x80
+        message[12 ..< 16] = clientAddress.bytes[...]
         message[28 ..< 34] = mac.bytes[...]
         message += [0x63, 0x82, 0x53, 0x63]
-        message += [53, 1, type.rawValue, 255]
+        message += [53, 1, type.rawValue]
+        if let requestedAddress {
+            message += [50, 4] + requestedAddress.bytes
+        }
+        message.append(255)
         let udp = VPhoneUDPDatagram(
             sourcePort: VPhoneDHCPMessage.clientPort,
             destinationPort: VPhoneDHCPMessage.serverPort,
             payload: message,
         )
         let ip = VPhoneIPv4Packet(
-            source: .any,
+            source: clientAddress,
             destination: .broadcast,
             proto: .udp,
-            payload: udp.bytes(source: .any, destination: .broadcast),
+            payload: udp.bytes(source: clientAddress, destination: .broadcast),
         )
         return VPhoneEthernetFrame(destination: broadcastMAC, source: mac, etherType: .ipv4, payload: ip.bytes).bytes
+    }
+
+    private func dhcpMessage(from frame: [UInt8]) -> VPhoneDHCPMessage? {
+        guard let eth = VPhoneEthernetFrame(bytes: frame),
+              eth.etherType == VPhoneEtherType.ipv4.rawValue,
+              let ip = VPhoneIPv4Packet(bytes: eth.payload),
+              let udp = VPhoneUDPDatagram(bytes: ip.payload)
+        else { return nil }
+        return VPhoneDHCPMessage(bytes: udp.payload)
     }
 
     private func dhcpAssignedIP(from frame: [UInt8]) -> VPhoneIPv4Address? {
@@ -498,5 +522,152 @@ struct VPhoneUserspacePeerSwitchTests {
         linkB.write(reply)
         let gotA = try #require(linkA.read())
         #expect(gotA == reply)
+    }
+
+    // MARK: - 9. Runtime mode switch lease handover & rollback
+
+    @Test func `runtime replacement preserves DHCP lease, fixed IP lock, rollback safety, and peer switch`() throws {
+        let baseDir = try makeTempBaseDirectory()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        // 1. Standalone DHCP VM starts at .3.
+        let linkA = try PeerLink(configuration: makeConfig(baseDirectory: baseDir, mac: macA))
+        linkA.start()
+        defer { linkA.stop() }
+        #expect(linkA.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 3))
+
+        // 2. Rollback path: aborting a replacement before commit must keep linkA's .3 lock intact.
+        let aborted = try PeerLink(
+            configuration: makeConfig(baseDirectory: baseDir, mac: macA),
+            replacing: linkA.network,
+        )
+        #expect(aborted.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 3))
+        aborted.start()
+        aborted.stop()
+
+        let linkB = try PeerLink(configuration: makeConfig(baseDirectory: baseDir, mac: macB))
+        linkB.start()
+        defer { linkB.stop() }
+        #expect(linkB.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 4))
+
+        // 3. Committed DHCP replacement for linkA (simulating nat -> tunnel while linkB holds .4):
+        //    address stays .3 (never hops to .5) and remains locked after linkA stops.
+        let replacementA = try PeerLink(
+            configuration: makeConfig(baseDirectory: baseDir, mac: macA),
+            replacing: linkA.network,
+        )
+        defer { replacementA.stop() }
+        #expect(replacementA.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 3))
+        replacementA.start()
+        VPhoneUserspaceNetwork.completeReplacement(old: linkA.network, new: replacementA.network)
+
+        let linkC = try PeerLink(configuration: makeConfig(baseDirectory: baseDir, mac: macC))
+        defer { linkC.stop() }
+        #expect(linkC.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 5))
+
+        // Peer switch started cleanly after old stopped; L2 frames flow between replacementA and linkB.
+        let probe = rawEthernetFrame(dst: ipv6MDNSMAC, src: macA, etherType: 0x86DD, payload: [0x60, 0x10, 0x20])
+        replacementA.write(probe)
+        let received = try #require(linkB.readMatching { $0 == probe })
+        #expect(received == probe)
+
+        // 4. Fixed --ip replacement keeps the same address and keeps its flock reserved
+        //    so a subsequent DHCP peer starting at that address skips it.
+        let fixedIP = VPhoneIPv4Address(192, 168, 127, 50)
+        let fixedOld = try PeerLink(configuration: makeConfig(
+            baseDirectory: baseDir,
+            guestAddress: fixedIP,
+            mac: macA,
+            hasFixedAddress: true,
+        ))
+        fixedOld.start()
+        defer { fixedOld.stop() }
+
+        let fixedNew = try PeerLink(
+            configuration: makeConfig(
+                baseDirectory: baseDir,
+                guestAddress: fixedIP,
+                mac: macA,
+                hasFixedAddress: true,
+            ),
+            replacing: fixedOld.network,
+        )
+        defer { fixedNew.stop() }
+        #expect(fixedNew.network.configuration.guestAddress == fixedIP)
+        fixedNew.start()
+        VPhoneUserspaceNetwork.completeReplacement(old: fixedOld.network, new: fixedNew.network)
+
+        let dhcpAt50 = try PeerLink(configuration: makeConfig(
+            baseDirectory: baseDir,
+            guestAddress: fixedIP,
+            mac: macC,
+            hasFixedAddress: false,
+        ))
+        defer { dhcpAt50.stop() }
+        #expect(dhcpAt50.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 51))
+    }
+
+    // MARK: - 10. Warm snapshot lease shift -> DHCPNAK -> rebind + inbound forward
+
+    @Test func `snapshot load with taken prior lease NAKs stale request and forwards to rebound guest`() throws {
+        let baseDir = try makeTempBaseDirectory()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        // Peer A holds .3. Peer B loads a snapshot that preferred .3 and therefore leases .4.
+        let linkA = try PeerLink(configuration: makeConfig(baseDirectory: baseDir, mac: macA))
+        let linkB = try PeerLink(configuration: makeConfig(
+            baseDirectory: baseDir,
+            guestAddress: VPhoneIPv4Address(192, 168, 127, 3),
+            mac: macB,
+            hasFixedAddress: false,
+        ))
+        defer {
+            linkA.stop()
+            linkB.stop()
+        }
+        linkA.start()
+        linkB.start()
+        #expect(linkA.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 3))
+        #expect(linkB.network.configuration.guestAddress == VPhoneIPv4Address(192, 168, 127, 4))
+
+        // Resumed guest in INIT-REBOOT requests its old .3 address -> must get DHCPNAK.
+        linkB.write(dhcpFrame(
+            mac: macB,
+            type: .request,
+            xid: 0xABCD_0001,
+            requestedAddress: VPhoneIPv4Address(192, 168, 127, 3),
+        ))
+        let nakFrame = try #require(linkB.read())
+        let nak = try #require(dhcpMessage(from: nakFrame))
+        #expect(nak.messageType == .nak)
+        #expect(dhcpAssignedIP(from: nakFrame) == .any)
+
+        // Guest then discovers and requests the new .4 lease -> OFFER + ACK for .4.
+        linkB.write(dhcpFrame(mac: macB, type: .discover, xid: 0xABCD_0002))
+        let offerFrame = try #require(linkB.read())
+        #expect(dhcpMessage(from: offerFrame)?.messageType == .offer)
+        #expect(dhcpAssignedIP(from: offerFrame) == VPhoneIPv4Address(192, 168, 127, 4))
+
+        linkB.write(dhcpFrame(
+            mac: macB,
+            type: .request,
+            xid: 0xABCD_0002,
+            requestedAddress: VPhoneIPv4Address(192, 168, 127, 4),
+        ))
+        let ackFrame = try #require(linkB.read())
+        #expect(dhcpMessage(from: ackFrame)?.messageType == .ack)
+        #expect(dhcpAssignedIP(from: ackFrame) == VPhoneIPv4Address(192, 168, 127, 4))
+
+        // Inbound port-forwarded datagram targets the rebound .4 address.
+        var client = sockaddr_in()
+        client.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        client.sin_family = sa_family_t(AF_INET)
+        client.sin_port = UInt16(54322).bigEndian
+        client.sin_addr = in_addr(s_addr: VPhoneIPv4Address(127, 0, 0, 1).raw.bigEndian)
+        linkB.network.receiveInbound(udp: Array("snap".utf8), from: client, listener: -1, guestPort: 8080)
+        let forwarded = try #require(linkB.read())
+        let forwardedEth = try #require(VPhoneEthernetFrame(bytes: forwarded))
+        let forwardedIP = try #require(VPhoneIPv4Packet(bytes: forwardedEth.payload))
+        #expect(forwardedIP.destination == VPhoneIPv4Address(192, 168, 127, 4))
     }
 }

@@ -21,7 +21,7 @@ vphone-cli vm config <name> --network tunnel
    vphone-launchpad-cli guest rpc <name> device.network
    ```
 
-   `en0` 应显示 `192.168.127.3`。如果只显示 `fe80::` 地址，说明 DHCP 尚未完成。请等几秒钟再试。
+   `en0` 应显示 `192.168.127.3`（子网上已有其他运行中虚拟机时，则为 `vphone-cli vm network <name> --json` 中的 `leased_ipv4`，例如 `192.168.127.4`）。如果只显示 `fe80::` 地址，说明 DHCP 尚未完成。请等几秒钟再试。
 3. 在客户机中打开一个网页：
 
    ```sh
@@ -54,7 +54,7 @@ vphone-cli vm config <name> --network tunnel
 vphone-cli vm config <name> --intercept socks5://host:1080
 ```
 
-该设置仅在 `tunnel` 模式下生效。虚拟机运行时切换到 `tunnel` 模式会使用当前设置，切离 `tunnel` 模式会清除已保存的拦截设置；否则在下次启动时生效。客户机的每个 TCP 连接都会通过代理打开，并用 SOCKS5 CONNECT 连到其原始目的地。发往网关的流量仍然直接连接到 Mac 的回环地址（`127.0.0.1`），不经过代理。
+该设置仅在 `tunnel` 模式下生效。虚拟机运行时切换到 `tunnel` 模式会使用当前设置，切离 `tunnel` 模式会清除已保存的拦截设置；否则在下次启动时生效。客户机的每个 TCP 连接都会通过代理打开，并用 SOCKS5 CONNECT 连到其原始目的地。发往网关的流量仍然直接连接到 Mac 的回环地址（`127.0.0.1`），不经过代理。发往同一子网上其他运行中虚拟机的直接二层流量也会留在本地对等交换机内，不经过 `--intercept`（以及 `--intercept-udp`）；如需关闭该路径以严格隔离，请加上 `--nat-peers off`。
 
 QUIC 运行在代理不承载的 UDP 之上，因此 QUIC App 会绕过代理。加上 `--intercept-block-quic` 可丢弃客户机发往 443 端口的 UDP，促使这些 App 回退到代理可以承载的 TCP：
 

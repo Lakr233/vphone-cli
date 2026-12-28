@@ -75,34 +75,51 @@ struct VPhoneDHCPMessage {
 
     var operation: UInt8
     var transactionID: UInt32
+    var clientAddress: VPhoneIPv4Address
     var clientHardware: VPhoneMACAddress
     var broadcastFlag: Bool
     var options: [UInt8]
 
     /// The first option 53 we can find, which is the message type.
     var messageType: MessageType? {
+        guard let bytes = option(53), bytes.count == 1 else { return nil }
+        return MessageType(rawValue: bytes[0])
+    }
+
+    /// DHCP option 50 (Requested IP Address), when present and 4 bytes long.
+    var requestedAddress: VPhoneIPv4Address? {
+        guard let bytes = option(50), bytes.count == 4 else { return nil }
+        return VPhoneIPv4Address(bytes[0], bytes[1], bytes[2], bytes[3])
+    }
+
+    private func option(_ targetCode: UInt8) -> [UInt8]? {
         var index = 0
         while index < options.count {
             let code = options[index]
             if code == 255 {
                 return nil
             }
+            if code == 0 {
+                index += 1
+                continue
+            }
             guard index + 1 < options.count else { return nil }
             let length = Int(options[index + 1])
             guard index + 2 + length <= options.count else { return nil }
-            if code == 53, length == 1 {
-                return MessageType(rawValue: options[index + 2])
+            if code == targetCode {
+                return Array(options[(index + 2) ..< (index + 2 + length)])
             }
             index += 2 + length
         }
         return nil
     }
 
-    init(operation: UInt8, transactionID: UInt32, clientHardware: VPhoneMACAddress,
-         broadcastFlag: Bool, options: [UInt8])
+    init(operation: UInt8, transactionID: UInt32, clientAddress: VPhoneIPv4Address = .any,
+         clientHardware: VPhoneMACAddress, broadcastFlag: Bool, options: [UInt8])
     {
         self.operation = operation
         self.transactionID = transactionID
+        self.clientAddress = clientAddress
         self.clientHardware = clientHardware
         self.broadcastFlag = broadcastFlag
         self.options = options
@@ -113,8 +130,39 @@ struct VPhoneDHCPMessage {
         operation = bytes[0]
         transactionID = UInt32(bytes[4]) << 24 | UInt32(bytes[5]) << 16 | UInt32(bytes[6]) << 8 | UInt32(bytes[7])
         broadcastFlag = UInt16(bytes[10]) << 8 | UInt16(bytes[11]) != 0
+        clientAddress = VPhoneIPv4Address(bytes[12], bytes[13], bytes[14], bytes[15])
         clientHardware = VPhoneMACAddress(Array(bytes[28 ..< 34]))
         options = Array(bytes[240...])
+    }
+
+    /// Build a `DHCPNAK` so a client requesting a stale lease (for example
+    /// after a warm-snapshot load or lease shift) transitions to `INIT` and
+    /// discovers the active lease.
+    static func nak(
+        to request: VPhoneDHCPMessage,
+        server: VPhoneIPv4Address,
+    ) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: 236)
+        out[0] = 2 // BOOTREPLY
+        out[1] = 1 // Ethernet
+        out[2] = 6 // hardware address length
+        out[3] = 0
+        out[4] = UInt8(truncatingIfNeeded: request.transactionID >> 24)
+        out[5] = UInt8(truncatingIfNeeded: request.transactionID >> 16)
+        out[6] = UInt8(truncatingIfNeeded: request.transactionID >> 8)
+        out[7] = UInt8(truncatingIfNeeded: request.transactionID)
+        out[10] = request.broadcastFlag ? 0x80 : 0x00
+        out[28 ..< 34] = request.clientHardware.bytes[...]
+        out += Self.magicCookie
+
+        var options: [UInt8] = [
+            53, 1, MessageType.nak.rawValue,
+            54, 4,
+        ] + server.bytes + [255]
+        while (out.count + options.count) < 300 {
+            options.append(0)
+        }
+        return out + options
     }
 
     /// Build a reply. `assigned` is the address the guest should use.
@@ -357,24 +405,37 @@ final class VPhoneUserspaceNetworkResponder {
               let request = VPhoneDHCPMessage(bytes: datagram.payload)
         else { return nil }
 
-        let type: VPhoneDHCPMessage.MessageType
+        let reply: [UInt8]
         switch request.messageType {
-        case .discover: type = .offer
-        case .request: type = .ack
+        case .discover:
+            reply = VPhoneDHCPMessage.reply(
+                type: .offer,
+                to: request,
+                assigned: configuration.guestAddress,
+                server: configuration.hostAddress,
+                netmask: netmask,
+                dnsServers: configuration.advertisedDNSServers,
+                mtu: configuration.mtu,
+            )
+        case .request:
+            let claimed = request.requestedAddress ?? (request.clientAddress == .any ? nil : request.clientAddress)
+            if let claimed, claimed != configuration.guestAddress {
+                reply = VPhoneDHCPMessage.nak(to: request, server: configuration.hostAddress)
+            } else {
+                reply = VPhoneDHCPMessage.reply(
+                    type: .ack,
+                    to: request,
+                    assigned: configuration.guestAddress,
+                    server: configuration.hostAddress,
+                    netmask: netmask,
+                    dnsServers: configuration.advertisedDNSServers,
+                    mtu: configuration.mtu,
+                )
+            }
         // DECLINE/RELEASE/INFORM say nothing a single-lease server needs to act
         // on, and unknown types are not ours to answer.
         default: return nil
         }
-
-        let reply = VPhoneDHCPMessage.reply(
-            type: type,
-            to: request,
-            assigned: configuration.guestAddress,
-            server: configuration.hostAddress,
-            netmask: netmask,
-            dnsServers: configuration.advertisedDNSServers,
-            mtu: configuration.mtu,
-        )
         let replyDatagram = VPhoneUDPDatagram(
             sourcePort: VPhoneDHCPMessage.serverPort,
             destinationPort: VPhoneDHCPMessage.clientPort,

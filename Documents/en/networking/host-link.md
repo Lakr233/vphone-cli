@@ -1,6 +1,6 @@
 # Host link
 
-`--host-link` puts this Mac on the guest's subnet. The Mac then reaches the guest at the guest's own address, `192.168.127.3` by default, on any port, without a forward for each one. It works in `nat` and `tunnel` modes. In `none` the setting stays and the adapter carries nothing until the network is back.
+`--host-link` puts this Mac on the guest's subnet. The Mac then reaches the guest at the guest's own address (`192.168.127.3` when it is the first DHCP machine on the subnet, or `.4` and up when other machines are already running; check `leased_ipv4` in `vphone-cli vm network <name> --json`), on any port, without a forward for each one. It works in `nat` and `tunnel` modes. In `none` the setting stays and the adapter carries nothing until the network is back.
 
 `vphone-hv` offers a virtual USB network adapter on `127.0.0.1`. A USB/IP client plugs it into macOS, which gets an address on the guest's subnet from it by DHCP.
 
@@ -18,6 +18,8 @@ ping 192.168.127.3
 ssh root@192.168.127.3
 ```
 
+If another DHCP machine on `192.168.127.0/24` is already running, replace `192.168.127.3` with this machine's `leased_ipv4` from `vphone-cli vm network <name> --json` (for example `192.168.127.4`).
+
 Without a client that passes, the VM's log says so and gives the command that plugs the adapter in by hand:
 
 ```sh
@@ -30,7 +32,7 @@ The setting applies from the next start. `--host-link off` removes it. `vm info`
 
 | | Default network | With a fixed address (`--ip`) |
 | --- | --- | --- |
-| Guest | `192.168.127.3` | The fixed address |
+| Guest | `192.168.127.3` (or the next free DHCP lease on `192.168.127.0/24`; see `leased_ipv4` in `vm network --json`) | The fixed address |
 | Gateway | `192.168.127.1` | The gateway |
 | This Mac | `192.168.127.2` | The lowest address of the subnet that is neither the gateway nor the guest |
 
