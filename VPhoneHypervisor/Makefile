@@ -53,7 +53,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-owed-flush-model test-tlbi-stub test-saved-gfni test-cssc test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio test-usb test-usb-ip test-host-link blkbench bench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-owed-flush-model test-tlbi-stub test-saved-gfni test-cssc test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio blk-queue-bench test-usb test-usb-ip test-host-link blkbench bench
 
 all: $(LIB) $(TARGET)
 
@@ -104,12 +104,18 @@ $(OUT)/blkio-tests-tsan: $(BLKIO_TDEPS)
 	$(CC) $(BLKIO_TCFLAGS) -fsanitize=thread $(BLKIO_TESTS) $(BLKIO_SRCS) -o $@
 
 # The same request path through the virtqueue, with a fake guest driver.
-$(OUT)/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c Tests/BlkioFakeServer.h $(LIB)
+$(OUT)/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c Tests/BlkioFakeServer.h Tests/BlkTestGuest.h $(LIB)
 	$(CC) $(BLKIO_TCFLAGS) Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c $(LIB) $(LDFLAGS) -o $@
 
-$(OUT)/blkio-tsan/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c $(LIB_C_SRCS) $(HDRS)
+$(OUT)/blkio-tsan/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c Tests/BlkTestGuest.h $(LIB_C_SRCS) $(HDRS)
 	$(MAKE) OUT=$(OUT)/blkio-tsan CFLAGS="$(CFLAGS) -g -fsanitize=thread" LDFLAGS="$(LDFLAGS) -fsanitize=thread" \
 	  BLKIO_TCFLAGS="$(BLKIO_TCFLAGS) -fsanitize=thread" $@
+
+# The plain local image through the virtqueue: blk-queue-bench <scratch file> [seconds] [filter]
+blk-queue-bench: $(OUT)/blk-queue-bench
+
+$(OUT)/blk-queue-bench: Tests/BlkQueueBench.c Tests/BlkTestGuest.h $(LIB)
+	$(CC) $(CFLAGS) Tests/BlkQueueBench.c $(LIB) $(LDFLAGS) -o $@
 
 test-blkio: $(OUT)/blkio-tests $(OUT)/blkio-tests-asan $(OUT)/blkio-tests-tsan $(OUT)/blkio-virtio-tests \
             $(OUT)/blkio-tsan/blkio-virtio-tests
@@ -247,7 +253,7 @@ test-host-link:
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
 	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/OwedFlushModel $(OUT)/TLBIStubTests $(OUT)/SepMboxTests $(OUT)/SepIdleTests $(OUT)/RamEntryTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuTaskTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
-	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
+	  $(addprefix $(OUT)/,blk-queue-bench blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan OwedFlushModel.dSYM blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM GpuTaskTests.dSYM UsbIpTests.dSYM UsbExportTests.dSYM UsbExportTests-tsan.dSYM)
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
