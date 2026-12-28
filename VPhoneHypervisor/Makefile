@@ -173,6 +173,7 @@ ifeq ($(CODESIGN),1)
 endif
 	$(OUT)/SepIdleTests
 	$(OUT)/SepIdleTests --stop
+	$(OUT)/SepIdleTests --lost-parent
 
 .PHONY: test-vsock-credit
 test-vsock-credit:

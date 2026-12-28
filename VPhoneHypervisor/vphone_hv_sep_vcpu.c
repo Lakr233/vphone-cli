@@ -1142,6 +1142,8 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
 }
 
 int vphone_hv_sep_worker_main(int argc, char **argv) {
+    vphone_sep_int_parent_pid = getppid();
+    if (vphone_sep_int_parent_pid <= 1) return 1;
     int shm_fd = -1, cmd_fd = -1, evt_fd = -1;
     const char *ram_port = NULL;
     uint64_t dram_base = VPHONE_DRAM_BASE, dram_size = 0;
