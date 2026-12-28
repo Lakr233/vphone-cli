@@ -47,7 +47,35 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         mainWindow.window?.delegate = self
         mainWindow.open()
         isLaunched = true
+        presentUnsupportedMacOSAlertIfNeeded()
         importOpened()
+    }
+
+    /// Shown on every launch when running on a macOS version older than 26,
+    /// without a "do not show again" suppression, so users know older host OS
+    /// releases are untested and unsupported.
+    private func presentUnsupportedMacOSAlertIfNeeded() {
+        #if DEBUG
+            if VPhoneLaunchpadPreview.isActive {
+                return
+            }
+        #endif
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        guard !VPhoneLaunchpadHostSetup.isSupportedMacOS(version) else {
+            return
+        }
+        let versionText = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Unsupported macOS Version")
+        alert.informativeText = String(
+            localized: "vphone is tested and supported on macOS 26 or later. This Mac runs macOS \(versionText). Errors and bug reports on older macOS versions are not supported.",
+        )
+        alert.addButton(withTitle: String(localized: "Continue"))
+        alert.addButton(withTitle: String(localized: "Quit"))
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSApp.terminate(nil)
+        }
     }
 
     func applicationSupportsSecureRestorableState(_: NSApplication) -> Bool {

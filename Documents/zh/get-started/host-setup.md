@@ -5,7 +5,7 @@
 ## 系统要求
 
 - 一台 Apple Silicon Mac。vphone 已在 M1、M2、M3、M4、M5 和 M6 上验证。
-- macOS 15.2 或更新版本。
+- macOS 26 或更新版本（已测试与支持；旧版本 macOS 上的错误不予受理）。
 - 一台实体 Mac。`vphone-hv` 无法在 macOS 虚拟机中运行。
 
 ## 搭载 M1 的 Mac
@@ -22,7 +22,7 @@ M1 需要 vphone 3.3.0 或更新版本，更早的 3.x 版本会拒绝在 M1 上
 vphone-cli host preflight
 ```
 
-如果这台 Mac 运行的 macOS 早于 15.2、它本身是虚拟机，或者 `vphone-hv` 缺少授权，预检会失败。
+如果这台 Mac 运行的 macOS 早于 15.2、它本身是虚拟机，或者 `vphone-hv` 缺少授权，预检会失败；在低于 macOS 26 的不受支持版本上会输出警告。Launchpad 在低于 macOS 26 的系统上每次启动时也会弹窗提示。
 
 ## 管理员密码
 

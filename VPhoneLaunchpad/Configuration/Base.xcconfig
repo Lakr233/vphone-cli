@@ -23,8 +23,8 @@ VPHONE_LAUNCHPAD_TEAM =
 // a binary that can never do its job.
 ARCHS = arm64
 SDKROOT = macosx
-// Launchpad opens on any Sequoia, so Host Setup can tell the user that
-// vphone-hv needs macOS 15.2 or later instead of the app refusing to start.
+// Launchpad still opens on macOS 15 so it can warn on launch and in Host Setup
+// that vphone is tested and supported only on macOS 26 or later.
 MACOSX_DEPLOYMENT_TARGET = 15.0
 
 // Xcode warns that traditional headermaps are no longer supported. There is

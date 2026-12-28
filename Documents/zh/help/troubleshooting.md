@@ -4,7 +4,7 @@
 
 ## `host preflight` 失败，或虚拟机无法启动
 
-vphone 只能在运行 macOS 15.2 或更新版本的实体 Apple Silicon Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
+vphone 只能在运行 macOS 26 或更新版本（已测试与支持；旧版本 macOS 不受支持）的实体 Apple Silicon Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
 
 ```sh
 vphone-cli host preflight

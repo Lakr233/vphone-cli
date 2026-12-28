@@ -18,7 +18,7 @@ vphone-cli 在 Apple Silicon Mac 上运行虚拟 iPhone，适用于安全研究�
 
 ## 系统要求
 
-- 一台实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。
+- 一台实体 Apple Silicon Mac，运行 macOS 26 或更新版本（已测试与支持；旧版本 macOS 不受支持）。无法在 macOS 虚拟机中使用。
 - 足够的磁盘空间。每台虚拟机默认使用 64 GB 虚拟磁盘，固件另外占用空间。
 - 网络连接。恢复系统时需要在线获取签名票据。
 - 无需更改宿主机安全设置。系统完整性保护（SIP）保持完全启用，不用进入 macOS 恢复环境。请参阅[宿主机设置](host-setup.md)。

@@ -5,7 +5,7 @@ Mac에서 vphone을 실행할 수 있는지 확인합니다. 호스트 보안 �
 ## 요구 사항
 
 - Apple Silicon Mac. vphone은 M1, M2, M3, M4, M5, M6에서 확인되었습니다.
-- macOS 15.2 이상.
+- macOS 26 이상(테스트 및 지원 대상이며, 이전 macOS 버전의 오류는 지원되지 않습니다).
 - 물리 Mac. `vphone-hv`는 macOS 가상 머신 안에서 실행되지 않습니다.
 
 ## M1 Mac
@@ -22,7 +22,7 @@ M1에서는 vphone 3.3.0 이상이 필요합니다. 그 이전의 3.x 릴리스�
 vphone-cli host preflight
 ```
 
-Mac의 macOS가 15.2보다 오래되었거나, Mac 자체가 가상 머신이거나, `vphone-hv`에 권한이 없으면 사전 점검이 실패합니다.
+Mac의 macOS가 15.2보다 오래되었거나, Mac 자체가 가상 머신이거나, `vphone-hv`에 권한이 없으면 사전 점검이 실패하며, 지원되지 않는 macOS 26 미만 버전에서는 경고를 출력합니다. Launchpad도 macOS 26 미만에서는 실행할 때마다 안내 알림을 표시합니다.
 
 ## 관리자 암호
 

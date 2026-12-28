@@ -4,7 +4,7 @@
 
 ## `host preflight` が失敗する、または仮想マシンが起動しない
 
-vphone は、macOS 15.2 以降が動作する物理 Apple Silicon Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
+vphone は、macOS 26 以降（テストおよびサポート対象。それより古い macOS はサポート対象外）が動作する物理 Apple Silicon Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
 
 ```sh
 vphone-cli host preflight

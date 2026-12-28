@@ -13,13 +13,23 @@ enum VPhoneHostPreflight {
         init(_ description: String) { self.description = description }
     }
 
+    static let minimumRunnableFloor = OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)
+    static let supportedFloor = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
+
     static func check() throws -> VPhoneGuestLaunchPlanner {
         let name = VPhoneGuestLaunchPlanner.executableName
         let system = ProcessInfo.processInfo
-        guard system.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)) else {
-            let version = system.operatingSystemVersion
+        let version = system.operatingSystemVersion
+        let versionText = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        guard system.isOperatingSystemAtLeast(minimumRunnableFloor) else {
             throw Refusal(
-                "\(name) needs macOS 15.2 or later. This Mac runs macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion).",
+                "\(name) needs macOS 26 or later (minimum runnable runtime: macOS 15.2). This Mac runs macOS \(versionText).",
+            )
+        }
+        if !system.isOperatingSystemAtLeast(supportedFloor) {
+            fputs(
+                "warning: \(name) is tested and supported on macOS 26 or later (this Mac runs macOS \(versionText)). Errors and bug reports on older macOS versions are not supported.\n",
+                stderr,
             )
         }
         let probe = try VPhoneProcessRunner.runCapturing(
@@ -46,7 +56,8 @@ struct VPhoneHostPreflightCommand: ParsableCommand {
         commandName: "preflight",
         abstract: "Check whether vphone-hv can start a guest on this Mac",
         discussion: """
-        Checks for macOS 15.2 or later, a Mac that is not itself a VM, and a vphone-hv \
+        Checks for macOS 26 or later (tested and supported; older macOS releases \
+        are unsupported), a Mac that is not itself a VM, and a vphone-hv \
         beside this command that carries the hypervisor entitlement.
         """,
     )

@@ -1,6 +1,6 @@
 # 旧版本（已弃用）
 
-vphone 1.x 和 2.x 已弃用，不再获得修复。没有任何 Mac 需要它们：从 3.3.0 起，vphone 可以在所有运行 macOS 15.2 或更新版本的 Apple Silicon Mac 上运行。请从[下载](../get-started/downloads.md)安装当前版本。只有在需要迁移旧虚拟机，或仍在使用旧版本时，才需要阅读本页。
+vphone 1.x 和 2.x 已弃用，不再获得修复。没有任何 Mac 需要它们：从 3.3.0 起，vphone 可以在所有运行 macOS 26 或更新版本的 Apple Silicon Mac 上运行。请从[下载](../get-started/downloads.md)安装当前版本。只有在需要迁移旧虚拟机，或仍在使用旧版本时，才需要阅读本页。
 
 ## 把 2.x 虚拟机迁移到当前版本
 
