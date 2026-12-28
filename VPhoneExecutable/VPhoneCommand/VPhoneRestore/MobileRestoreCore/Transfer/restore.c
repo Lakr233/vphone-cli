@@ -844,27 +844,6 @@ static int _restore_service_send(restore_service_client_t service, plist_t plist
 	return -1;
 }
 
-static property_list_service_client_t _restore_service_plist_client(restore_service_client_t service)
-{
-	struct restored_client_private {
-		property_list_service_client_t parent;
-		char *udid;
-		char *label;
-		plist_t info;
-	};
-	if (!service) {
-		return NULL;
-	}
-	switch (service->type) {
-		case SERVICE_TYPE_RESTORED:
-			return ((struct restored_client_private*)service->client)->parent;
-		case SERVICE_TYPE_PLIST:
-			return (property_list_service_client_t)service->client;
-		default:
-			return NULL;
-	}
-}
-
 static int _restore_encode_framed_binary_plist(plist_t plist, uint8_t **frame_buf, size_t *frame_cap, size_t *out_len)
 {
 	if (!plist || !frame_buf || !frame_cap || !out_len) {
@@ -901,12 +880,18 @@ static int _restore_encode_framed_binary_plist(plist_t plist, uint8_t **frame_bu
 
 static int _restore_service_send_framed_binary(restore_service_client_t service, plist_t plist, uint8_t **frame_buf, size_t *frame_cap)
 {
-	property_list_service_client_t plclient = _restore_service_plist_client(service);
-	if (!plclient) {
+	if (!service) {
 		return -1;
 	}
+	if (service->type == SERVICE_TYPE_RESTORED) {
+		return restored_send((restored_client_t)service->client, plist);
+	}
+	if (service->type != SERVICE_TYPE_PLIST) {
+		return -1;
+	}
+
 	service_client_t svc = NULL;
-	if (property_list_service_get_service_client(plclient, &svc) != PROPERTY_LIST_SERVICE_E_SUCCESS || !svc) {
+	if (property_list_service_get_service_client((property_list_service_client_t)service->client, &svc) != PROPERTY_LIST_SERVICE_E_SUCCESS || !svc) {
 		return -1;
 	}
 
