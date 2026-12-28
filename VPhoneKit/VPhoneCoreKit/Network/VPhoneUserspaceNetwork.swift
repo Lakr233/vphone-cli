@@ -128,6 +128,10 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// handler is running, so the pair cannot be reopened after that.
     private var isStopped = false
     private var responder: VPhoneUserspaceNetworkResponder
+    /// Kernel `flock` holder keeping this VM's IPv4 lease exclusive on its subnet.
+    private var peerLease: VPhoneUserspacePeerLease?
+    /// Optional L2 peer mesh connecting VMs on the same subnet.
+    private var peerSwitch: VPhoneUserspacePeerSwitch?
     /// Carries the guest's UDP out to the host and the answers back. Owns one
     /// socket per flow, so it is the thing `stop()` has to tear down.
     ///
@@ -276,15 +280,44 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
         }
 
+        var effectiveConfiguration = configuration
+        var acquiredLease: VPhoneUserspacePeerLease?
+        if let baseDirectory = configuration.peerBaseDirectory {
+            let lease = VPhoneUserspacePeerLease.acquire(
+                baseDirectory: baseDirectory,
+                subnet: configuration.subnet,
+                hostAddress: configuration.hostAddress,
+                preferredAddress: configuration.guestAddress,
+                hasFixedAddress: configuration.hasFixedAddress,
+            )
+            effectiveConfiguration.guestAddress = lease.address
+            acquiredLease = lease
+        }
+
         socket = hostDescriptor
         guestSocketFileDescriptor = guestDescriptor
         self.closesGuestSocketOnStop = closesGuestSocketOnStop
-        queue = DispatchQueue(label: "com.vphone.userspace-network")
-        responder = VPhoneUserspaceNetworkResponder(configuration: configuration)
-        self.configuration = configuration
+        let serialQueue = DispatchQueue(label: "com.vphone.userspace-network")
+        queue = serialQueue
+        responder = VPhoneUserspaceNetworkResponder(configuration: effectiveConfiguration)
+        self.configuration = effectiveConfiguration
+        peerLease = acquiredLease
         self.resolveProxy = resolveProxy
         self.resolveDeadline = resolveDeadline
         self.resolutionLog = resolutionLog ?? { line in Self.log.error("\(line, privacy: .public)") }
+        if effectiveConfiguration.reachesPeers, let baseDirectory = effectiveConfiguration.peerBaseDirectory {
+            peerSwitch = VPhoneUserspacePeerSwitch(
+                baseDirectory: baseDirectory,
+                subnet: effectiveConfiguration.subnet,
+                initialMAC: effectiveConfiguration.guestMAC,
+                queue: serialQueue,
+            ) { [weak self] frame in
+                // Deliver directly to the guest RX socket, bypassing the local
+                // responder (prevents duplicate gateway ARP replies) and the
+                // download conditioner (other VMs stay reachable).
+                self?.deliver(frame)
+            }
+        }
     }
 
     /// Begin draining the guest's frames. Idempotent, and a no-op after `stop()`.
@@ -306,6 +339,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             }
             forwarder.start()
             tcpForwarder.start()
+            peerSwitch?.start()
             syncTCPForwarderCondition()
             Self.log.info(
                 "tunnel up: gateway \(String(describing: self.configuration.hostAddress), privacy: .public) guest \(String(describing: self.configuration.guestAddress), privacy: .public) mtu \(self.configuration.mtu, privacy: .public) resolver \(VPhoneHostResolver.preferred()?.description ?? "NONE", privacy: .public)",
@@ -337,10 +371,15 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             }
             forwarder.stop()
             tcpForwarder.stop()
+            peerSwitch?.stop()
+            peerSwitch = nil
+            peerLease?.release()
+            peerLease = nil
         }
     }
 
     deinit {
+        peerLease?.release()
         // Nothing may hop onto `queue` from deinit, so only cancel if we are
         // already on it — which is why `stop()` exists and should be preferred.
         if let source {
@@ -460,11 +499,48 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
                 return
             } // EAGAIN once the queue is empty
             let frame = Array(frameBuffer[0 ..< received])
-            if !condition.enabled {
-                handle(frame)
-            } else if !condition.offline {
-                enqueueUpload(frame)
-            }
+            routeGuestFrame(frame)
+        }
+    }
+
+    private func routeGuestFrame(_ frame: [UInt8]) {
+        guard let ethernet = VPhoneEthernetFrame(bytes: frame) else { return }
+        if ethernet.source != .gateway, ethernet.source.isUnicast {
+            responder.learnGuestMAC(ethernet.source)
+            peerSwitch?.setLocalMAC(ethernet.source)
+        }
+
+        // Unicast to the local gateway, or broadcast/multicast DHCP: local
+        // responder only; never cross peers.
+        if ethernet.destination == .gateway
+            || (!ethernet.destination.isUnicast && VPhoneUserspacePeerSwitch.isDHCPFrame(ethernet))
+        {
+            submitLocalUpload(frame)
+            return
+        }
+
+        // Other broadcast/multicast (ARP, IPv4 mDNS, IPv6 NDP/mDNS): flood to
+        // same-subnet peers (bypassing Network Conditioner so other VMs stay
+        // reachable) AND hand to the local responder (so gateway ARP still
+        // answers).
+        if !ethernet.destination.isUnicast {
+            peerSwitch?.forwardFromGuest(frame, ethernet: ethernet)
+            submitLocalUpload(frame)
+            return
+        }
+
+        // Unicast to another MAC: deliver to peers only and never enter the
+        // local responder/forwarders (which would hijack or RST inter-VM TCP).
+        if ethernet.destination != responder.guestMAC {
+            peerSwitch?.forwardFromGuest(frame, ethernet: ethernet)
+        }
+    }
+
+    private func submitLocalUpload(_ frame: [UInt8]) {
+        if !condition.enabled {
+            handle(frame)
+        } else if !condition.offline {
+            enqueueUpload(frame)
         }
     }
 

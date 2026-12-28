@@ -19,6 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
+| 3.5 | — | 3.5.0 |
 | 3.4 | 3.4.0, 3.4.3, 3.4.6, 3.4.7 | 3.4.1, 3.4.2, 3.4.4, 3.4.5 |
 | 3.3 | 3.3.0, 3.3.1, 3.3.2, 3.3.3 | — |
 | 3.2 | 3.2.0 | 3.2.2 |
@@ -29,7 +30,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 ## Matching Launchpad and VPhone.bundle
 
-Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.4.0 works with any `VPhone.bundle` 3.4.x and refuses every other series, older or newer.
+Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.5.0 works with any `VPhone.bundle` 3.5.x and refuses every other series, older or newer.
 
 Within a series, install the newest `VPhone.bundle`. Patch releases fix problems without changing how Launchpad and the bundle work together.
 
@@ -55,6 +56,7 @@ On the command line, for each stopped machine: `vphone-launchpad-cli vm set-bund
 
 | Series | Adds |
 | --- | --- |
+| 3.5 | Lets running machines on the same subnet reach each other directly (Bonjour and IPv6 link-local included, so a virtual Apple Watch can pair with a virtual iPhone), with automatic non-conflicting DHCP leases and `--nat-peers off` / **Reach other machines** to isolate a machine. |
 | 3.4 | Upgrades machine [templates](../storage/templates.md) in place when `VPhone.bundle` is updated, without a download or a restore. Loads a saved guest state with several CPU cores at once. |
 | 3.3 | Runs on every Apple Silicon Mac, M1 included. [Connects a running machine to your Mac over USB](../launchpad/usb-connection.md) for Xcode and Finder, runs machines whose [disk is on another computer](../storage/remote-disks.md), takes the Mac's keyboard again, and shows iOS 27.3 in the window. |
 | 3.2 | Runs on M2. Adds warm snapshots, network conditioning, and cellular, barometer and WebGPU support. |

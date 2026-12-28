@@ -57,6 +57,8 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
         let localHostName: String?
         /// False when the guest is not given this Mac's name locally.
         let resolvesMacName: Bool?
+        /// False when this guest is isolated from other machines on its subnet.
+        let reachesPeers: Bool?
     }
 
     struct OSVersion: Decodable, Hashable, Sendable {

@@ -26,7 +26,7 @@ vphone-cli vm config <name> --network tunnel --ip 10.20.0.5/16 --dns 1.1.1.1
 vphone-cli vm config <name> --ip dhcp
 ```
 
-In `nat` and `tunnel` modes the address can be on any private subnet (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`). The network's own DHCP hands it out. The gateway, which is also the DNS resolver, is the subnet's first address unless `--gateway` names another. Without a fixed address the guest gets `192.168.127.3/24`; see [What the guest sees](tunnel.md#what-the-guest-sees).
+In `nat` and `tunnel` modes the address can be on any private subnet (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`). The network's own DHCP hands it out. The gateway, which is also the DNS resolver, is the subnet's first address unless `--gateway` names another. Without a fixed address, the first running machine on `192.168.127.0/24` gets `192.168.127.3/24`, and additional machines started at the same time get the next free addresses (`192.168.127.4/24`, `192.168.127.5/24`, …), released automatically when each machine stops; see [What the guest sees](tunnel.md#what-the-guest-sees).
 
 ## See also
 

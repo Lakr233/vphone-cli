@@ -16,7 +16,7 @@ vphone-cli vm config <name> --mdns on
 | `--mdns <name>` | 客户机响应你指定的其他名称。 |
 | `--mdns off` | 恢复客户机自己的名称。 |
 
-客户机只在 `vphone-hv` 内部它自己的网络上通告该名称，Mac 并不加入这个网络，因此 `<name>.local` 在 Mac 上无法解析。要从 Mac 访问客户机上的服务，请使用[端口转发](port-forwarding.md)。`iproxy` 等 USB 工具通过该虚拟机自己的 usbmuxd 访问客户机；见[隧道模式](tunnel.md#限制)。
+客户机在 `vphone-hv` 内部的用户态网络上通告该名称：同一子网内其他运行中的虚拟机可直接通过 mDNS 解析 `<name>.local`（除非设置了 `--nat-peers off`），而 Mac 本身并不加入这个网络，因此 `<name>.local` 在 Mac 上无法解析。要从 Mac 访问客户机上的服务，请使用[端口转发](port-forwarding.md)。`iproxy` 等 USB 工具通过该虚拟机自己的 usbmuxd 访问客户机；见[隧道模式](tunnel.md#限制)。
 
 `vm rename` 会重命名由 `--mdns on` 根据虚拟机名称生成的名称；你手动指定的名称保持不变。
 

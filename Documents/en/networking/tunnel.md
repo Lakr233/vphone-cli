@@ -38,7 +38,7 @@ In Launchpad, pick `tunnel` in the Network section of the machine's Settings….
 
 | Item | Value |
 | --- | --- |
-| Guest address | `192.168.127.3/24` by DHCP, or the [fixed address](addresses.md#fixed-address) |
+| Guest address | `192.168.127.3/24` by DHCP (or the next free address on `192.168.127.0/24` when other machines are running), or the [fixed address](addresses.md#fixed-address) |
 | Gateway and DNS | `192.168.127.1`, or the first address of the fixed address's subnet |
 | MTU | 1500 |
 | DNS | Queries to `192.168.127.1` go to the Mac's resolver |
@@ -92,8 +92,8 @@ A VM started from Launchpad gets Launchpad's environment, which does not have th
 
 ## Limits
 
-- **IPv4 only.** The guest gets no IPv6 address, and IPv6 traffic is dropped.
-- **Outbound only, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md). USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. The guest is on the Mac's own usbmuxd only while it is [attached to macOS](../machines/xcode-and-finder.md). Otherwise point those tools at the machine's with `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`, which `vphone-cli vm info <name>` prints while the machine runs.
+- **IPv4 only to the internet.** The guest gets no IPv6 internet egress. IPv6 link-local (`fe80::`) and multicast frames (including mDNS `ff02::fb`) still pass directly between running machines on the same subnet unless `--nat-peers off` is set.
+- **Outbound only from the Mac and LAN, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md) (or a [host link](host-link.md)), while other running VMs on the same subnet reach each other directly unless `--nat-peers off` is set. USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. The guest is on the Mac's own usbmuxd only while it is [attached to macOS](../machines/xcode-and-finder.md). Otherwise point those tools at the machine's with `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`, which `vphone-cli vm info <name>` prints while the machine runs.
 - **Ping reaches the gateway only.** ICMP to the internet is not forwarded, so `ping 1.1.1.1` in the guest fails even while TCP and UDP work.
 - **Throughput is limited by `vphone-hv`.** Every packet is handled in that process. Downloads and video work.
 

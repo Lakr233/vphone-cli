@@ -84,4 +84,22 @@ struct BundleReportTests {
         let back = try JSONDecoder().decode(VPhoneBundleReport.self, from: data)
         #expect(back == report)
     }
+
+    @Test func `carries reachesPeers opt-out in JSON`() throws {
+        let net = VPhoneVirtualMachineManifest.NetworkConfig(
+            mode: .nat,
+            macAddress: "",
+            reachesPeers: false,
+        )
+        let manifest = VPhoneVirtualMachineManifest(
+            cpuCount: 2,
+            memorySize: 2 << 30,
+            networkConfig: net,
+            romImages: nil,
+        )
+        let report = VPhoneBundleReport(bundle: VPhoneBundle(url: URL(fileURLWithPath: "/tmp/p"), manifest: manifest))
+        #expect(report.network.reachesPeers == false)
+        let decoded = try JSONDecoder().decode(VPhoneBundleReport.self, from: JSONEncoder().encode(report))
+        #expect(decoded.network.reachesPeers == false)
+    }
 }

@@ -38,7 +38,7 @@ Launchpad では、マシンの Settings… の Network セクションで `tunn
 
 | 項目 | 値 |
 | --- | --- |
-| ゲストのアドレス | DHCP による `192.168.127.3/24`、または[固定アドレス](addresses.md#固定アドレス) |
+| ゲストのアドレス | DHCP による `192.168.127.3/24`（ほかのマシンが実行中の場合は `192.168.127.0/24` 上の次の空きアドレス）、または[固定アドレス](addresses.md#固定アドレス) |
 | ゲートウェイと DNS | `192.168.127.1`、または固定アドレスのサブネットの最初のアドレス |
 | MTU | 1500 |
 | DNS | `192.168.127.1` への問い合わせは Mac のリゾルバに送られます |
@@ -92,8 +92,8 @@ Launchpad から起動した VM には Launchpad の環境が渡され、この�
 
 ## 制限
 
-- **IPv4 のみ。** ゲストには IPv6 アドレスが割り当てられず、IPv6 の通信は破棄されます。
-- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストが Mac 自身の usbmuxd に現れるのは、[macOS に接続](../machines/xcode-and-finder.md)している間だけです。それ以外のときは、これらのツールに `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
+- **インターネットへの通信は IPv4 のみ。** ゲストには IPv6 のインターネット経路はありません。ただし `--nat-peers off` が設定されていない限り、IPv6 リンクローカル（`fe80::`）やマルチキャストフレーム（mDNS `ff02::fb` を含む）は同じサブネット上の仮想マシン間で直接やり取りできます。
+- **Mac や LAN からは、転送したポートとホストリンクを除き外向きのみ。** [ポート転送](port-forwarding.md)で指定したポートおよび[ホストリンク](host-link.md)以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできませんが、同じサブネット上で実行中のほかの仮想マシン同士は（`--nat-peers off` を指定しない限り）直接通信できます。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストが Mac 自身の usbmuxd に現れるのは、[macOS に接続](../machines/xcode-and-finder.md)している間だけです。それ以外のときは、これらのツールに `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
 - **ping はゲートウェイにしか届きません。** インターネットへの ICMP は転送されないため、TCP と UDP が動作していても、ゲストでの `ping 1.1.1.1` は失敗します。
 - **スループットは `vphone-hv` によって制限されます。** すべてのパケットはこのプロセスで処理されます。ダウンロードやビデオは問題なく動作します。
 

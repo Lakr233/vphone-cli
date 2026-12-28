@@ -295,11 +295,13 @@ class VPhoneVirtualMachine: NSObject {
                 vmName: vmName,
                 vmID: identity.udid,
             ) {
-                userspaceNetwork = try VPhoneUserspaceNetwork(
+                let network = try VPhoneUserspaceNetwork(
                     configuration: userspaceCfg,
                     guestFileDescriptorOut: &guestNetFD,
                 )
-                print("[vphone] Network: \(Self.describe(plan)) (userspace net-fd)")
+                userspaceNetwork = network
+                let leasedNote = userspaceCfg.hasFixedAddress ? "" : " lease \(network.configuration.guestAddress)/\(network.configuration.prefixLength)"
+                print("[vphone] Network: \(Self.describe(plan))\(leasedNote) (userspace net-fd)")
             } else {
                 userspaceNetwork = nil
                 print("[vphone] Network: \(Self.describe(plan))")
@@ -576,6 +578,10 @@ class VPhoneVirtualMachine: NSObject {
             status["configured"] = Self.describe(plan)
             status["mac"] = plan.macAddress?.description ?? currentNetworkConfig.macAddress
             status["guest_ipv4"] = plan.guestIPv4?.description ?? ""
+            status["reaches_peers"] = plan.reachesPeers
+            if let leased = userspaceNetwork?.configuration.guestAddress {
+                status["leased_ipv4"] = leased.description
+            }
             status["forwards"] = plan.portForwards.map(\.description)
             status["local_host_name"] = plan.localHostName.map { "\($0).local" } ?? ""
         }
@@ -681,7 +687,10 @@ class VPhoneVirtualMachine: NSObject {
         networkMode = config.mode
         currentNetworkConfig = config
         old?.stop()
-        print("[vphone] Network: \(Self.describe(plan))")
+        let leasedNote = network.flatMap { net in
+            net.configuration.hasFixedAddress ? nil : " lease \(net.configuration.guestAddress)/\(net.configuration.prefixLength)"
+        } ?? ""
+        print("[vphone] Network: \(Self.describe(plan))\(leasedNote)")
         return plan
     }
 

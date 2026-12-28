@@ -225,6 +225,15 @@ final class VPhoneUserspaceNetworkResponder {
         configuration.subnet.mask
     }
 
+    /// Record the guest NIC's MAC even for frames that bypass `handle(_:)`
+    /// (such as peer-only unicast or IPv6 multicast), so inbound port forwards
+    /// can address the guest immediately.
+    func learnGuestMAC(_ mac: VPhoneMACAddress) {
+        if mac != .gateway, mac.isUnicast {
+            guestMAC = mac
+        }
+    }
+
     func handle(_ frame: [UInt8]) -> VPhoneUserspaceNetworkOutcome {
         guard let ethernet = VPhoneEthernetFrame(bytes: frame) else { return .drop }
         // Learn (or refresh) the guest's address from anything it sends.
@@ -316,6 +325,15 @@ final class VPhoneUserspaceNetworkResponder {
         // asking us, by definition.
         if let reply = respondToDHCP(packet, datagram) {
             return .reply(reply)
+        }
+
+        // Multicast (e.g. mDNS 224.0.0.251) and broadcast UDP belong on the L2
+        // peer segment, not on connected host unicast sockets or SOCKS5 relays.
+        if packet.destination.isMulticast
+            || packet.destination == .broadcast
+            || packet.destination == configuration.subnet.broadcast
+        {
+            return .drop
         }
 
         // Everything else is egress. The answer has to reach the guest, so we

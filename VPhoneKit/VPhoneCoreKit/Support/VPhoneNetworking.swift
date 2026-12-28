@@ -167,6 +167,9 @@ public struct VPhoneNetworkPlan: Equatable, Sendable {
     /// Whether vphoned registers this Mac's `.local` name with the guest's
     /// mDNSResponder, pointing at `macAddressForGuest`.
     public let resolvesMacName: Bool
+    /// Whether this guest and other VMs on the same subnet reach each other
+    /// over the userspace L2 peer switch.
+    public let reachesPeers: Bool
     /// The address the guest reaches this Mac at: the gateway, which carries
     /// it to the Mac's loopback. Nil without a NIC.
     public let macAddressForGuest: VPhoneIPv4Address?
@@ -221,6 +224,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     public var localHostName: String??
     /// Turn the guest's local record for the Mac's name on or off.
     public var resolvesMacName: Bool?
+    /// Let this guest reach other machines on the same subnet, or isolate it.
+    public var reachesPeers: Bool?
     /// `.some(nil)` clears interception; `.some("host:port")` sets it. The
     /// string's grammar is the CLI's to validate.
     public var intercept: String??
@@ -246,6 +251,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         dns: [String]?? = nil,
         localHostName: String?? = nil,
         resolvesMacName: Bool? = nil,
+        reachesPeers: Bool? = nil,
         intercept: String?? = nil,
         interceptBlockQUIC: Bool? = nil,
         interceptUDP: Bool? = nil,
@@ -262,6 +268,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         self.dns = dns
         self.localHostName = localHostName
         self.resolvesMacName = resolvesMacName
+        self.reachesPeers = reachesPeers
         self.intercept = intercept
         self.interceptBlockQUIC = interceptBlockQUIC
         self.interceptUDP = interceptUDP
@@ -503,6 +510,7 @@ public enum VPhoneNetworking {
             localHostName: edit.localHostName.map { try $0.map(validLocalHostName) } ?? current.localHostName,
             // On is the default, so it is stored as an absent key.
             resolvesMacName: edit.resolvesMacName.map { $0 ? nil : false } ?? current.resolvesMacName,
+            reachesPeers: edit.reachesPeers.map { $0 ? nil : false } ?? current.reachesPeers,
             intercept: interceptEdit.intercept,
             interceptBlockQUIC: interceptEdit.interceptBlockQUIC ? true : nil,
             interceptUDP: interceptEdit.interceptUDP ? true : nil,
@@ -684,6 +692,9 @@ public enum VPhoneNetworking {
         if net.resolvesMacName == false {
             parts.append("mac-name off")
         }
+        if (net.mode == .nat || net.mode == .tunnel), net.reachesPeers == false {
+            parts.append("nat-peers off")
+        }
         if let intercept = net.intercept {
             parts.append("intercept \(NetworkConfig.redactIntercept(intercept))")
         }
@@ -782,6 +793,12 @@ public enum VPhoneNetworking {
         }
     }
 
+    /// Whether a guest of `cfg` joins the userspace L2 peer switch for its
+    /// subnet. Enabled by default in `nat` and `tunnel` unless opted out.
+    public static func reachesPeers(_ cfg: NetworkConfig) -> Bool {
+        (cfg.mode == .nat || cfg.mode == .tunnel) && (cfg.reachesPeers ?? true)
+    }
+
     // MARK: - Planning
 
     /// Decide how `cfg` is realized.
@@ -818,6 +835,7 @@ public enum VPhoneNetworking {
         try validatePortForwards(forwards, mode: cfg.mode)
         let localHostName = try cfg.localHostName.map(validLocalHostName)
         let resolvesMacName = cfg.resolvesMacName ?? true
+        let reachesPeers = Self.reachesPeers(cfg)
         try validateHostLinkPort(cfg.hostLinkPort, mode: cfg.mode, forwards: forwards)
 
         switch cfg.mode {
@@ -826,23 +844,23 @@ public enum VPhoneNetworking {
 
         case .off:
             return VPhoneNetworkPlan(attachment: .none, macAddress: nil, guestIPv4: nil, portForwards: [], localHostName: localHostName,
-                                     resolvesMacName: false, macAddressForGuest: nil, forwardingAddress: nil, hostLink: nil)
+                                     resolvesMacName: false, reachesPeers: false, macAddressForGuest: nil, forwardingAddress: nil, hostLink: nil)
 
         case .nat:
-            let configuration = userspaceNetwork(resolved, mac: mac, vmName: vmName, vmID: vmID)
+            let configuration = userspaceNetwork(resolved, mac: mac, reachesPeers: reachesPeers, vmName: vmName, vmID: vmID)
             let guestIPv4: VPhoneGuestIPv4Setting = resolved.map {
                 .manual(address: $0.address, subnet: $0.subnet, router: $0.router, dns: $0.dns.isEmpty ? [$0.router] : $0.dns)
             } ?? .dhcp
             return VPhoneNetworkPlan(
                 attachment: .sharedNAT, macAddress: mac, guestIPv4: guestIPv4,
                 portForwards: forwards, localHostName: localHostName,
-                resolvesMacName: resolvesMacName,
+                resolvesMacName: resolvesMacName, reachesPeers: reachesPeers,
                 macAddressForGuest: configuration.hostAddress, forwardingAddress: resolved?.address,
                 hostLink: try hostLink(port: cfg.hostLinkPort, on: configuration),
             )
 
         case .tunnel:
-            var configuration = userspaceNetwork(resolved, mac: mac, vmName: vmName, vmID: vmID)
+            var configuration = userspaceNetwork(resolved, mac: mac, reachesPeers: reachesPeers, vmName: vmName, vmID: vmID)
             // A set intercept MUST parse: on any reject plan() throws the
             // already-redacted parse error rather than failing open.
             // A nil upstream means "intercept absent" only — a set-but-
@@ -856,7 +874,8 @@ public enum VPhoneNetworking {
             return VPhoneNetworkPlan(
                 attachment: .tunnel(configuration), macAddress: mac, guestIPv4: .dhcp,
                 portForwards: forwards, localHostName: localHostName,
-                resolvesMacName: resolvesMacName, macAddressForGuest: configuration.hostAddress, forwardingAddress: configuration.guestAddress,
+                resolvesMacName: resolvesMacName, reachesPeers: reachesPeers,
+                macAddressForGuest: configuration.hostAddress, forwardingAddress: configuration.guestAddress,
                 hostLink: try hostLink(port: cfg.hostLinkPort, on: configuration),
             )
         }
@@ -908,8 +927,10 @@ public enum VPhoneNetworking {
     private static func userspaceNetwork(
         _ resolved: ResolvedIPv4?,
         mac: VPhoneMACAddress? = nil,
+        reachesPeers: Bool,
         vmName: String,
         vmID: String?,
+        peerBaseDirectory: URL? = VPhoneUserspacePeerSwitch.defaultBaseDirectory,
     ) -> VPhoneUserspaceNetworkConfiguration {
         var configuration = resolved.map {
             VPhoneUserspaceNetworkConfiguration(
@@ -922,6 +943,9 @@ public enum VPhoneNetworking {
         configuration.vmName = vmName
         configuration.vmID = vmID
         configuration.guestMAC = mac
+        configuration.reachesPeers = reachesPeers
+        configuration.hasFixedAddress = resolved != nil
+        configuration.peerBaseDirectory = peerBaseDirectory
         return configuration
     }
 
@@ -940,6 +964,7 @@ public enum VPhoneNetworking {
             return try userspaceNetwork(
                 cfg.ipv4.map { try resolve($0, mode: .nat) },
                 mac: planned.macAddress,
+                reachesPeers: planned.reachesPeers,
                 vmName: vmName,
                 vmID: vmID,
             )

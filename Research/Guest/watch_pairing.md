@@ -30,7 +30,7 @@ before opening the Watch app.
 
 | Requirement | Patch | Why |
 | --- | --- | --- |
-| The machines reach each other | `vm config --nat-peers` (on by default) | vmnet isolates guests on the shared NAT network from each other; `_nrd._tcp` and `_btvc._tcp` are guest-to-guest |
+| The machines reach each other | `vm config --nat-peers` (on by default) | Each `vphone-hv` VM runs an in-process userspace NIC; the userspace L2 peer switch forwards Ethernet frames (ARP, IPv4/IPv6 mDNS, link-local, TCP/UDP) between VMs on the same subnet and leases distinct DHCP addresses via `flock`, so `_nrd._tcp` and `_btvc._tcp` reach across guests without root or `vmnet` |
 | `/product/watch-companion = 1` on the phone | `devicetree-cfw-watch_companion` | vphone600's is `syscfg/waco`, which the VM's syscfg lacks, so iBoot drops it. MobileGestalt then says the phone pairs with no watch: `+[NRRegistry _supportsWatch]` is NO, the Watch app has no icon, and NanoRegistry's clients load the registry once and never see the watch nanoregistryd discovers ("Searching for Apple Watch" times out) |
 | `EnableBTVCLeConnection` on both | `system-bluetoothd-cfw-btvc_le_connection` (`cfw install`), `filesystem-exp-btvc_le_connection` (restore image) | LE connections over the virtual controller |
 | Activation on the watch | `filesystem-boot-mobileactivationd_should_hactivate` in `watchos` | After the PIN, the Watch app asks the watch for an activation request; an unactivated VM watch cannot make one ("Activation Failed! (Decoded request from Gizmo is nil)") |

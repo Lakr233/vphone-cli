@@ -34,6 +34,19 @@ vphone-cli vm config <name> --network tunnel
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
 
+## Machines reaching each other
+
+In `nat` and `tunnel` modes, running machines on the same subnet reach each other directly over a userspace L2 switch inside `vphone-hv`, including Bonjour (mDNS) and IPv6 link-local (`fe80::`). A virtual Apple Watch pairs with a virtual iPhone this way. Each machine on DHCP automatically receives a distinct address on the subnet (`192.168.127.3`, `.4`, `.5`, …), released when it stops.
+
+A machine that should stay isolated from other VMs can opt out:
+
+```sh
+vphone-cli vm config <name> --nat-peers off   # isolate this guest from other VMs
+vphone-cli vm config <name> --nat-peers on    # the default
+```
+
+In Launchpad it is **Reach other machines** in the machine's Network settings. It applies from the next launch.
+
 ## Unplug a running VM
 
 `vm network` acts on a running VM. `--mode` is saved for the next start; the link and conditioner changes are not:

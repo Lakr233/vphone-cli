@@ -136,23 +136,32 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
 
     // MARK: - Network
 
+    private lazy var reachesPeersRow = VPhoneFormRow.toggle(
+        String(localized: "Reach other machines"),
+        VPhoneSwitch(isOn: draft.reachesPeers) { [draft] in draft.set(\.reachesPeers, to: $0, .natPeers) },
+    )
+
     private lazy var networkSection = VPhoneFormSection(
         draft.isSingle ? nil : String(localized: "Network"),
         footerLines: 2,
-        [row(
-            String(localized: "Mode"),
-            VPhonePopUp(
-                [
-                    ("nat", String(localized: "NAT")),
-                    ("tunnel", String(localized: "Tunnel")),
-                    ("none", String(localized: "None")),
-                ],
-                selected: draft.network,
-            ) { [draft] in draft.set(\.network, to: $0, .network) },
-        )],
+        [
+            row(
+                String(localized: "Mode"),
+                VPhonePopUp(
+                    [
+                        ("nat", String(localized: "NAT")),
+                        ("tunnel", String(localized: "Tunnel")),
+                        ("none", String(localized: "None")),
+                    ],
+                    selected: draft.network,
+                ) { [draft] in draft.set(\.network, to: $0, .network) },
+            ),
+            reachesPeersRow,
+        ],
     )
 
     private func updateNetwork() {
+        reachesPeersRow.isEnabled = draft.network != "none"
         networkSection.footer = VPhoneLaunchpadNewMachineAdvancedView.networkDescription(draft.network)
         networkSection.message = draft.dropsForwards ? droppedForwards : nil
     }
@@ -368,7 +377,7 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
     typealias Page = VPhoneLaunchpadMachineSettingsController.Page
 
     enum Field {
-        case cpu, memory, network, address, mac, forwards, mdns, macName, unlock, location
+        case cpu, memory, network, address, mac, forwards, mdns, macName, natPeers, unlock, location
     }
 
     let machines: [VPhoneLaunchpadMachine]
@@ -384,6 +393,7 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
     private(set) var forwards: [String]
     var advertisesName: Bool
     var resolvesMacName: Bool
+    var reachesPeers: Bool
     var unlocksAtStartup: Bool
     var syncsHostLocation: Bool
     var newTransport = "tcp"
@@ -407,6 +417,7 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
         forwards = first?.network.portForwards?.map(\.argument) ?? []
         advertisesName = first?.network.localHostName != nil
         resolvesMacName = first?.network.resolvesMacName != false
+        reachesPeers = first?.network.reachesPeers != false
         unlocksAtStartup = first?.unlocksAtStartup == true
         syncsHostLocation = first?.syncsHostLocation == true
     }
@@ -509,10 +520,13 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
 
     // MARK: - Arguments
 
-    /// What `vm config` takes for the network settings of one machine.
+    /// What `vm config` takes for the network settings of the selected machines.
     var networkArguments: [String] {
-        guard isSingle else { return [] }
         var arguments: [String] = []
+        if edited.contains(.natPeers) {
+            arguments += ["--nat-peers", reachesPeers ? "on" : "off"]
+        }
+        guard isSingle else { return arguments }
         let trimmedAddress = address.trimmingCharacters(in: .whitespaces)
         if edited.contains(.address), !manualAddress || !trimmedAddress.isEmpty {
             if manualAddress {

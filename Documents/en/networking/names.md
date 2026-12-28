@@ -16,7 +16,7 @@ vphone-cli vm config <name> --mdns on
 | `--mdns <name>` | The guest answers to another name you pick. |
 | `--mdns off` | The guest's own name comes back. |
 
-The guest announces the name only on its own network inside `vphone-hv`, which the Mac does not join, so `<name>.local` does not resolve on the Mac. To reach a guest service from the Mac, use a [port forward](port-forwarding.md). USB tools such as `iproxy` reach the guest through the machine's own usbmuxd; see [Tunnel mode](tunnel.md#limits).
+The guest announces the name on its userspace network inside `vphone-hv`: other running machines on the same subnet resolve `<name>.local` over mDNS directly (unless `--nat-peers off` is set), while the Mac itself does not join that network, so `<name>.local` does not resolve on the Mac. To reach a guest service from the Mac, use a [port forward](port-forwarding.md). USB tools such as `iproxy` reach the guest through the machine's own usbmuxd; see [Tunnel mode](tunnel.md#limits).
 
 `vm rename` renames a name that `--mdns on` derived from the VM name; a name you picked by hand stays.
 

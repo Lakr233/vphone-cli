@@ -158,7 +158,16 @@ struct NetworkPlanTests {
 
     @Test func `a tunnel without an address keeps the default`() throws {
         let plan = try VPhoneNetworking.plan(config(.tunnel))
-        #expect(plan.attachment == .tunnel(.default))
+        guard case let .tunnel(configuration) = plan.attachment else {
+            Issue.record("expected tunnel")
+            return
+        }
+        #expect(configuration.hostAddress == VPhoneUserspaceNetworkConfiguration.default.hostAddress)
+        #expect(configuration.guestAddress == VPhoneUserspaceNetworkConfiguration.default.guestAddress)
+        #expect(configuration.prefixLength == VPhoneUserspaceNetworkConfiguration.default.prefixLength)
+        #expect(configuration.mtu == VPhoneUserspaceNetworkConfiguration.default.mtu)
+        #expect(configuration.reachesPeers)
+        #expect(!configuration.hasFixedAddress)
         #expect(VPhoneUserspaceNetworkConfiguration.default.advertisedDNSServers == [VPhoneIPv4Address(192, 168, 127, 1)])
     }
 
@@ -922,5 +931,40 @@ struct NetworkPlanTests {
         let written = try PropertyListEncoder().encode(on)
         #expect(try PropertyListDecoder().decode(NetworkConfig.self, from: written) == on)
         #expect(try PropertyListDecoder().decode(NetworkConfig.self, from: PropertyListEncoder().encode(off)).hostLinkPort == nil)
+    }
+
+    // MARK: - Peer networking (--nat-peers)
+
+    @Test func `nat and tunnel guests reach peers by default unless opted out`() throws {
+        #expect(try VPhoneNetworking.plan(.default).reachesPeers)
+        let natCfg = try #require(try VPhoneNetworking.userspaceConfiguration(for: .default))
+        #expect(natCfg.reachesPeers)
+        #expect(!natCfg.hasFixedAddress)
+        #expect(natCfg.peerBaseDirectory != nil)
+
+        let tunnelDefault = NetworkConfig(mode: .tunnel, macAddress: "")
+        #expect(try VPhoneNetworking.plan(tunnelDefault).reachesPeers)
+        let tunnelCfg = try #require(try VPhoneNetworking.userspaceConfiguration(for: tunnelDefault))
+        #expect(tunnelCfg.reachesPeers)
+        #expect(!tunnelCfg.hasFixedAddress)
+
+        let isolated = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(reachesPeers: false))
+        #expect(isolated.reachesPeers == false)
+        #expect(try !VPhoneNetworking.plan(isolated).reachesPeers)
+        #expect(VPhoneNetworking.describe(isolated) == "nat, nat-peers off")
+        let isolatedUserspace = try #require(try VPhoneNetworking.userspaceConfiguration(for: isolated))
+        #expect(!isolatedUserspace.reachesPeers)
+
+        let tunnelIsolated = try VPhoneNetworking.merge(into: tunnelDefault, edit: VPhoneNetworkEdit(reachesPeers: false))
+        #expect(try !VPhoneNetworking.plan(tunnelIsolated).reachesPeers)
+        #expect(VPhoneNetworking.describe(tunnelIsolated) == "tunnel, nat-peers off")
+
+        let restored = try VPhoneNetworking.merge(into: isolated, edit: VPhoneNetworkEdit(reachesPeers: true))
+        #expect(restored.reachesPeers == nil)
+        #expect(try VPhoneNetworking.plan(restored).reachesPeers)
+        #expect(VPhoneNetworking.describe(restored) == "nat")
+
+        let off = NetworkConfig(mode: .off, macAddress: "")
+        #expect(try !VPhoneNetworking.plan(off).reachesPeers)
     }
 }

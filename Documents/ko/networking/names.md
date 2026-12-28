@@ -16,7 +16,7 @@ vphone-cli vm config <name> --mdns on
 | `--mdns <name>` | 게스트가 직접 고른 다른 이름에 응답합니다. |
 | `--mdns off` | 게스트 자신의 이름으로 돌아갑니다. |
 
-게스트는 `vphone-hv` 안에 있는 자체 네트워크에서만 이름을 알리며, Mac은 이 네트워크에 참여하지 않으므로 Mac에서는 `<name>.local`이 확인되지 않습니다. Mac에서 게스트의 서비스에 접근하려면 [포트 포워딩](port-forwarding.md)을 사용하세요. `iproxy` 같은 USB 도구는 머신 자체의 usbmuxd를 통해 게스트에 접근합니다. [터널 모드](tunnel.md#제한-사항)를 참고하세요.
+게스트는 `vphone-hv` 내부의 사용자 공간 네트워크에서 이름을 알립니다. 같은 서브넷에서 실행 중인 다른 가상 머신은(`--nat-peers off`를 설정하지 않은 한) mDNS로 `<name>.local`을 직접 확인할 수 있지만, Mac 자체는 이 네트워크에 참여하지 않으므로 Mac에서는 `<name>.local`이 확인되지 않습니다. Mac에서 게스트의 서비스에 접근하려면 [포트 포워딩](port-forwarding.md)을 사용하세요. `iproxy` 같은 USB 도구는 머신 자체의 usbmuxd를 통해 게스트에 접근합니다. [터널 모드](tunnel.md#제한-사항)를 참고하세요.
 
 `vm rename`은 `--mdns on`이 가상 머신 이름에서 만든 이름을 바꿉니다. 직접 고른 이름은 유지됩니다.
 

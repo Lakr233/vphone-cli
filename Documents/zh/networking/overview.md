@@ -34,6 +34,19 @@ vphone-cli vm config <name> --network tunnel
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
 
+## 虚拟机之间的互通
+
+在 `nat` 和 `tunnel` 模式下，同一子网内运行中的虚拟机会通过 `vphone-hv` 内部的用户态二层交换机直接互通，包括 Bonjour（mDNS）和 IPv6 链路本地（`fe80::`）流量。虚拟 Apple Watch 与虚拟 iPhone 之间的配对即依赖该路径。未配置固定地址的虚拟机通过 DHCP 自动获得子网内互不冲突的地址（`192.168.127.3`、`.4`、`.5` 等），并在停止时自动释放。
+
+如果希望某台虚拟机与其他虚拟机隔离，可以将其关闭：
+
+```sh
+vphone-cli vm config <name> --nat-peers off   # 与其他虚拟机隔离
+vphone-cli vm config <name> --nat-peers on    # 默认开启
+```
+
+在 Launchpad 中，该开关位于虚拟机 Settings…（设置）的 Network（网络）部分，名称为**访问其他虚拟机**（Reach other machines），下次启动时生效。
+
 ## 为运行中的虚拟机断开网络
 
 `vm network` 作用于运行中的虚拟机。`--mode` 的选择会保存供下次启动使用，链路和网络调节器的更改不会被保存：

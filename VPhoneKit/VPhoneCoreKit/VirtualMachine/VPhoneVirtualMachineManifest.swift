@@ -266,6 +266,11 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         /// reaches the Mac at, through a record vphoned registers with the
         /// guest's mDNSResponder. Nil means yes; see `VPhoneNetworking.plan`.
         public let resolvesMacName: Bool?
+        /// Whether this guest and other VMs on the same subnet reach each other
+        /// directly over the userspace L2 peer switch (including Bonjour and
+        /// IPv6 link-local, as a virtual Apple Watch and iPhone require). Nil
+        /// means yes; false isolates this VM from peers.
+        public let reachesPeers: Bool?
         /// An explicit host SOCKS5 endpoint `host:port` that tunnel-mode guest
         /// TCP is transparently redirected through. Nil disables interception.
         /// Never sourced from the Mac's system proxy. Valid only in `tunnel`
@@ -323,7 +328,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         public static let `default` = NetworkConfig(mode: .nat, macAddress: "")
 
         private enum CodingKeys: String, CodingKey {
-            case mode, macAddress, ipv4, portForwards, localHostName, resolvesMacName
+            case mode, macAddress, ipv4, portForwards, localHostName, resolvesMacName, reachesPeers
             case intercept, interceptBlockQUIC, interceptUDP, interceptDNS
             case hostLinkPort
         }
@@ -342,6 +347,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             portForwards = try container.decodeIfPresent([PortForward].self, forKey: .portForwards)
             localHostName = try container.decodeIfPresent(String.self, forKey: .localHostName)
             resolvesMacName = try container.decodeIfPresent(Bool.self, forKey: .resolvesMacName)
+            reachesPeers = try container.decodeIfPresent(Bool.self, forKey: .reachesPeers) == false ? false : nil
             intercept = try container.decodeIfPresent(String.self, forKey: .intercept)
             interceptBlockQUIC = try container.decodeIfPresent(Bool.self, forKey: .interceptBlockQUIC)
             interceptUDP = try container.decodeIfPresent(Bool.self, forKey: .interceptUDP)
@@ -356,6 +362,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             portForwards: [PortForward]? = nil,
             localHostName: String? = nil,
             resolvesMacName: Bool? = nil,
+            reachesPeers: Bool? = nil,
             intercept: String? = nil,
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
@@ -368,6 +375,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             self.portForwards = portForwards
             self.localHostName = localHostName
             self.resolvesMacName = resolvesMacName
+            self.reachesPeers = reachesPeers
             self.intercept = intercept
             self.interceptBlockQUIC = interceptBlockQUIC
             self.interceptUDP = interceptUDP
@@ -383,6 +391,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             portForwards: [PortForward]?? = nil,
             localHostName: String?? = nil,
             resolvesMacName: Bool?? = nil,
+            reachesPeers: Bool?? = nil,
             intercept: String?? = nil,
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
@@ -396,6 +405,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
                 portForwards: portForwards ?? self.portForwards,
                 localHostName: localHostName ?? self.localHostName,
                 resolvesMacName: resolvesMacName ?? self.resolvesMacName,
+                reachesPeers: reachesPeers ?? self.reachesPeers,
                 intercept: intercept ?? self.intercept,
                 interceptBlockQUIC: interceptBlockQUIC ?? self.interceptBlockQUIC,
                 interceptUDP: interceptUDP ?? self.interceptUDP,

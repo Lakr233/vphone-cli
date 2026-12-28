@@ -103,7 +103,8 @@ extension FormHeightRun {
     }
 
     func softwareUpdate() async {
-        for (name, version) in [("software-update", "3.4.99"), ("software-update-series", "99.0.0")] {
+        let sameSeries = VPhoneLaunchpadNames.bundleSeries.map { "\($0.major).\($0.minor).99" } ?? "3.5.99"
+        for (name, version) in [("software-update", sameSeries), ("software-update-series", "99.0.0")] {
             let release = VPhoneLaunchpadUpdateRelease(
                 version: version,
                 downloadURL: VPhoneLaunchpadUSBClientRelease.page,

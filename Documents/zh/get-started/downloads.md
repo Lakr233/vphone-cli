@@ -19,6 +19,7 @@
 
 | 系列 | 已公证 | 未公证 |
 | --- | --- | --- |
+| 3.5 | — | 3.5.0 |
 | 3.4 | 3.4.0, 3.4.3, 3.4.6, 3.4.7 | 3.4.1, 3.4.2, 3.4.4, 3.4.5 |
 | 3.3 | 3.3.0, 3.3.1, 3.3.2, 3.3.3 | — |
 | 3.2 | 3.2.0 | 3.2.2 |
@@ -29,7 +30,7 @@
 
 ## 匹配 Launchpad 与 VPhone.bundle
 
-请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.4.0 可以与任何 `VPhone.bundle` 3.4.x 配合使用，并拒绝其他任何系列，无论更旧还是更新。
+请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.5.0 可以与任何 `VPhone.bundle` 3.5.x 配合使用，并拒绝其他任何系列，无论更旧还是更新。
 
 在同一系列中，请安装最新的 `VPhone.bundle`。补丁版本只修复问题，不会改变 Launchpad 与 bundle 的配合方式。
 
@@ -55,6 +56,7 @@
 
 | 系列 | 新增 |
 | --- | --- |
+| 3.5 | 支持同一子网内运行中的虚拟机直接二层互通（包含 Bonjour 与 IPv6 链路本地流量，支持虚拟 Apple Watch 与虚拟 iPhone 配对），自动分配互不冲突的 DHCP 租约，并新增 `--nat-peers off` / **访问其他虚拟机**隔离开关。 |
 | 3.4 | 更新 `VPhone.bundle` 后就地升级虚拟机[模板](../storage/templates.md)，无需下载或重新恢复。读取已保存的客户机状态时，用多个 CPU 核心同时加载。 |
 | 3.3 | 可以在所有 Apple Silicon Mac 上运行，包括 M1。[通过 USB 把运行中的虚拟机连接到 Mac](../launchpad/usb-connection.md)，供 Xcode 和访达使用；支持[磁盘位于另一台计算机上](../storage/remote-disks.md)的虚拟机；Mac 键盘重新可用；窗口能显示 iOS 27.3 的画面。 |
 | 3.2 | 可以在 M2 上运行。新增热快照、网络调节，以及蜂窝网络、气压计和 WebGPU 支持。 |

@@ -345,6 +345,13 @@ final class NewMachineArgumentsRun {
         let process = Process()
         process.executableURL = work.appendingPathComponent("vphone-hv")
         try files.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: process.executableURL!)
+        // Re-sign ad hoc so macOS 26 AMFI admits a copied platform binary outside /bin.
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["-f", "-s", "-", process.executableURL!.path]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
         process.arguments = ["60"]
         process.standardInput = try FileHandle(forReadingFrom: disk)
         try process.run()

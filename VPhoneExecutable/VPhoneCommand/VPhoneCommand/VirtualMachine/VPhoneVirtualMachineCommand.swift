@@ -260,6 +260,11 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         Mac's loopback), instead of racing mDNS answers. --mac-name off withdraws it. Applied \
         each time vphone-hv connects to the guest.
 
+        --nat-peers (on by default) lets a nat or tunnel guest and other machines on the same \
+        subnet on this Mac reach each other directly (including Bonjour and IPv6 link-local), \
+        as an Apple Watch and the iPhone it pairs with must. --nat-peers off keeps the guest \
+        isolated: it reaches only this Mac and beyond. Applies from the next launch.
+
         --unlock-at-startup on has vphone-hv wake the guest and dismiss its Lock Screen each time \
         vphoned starts in it: after the VM starts and after the guest reboots. Applies from the \
         next connect.
@@ -303,6 +308,8 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     var hostLink: String?
     @Option(name: .long, help: "Have the guest resolve this Mac's .local name locally: on (default) | off")
     var macName: String?
+    @Option(name: .long, help: "Let this guest and other machines on the same subnet reach each other: on (default) | off")
+    var natPeers: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
     @Option(name: .long, help: "Forward this Mac's location to the guest: on | off (default)")
@@ -451,6 +458,12 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         case "on": edit.resolvesMacName = true
         case "off": edit.resolvesMacName = false
         default: throw ValidationError("--mac-name takes on or off.")
+        }
+        switch natPeers?.lowercased() {
+        case nil: break
+        case "on": edit.reachesPeers = true
+        case "off": edit.reachesPeers = false
+        default: throw ValidationError("--nat-peers takes on or off.")
         }
         switch mdns?.lowercased() {
         case nil: break
