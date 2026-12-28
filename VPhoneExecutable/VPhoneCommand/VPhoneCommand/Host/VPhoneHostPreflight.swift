@@ -26,12 +26,6 @@ enum VPhoneHostPreflight {
                 "\(name) needs macOS 26 or later (minimum runnable runtime: macOS 15.2). This Mac runs macOS \(versionText).",
             )
         }
-        if !system.isOperatingSystemAtLeast(supportedFloor) {
-            fputs(
-                "warning: \(name) is tested and supported on macOS 26 or later (this Mac runs macOS \(versionText)). Errors and bug reports on older macOS versions are not supported.\n",
-                stderr,
-            )
-        }
         let probe = try VPhoneProcessRunner.runCapturing(
             URL(fileURLWithPath: "/usr/sbin/sysctl"), ["-n", "kern.hv_vmm_present"],
         )
@@ -40,7 +34,14 @@ enum VPhoneHostPreflight {
         {
             throw Refusal("This Mac is running inside a VM, so \(name) cannot start a guest. Run it on a macOS host that is not itself a VM.")
         }
-        return try VPhoneGuestLaunchPlanner()
+        let planner = try VPhoneGuestLaunchPlanner()
+        if !system.isOperatingSystemAtLeast(supportedFloor) {
+            fputs(
+                "warning: \(name) is tested and supported on macOS 26 or later (this Mac runs macOS \(versionText)). Errors and bug reports on older macOS versions are not supported.\n",
+                stderr,
+            )
+        }
+        return planner
     }
 }
 

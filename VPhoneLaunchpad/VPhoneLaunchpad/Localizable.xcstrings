@@ -30537,40 +30537,6 @@
         }
       }
     },
-    "macOS 15.2 or later" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 or later"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 以降"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 이상"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 trở lên"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 15.2 或更高版本"
-          }
-        }
-      }
-    },
     "macOS refused vphone-launchpad's helper access to %@. A library on an external or network volume needs Full Disk Access for the helper: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, enter %@, then try again." : {
       "localizations" : {
         "en" : {
@@ -31451,40 +31417,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS 26 或更高版本"
-          }
-        }
-      }
-    },
-    "macOS %@ is not supported; issues on versions older than 26 are not accepted" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS %@ is not supported; issues on versions older than 26 are not accepted"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS %@ はサポート対象外です。macOS 26 未満での不具合報告は受け付けていません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS %@은(는) 지원되지 않습니다. macOS 26 미만 버전의 오류는 접수하지 않습니다"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS %@ không được hỗ trợ; các lỗi trên phiên bản cũ hơn macOS 26 không được tiếp nhận"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不支持 macOS %@；低于 macOS 26 的版本报错不予受理"
           }
         }
       }

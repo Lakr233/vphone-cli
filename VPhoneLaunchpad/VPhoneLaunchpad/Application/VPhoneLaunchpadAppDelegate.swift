@@ -42,27 +42,29 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        guard confirmLaunchOnCurrentMacOS() else {
+            return
+        }
         dockPolicy.start()
         statusItem.start()
         mainWindow.window?.delegate = self
         mainWindow.open()
         isLaunched = true
-        presentUnsupportedMacOSAlertIfNeeded()
         importOpened()
     }
 
-    /// Shown on every launch when running on a macOS version older than 26,
-    /// without a "do not show again" suppression, so users know older host OS
-    /// releases are untested and unsupported.
-    private func presentUnsupportedMacOSAlertIfNeeded() {
+    /// Shown on every launch before opening the main window when running on a
+    /// macOS version older than 26, without a "do not show again" suppression,
+    /// so users know older host OS releases are untested and unsupported.
+    private func confirmLaunchOnCurrentMacOS() -> Bool {
         #if DEBUG
             if VPhoneLaunchpadPreview.isActive {
-                return
+                return true
             }
         #endif
         let version = ProcessInfo.processInfo.operatingSystemVersion
         guard !VPhoneLaunchpadHostSetup.isSupportedMacOS(version) else {
-            return
+            return true
         }
         let versionText = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         let alert = NSAlert()
@@ -74,8 +76,10 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         alert.addButton(withTitle: String(localized: "Continue"))
         alert.addButton(withTitle: String(localized: "Quit"))
         if alert.runModal() == .alertSecondButtonReturn {
-            NSApp.terminate(nil)
+            VPhoneLaunchpadRelaunch.quit()
+            return false
         }
+        return true
     }
 
     func applicationSupportsSecureRestorableState(_: NSApplication) -> Bool {

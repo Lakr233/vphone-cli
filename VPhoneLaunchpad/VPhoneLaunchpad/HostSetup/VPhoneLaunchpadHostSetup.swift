@@ -305,7 +305,7 @@ final class VPhoneLaunchpadHostSetup {
         let text = "\(version.majorVersion).\(version.minorVersion)"
         return isSupportedMacOS(version)
             ? (.passed, text)
-            : (.failed, String(localized: "macOS \(text) is not supported; issues on versions older than 26 are not accepted"))
+            : (.failed, String(localized: "macOS \(text) is not supported"))
     }
 
     private nonisolated static func macOSVersion() -> (VPhoneLaunchpadStatus, String) {
