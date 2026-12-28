@@ -142,3 +142,10 @@ All Mac windows are AppKit, built from the parts in `VPhoneInterfaceKit`; no Mac
 `vphone-launchpad` is the exception to the look above: it is a native Mac app. It uses system controls, grouped forms (`VPhoneFormView`), tables, SF Symbols, toolbar buttons for page actions, and the system appearance. Monospace is only for command text and logs.
 
 A form or sheet keeps its height while it is on screen: a row without a value shows a placeholder, one that does not apply is dimmed (`isEnabled`), a problem takes the footer's kept lines (`footerLines`, `message`), pages share one height, and lists scroll in a room of their own. Say a thing once, show no line of command output, and keep small text to one sentence that prevents a mistake or a loss. `VPhoneLaunchpad/Tests/FormHeightTests.sh` takes the forms through their states in every language and fails when one changes height; add a new form or state there.
+
+## Pull Requests
+
+- Every pull request must fill in `.github/pull_request_template.md`, including `## AI assistance` and a complete `## Self Agent Review Report` covering all three review stages (**Stage 1: Requirement**, **Stage 2: Implementation approach**, **Stage 3: Code & Verification**) following `.github/prompts/codex-pr-review.md`.
+- `.github/workflows/pr-hygiene.yml` enforces the presence and non-placeholder content of `## Self Agent Review Report` and `## AI assistance`, runs `.github/scripts/*.test.cjs`, and checks that no `.py` files are tracked.
+- `.github/workflows/pr-review.yml` runs the automated three-stage Codex review (`vphone Bot`) against the default branch's policy without executing PR code.
+

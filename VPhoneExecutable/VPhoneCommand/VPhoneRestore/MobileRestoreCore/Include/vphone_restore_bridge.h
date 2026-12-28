@@ -182,6 +182,19 @@ int vphone_restore_run(const struct vphone_restore_options *options);
 int vphone_restore_openavb_ibss_identity(const void *image, size_t size,
     uint8_t header[VPHONE_OPENAVB_IDENTITY_SIZE], const char **reason);
 
+/* --- ASR checksum ------------------------------------------------------ */
+
+/* SHA-1 digest size appended to each ASR payload chunk when checksums are enabled. */
+#define VPHONE_ASR_SHA1_DIGEST_SIZE 20
+
+/*
+ * Computes the SHA-1 digest used for ASR payload chunk checksums using
+ * CommonCrypto (hardware-accelerated on Apple Silicon). Public so unit tests
+ * can verify byte-for-byte parity across full and trailing partial chunk sizes.
+ */
+void vphone_restore_asr_sha1(const void *data, size_t size,
+    uint8_t digest[VPHONE_ASR_SHA1_DIGEST_SIZE]);
+
 /* --- Restore FileData framing & chunking ------------------------------- */
 
 #define VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE 8192U

@@ -1,0 +1,49 @@
+# Fast PR hygiene check run on every pull request (including docs, scripts,
+# and workflow changes) without waiting on macOS Xcode builds:
+#   1. Self-tests for .github/scripts/*.test.cjs (pr-hygiene + pr-review)
+#   2. Repository guardrail: no tracked Python (.py) files
+#   3. Required `## Self Agent Review Report` (Stage 1/2/3) and `## AI assistance`
+#      sections in every pull request description (bots and `bot-skip` exempted)
+name: PR hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-hygiene-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run PR pipeline script tests
+        run: node --test .github/scripts/*.test.cjs
+
+      - name: Verify no tracked Python files
+        run: |
+          py_files="$(git ls-files '*.py')"
+          if [ -n "$py_files" ]; then
+            echo "::error::Python files are forbidden in this repository:" >&2
+            printf '%s\n' "$py_files" >&2
+            exit 1
+          fi
+
+      - name: Check Self Agent Review Report in PR description
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkPullHygiene } = require('./.github/scripts/pr-hygiene.cjs');
+            await checkPullHygiene({ github, context, core });

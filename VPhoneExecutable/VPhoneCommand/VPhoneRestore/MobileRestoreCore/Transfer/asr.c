@@ -34,12 +34,14 @@
 #include <time.h>
 #include <libimobiledevice/libimobiledevice.h>
 
-#include <libimobiledevice-glue/sha.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <limits.h>
 
 #include "asr.h"
 #include "idevicerestore.h"
 #include "common.h"
 #include "ipsw.h"
+#include "vphone_restore_bridge.h"
 
 #define ASR_VERSION 1
 #define ASR_STREAM_ID 1
@@ -460,6 +462,31 @@ int asr_handle_oob_data_request(asr_client_t asr, plist_t packet, ipsw_file_hand
 	return 0;
 }
 
+void vphone_restore_asr_sha1(const void *data, size_t size,
+    uint8_t digest[VPHONE_ASR_SHA1_DIGEST_SIZE])
+{
+	/* ASR chunk checksums are SHA-1 by protocol; CommonCrypto dispatches to
+	 * ARMv8 SHA-1 hardware instructions on Apple Silicon instead of a scalar loop. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	if (size <= (size_t)UINT32_MAX) {
+		CC_SHA1(data, (CC_LONG)size, digest);
+		return;
+	}
+	CC_SHA1_CTX ctx;
+	CC_SHA1_Init(&ctx);
+	const uint8_t *cursor = (const uint8_t *)data;
+	size_t remaining = size;
+	while (remaining > 0) {
+		CC_LONG step = remaining > (size_t)UINT32_MAX ? UINT32_MAX : (CC_LONG)remaining;
+		CC_SHA1_Update(&ctx, cursor, step);
+		cursor += step;
+		remaining -= step;
+	}
+	CC_SHA1_Final(digest, &ctx);
+#pragma clang diagnostic pop
+}
+
 int asr_send_payload(asr_client_t asr, ipsw_file_handle_t file)
 {
 	char *data = NULL;
@@ -492,7 +519,7 @@ int asr_send_payload(asr_client_t asr, ipsw_file_handle_t file)
 
 		sendsize = size;
 		if (asr->checksum_chunks) {
-			sha1((unsigned char*)data, size, (unsigned char*)(data+size));
+			vphone_restore_asr_sha1(data, size, (uint8_t*)(data+size));
 			sendsize += 20;
 		}
 		if (asr_send_buffer(asr, data, sendsize) < 0) {
