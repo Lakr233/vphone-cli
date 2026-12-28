@@ -1,0 +1,183 @@
+# Reviews every pull request with Codex in three stages (requirement, approach, code) and
+# publishes one advisory review signed "vphone Bot" with a verdict label (codex-review:pass,
+# :changes, :clarify, :evidence when all that is missing is a host/guest run or a screenshot, or
+# :error when the run itself failed), plus codex-review:limit when automatic follow-ups pause.
+# The rules it reviews by are .github/prompts/codex-pr-review.md; .github/scripts/pr-review.cjs
+# finds the pull requests, checks the model's answer and publishes it.
+#
+# A pull request is reviewed again when its commits, title, description or target branch
+# change, except: an already-passed pull request is only re-reviewed when its target branch or
+# normalized diff actually changes; an unchanged diff with unchanged title/description is
+# skipped; follow-up rounds from the second follow-up onward wait for a cooldown; and automatic
+# follow-ups pause with codex-review:limit after repeated non-passing rounds or consecutive
+# requirement/approach rejections. Drafts, bots' pull requests and those labelled bot-skip are
+# left alone. After codex-review:error nothing retries by itself (take the label off or run
+# this workflow by hand with the number); after codex-review:limit run this workflow by hand
+# with the number to trigger another review.
+#
+# pull_request_target is intentionally avoided so sweeps run the default branch's code with
+# secrets without ever checking out or executing a pull request's code: PR commits are only
+# fetched and read. A pull request's `build` workflow run starts a sweep as soon as requested
+# (the review need not wait for the build); the hourly sweep covers PRs without a `build` run
+# (docs/website/fork PRs awaiting approval, description edits, or PRs deferred by cap/cooldown).
+#
+# Needs secret OPENAI_API_KEY (and OPENAI_BASE_URL, the Responses endpoint, when not using
+# OpenAI's default). Optional variables: OPENAI_MODEL (also read from secret of that name),
+# OPENAI_EFFORT, CODEX_MAX_REVIEWS_PER_SWEEP (5), CODEX_MAX_REVIEW_ROUNDS (5),
+# CODEX_MAX_STAGE12_REJECTIONS (3), CODEX_REVIEW_COOLDOWN_MINUTES (30),
+# REVIEW_BOT_LOGINS (github-actions[bot]).
+name: PR Review
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [requested]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Optional PR number to review immediately (also overrides codex-review:error, codex-review:limit and cooldown)'
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  discover:
+    # `build` also runs on pushes and manual runs; only a pull request's run brings something to review.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        pr-review-discover-${{ inputs.pr_number
+        || (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'pull_request' && github.run_id)
+        || 'sweep' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.discover.outputs.prs }}
+    steps:
+      # Always the default branch's rules, whatever branch the pull request targets.
+      - name: Checkout review policy
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch || 'main' }}
+
+      - name: Discover PRs needing review
+        id: discover
+        uses: actions/github-script@v7
+        env:
+          REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
+          MAX_REVIEWS_PER_SWEEP: ${{ vars.CODEX_MAX_REVIEWS_PER_SWEEP }}
+          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
+          PR_NUMBER: ${{ inputs.pr_number || '' }}
+        with:
+          script: |
+            const { discoverReviews } = require('./.github/scripts/pr-review.cjs');
+            await discoverReviews({ github, context, core });
+
+  pr-review:
+    needs: discover
+    if: needs.discover.outputs.prs != '' && needs.discover.outputs.prs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pr_number: ${{ fromJson(needs.discover.outputs.prs) }}
+    concurrency:
+      group: pr-review-${{ matrix.pr_number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      checks: read
+      statuses: read
+      pull-requests: write
+
+    steps:
+      # Scripts and the prompt come from the default branch. The pull request's commits are
+      # fetched below to be read, never checked out or run.
+      - name: Checkout review policy
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch || 'main' }}
+          fetch-depth: 0
+
+      - name: Prepare review context and check for duplicate inputs
+        id: prepare
+        uses: actions/github-script@v7
+        env:
+          REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
+          PR_NUMBER: ${{ matrix.pr_number }}
+          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
+          RETRY_ERROR: ${{ inputs.pr_number && 'true' || 'false' }}
+          MANUAL_RUN: ${{ inputs.pr_number && 'true' || 'false' }}
+        with:
+          script: |
+            const { prepareReview } = require('./.github/scripts/pr-review.cjs');
+            await prepareReview({ github, context, core });
+
+      - name: Fetch fixed review commits
+        if: steps.prepare.outputs.should_review == 'true'
+        env:
+          BASE_SHA: ${{ steps.prepare.outputs.base_sha }}
+          CURRENT_HEAD_SHA: ${{ steps.prepare.outputs.current_head_sha }}
+        run: git fetch --no-tags origin "$BASE_SHA" "$CURRENT_HEAD_SHA"
+
+      - name: Analyze requirement, approach, and code
+        id: run_codex
+        if: steps.prepare.outputs.should_review == 'true'
+        uses: openai/codex-action@v1.11
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          responses-api-endpoint: ${{ secrets.OPENAI_BASE_URL }}
+          model: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-5.2-codex' }}
+          effort: ${{ vars.OPENAI_EFFORT || 'high' }}
+          # Tolerate flaky relay streams: more reconnects, longer idle timeout
+          codex-args: '-c model_providers.codex-action-responses-proxy.stream_max_retries=10 -c model_providers.codex-action-responses-proxy.stream_idle_timeout_ms=600000'
+          sandbox: danger-full-access
+          safety-strategy: drop-sudo
+          prompt-file: .github/prompts/codex-pr-review.md
+          allow-bots: true
+          allow-users: "*"
+
+      - name: Validate and publish one review
+        id: publish
+        if: steps.prepare.outputs.should_review == 'true'
+        uses: actions/github-script@v7
+        env:
+          REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
+          PR_NUMBER: ${{ matrix.pr_number }}
+          MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
+          MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
+          REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
+          REVIEW_RESULT: ${{ steps.run_codex.outputs.final-message }}
+        with:
+          script: |
+            const { publishReview } = require('./.github/scripts/pr-review.cjs');
+            await publishReview({ github, context, core });
+
+      # A failed review gets codex-review:error so the sweeps do not retry it in a loop.
+      - name: Mark a failed review
+        if: failure() && steps.prepare.outputs.should_review == 'true'
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ matrix.pr_number }}
+          REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
+        with:
+          script: |
+            const { markReviewError } = require('./.github/scripts/pr-review.cjs');
+            await markReviewError({ github, context, core });

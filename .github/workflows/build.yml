@@ -88,7 +88,9 @@ jobs:
               Documents/*|Research/*|VPhoneWebsite/*|Skills/*|Addons/*|VPhoneLaunchpad/*|\
               README.md|*.md|\
               .github/workflows/website.yml|.github/workflows/tap-sync.yml|\
-              .github/workflows/package.yml|.github/workflows/release.yml)
+              .github/workflows/package.yml|.github/workflows/release.yml|\
+              .github/workflows/pr-hygiene.yml|.github/workflows/pr-review.yml|\
+              .github/scripts/*|.github/prompts/*|.github/pull_request_template.md)
                 ;;
               *)
                 bundle=true
