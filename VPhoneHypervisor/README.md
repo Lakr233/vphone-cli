@@ -91,12 +91,12 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 
 | Member | Meaning |
 | --- | --- |
-| `sptm_calls.page_table`, `.no_page_table` | Calls to SPTM's first dispatch table that change page tables, and those that do not. Only the first kind makes the VMM look at the shadow tables when the call returns |
+| `sptm_calls.page_table`, `.no_page_table` | Calls to SPTM's first dispatch table that change page tables, and those that do not. Only the first kind makes the VMM publish page-table changes of the call itself. Every return still picks up what other vCPUs published and any TLB flush that is owed |
 | `sptm_calls.ops` | The same calls by operation number (`X16[15:0]`); 127 stands for all higher ones |
 | `sptm_calls.tables`, `.domains` | Calls to other dispatch tables (`X16[47:32]`), and to other domains (`X16[55:48]`) |
 | `sptm_calls.entries` | `GENTER #0` that is no call but resumes one or acknowledges an exception (`X16[63:56]`, iOS 27.2 and later) |
 | `sptm_calls.genter_imm` | `GENTER` with an immediate other than 0; 1 resumes a call before iOS 27.2 |
-| `gxf_exceptions` | Exceptions taken inside GXF, by kind and by slot of `VBAR_GL1` (8 to 11: TXM was running) |
+| `gxf_exceptions` | Exceptions taken inside GXF, by kind and by slot of `VBAR_GL1` (8 to 11: TXM was running). `SVC` from TXM is not among them; `hvc.txm_svc` counts it |
 | `interrupts.in_gxf` | IRQ and FIQ among them |
 | `interrupts.raised_by_devices` | How often a device model asserted its line or sent an MSI |
 
