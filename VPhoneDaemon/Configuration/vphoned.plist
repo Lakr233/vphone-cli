@@ -15,7 +15,7 @@
 	<key>ThrottleInterval</key>
 	<integer>1</integer>
 	<key>ProcessType</key>
-	<string>Interactive</string>
+	<string>App</string>
 	<key>StandardOutPath</key>
 	<string>/var/log/vphoned.log</string>
 	<key>StandardErrorPath</key>

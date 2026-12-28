@@ -5,7 +5,9 @@ set -euo pipefail
 # Mac and runs them: the session process modes, their timeouts, the
 # pseudo-terminal the worker opens for an interactive session, and the one
 # program a script's proc.run collects. The test binary answers `--session`
-# the way vphoned does, so the spawning paths run against a real child. No
+# the way vphoned does, so the spawning paths run against a real child.
+# It also checks that the proxy starts the worker at user-interactive QoS, and
+# that launchd starts the proxy as the same type of process. No
 # guest is needed. The script engine is IcliKit's probe, tested in icli.
 
 daemon="${0:a:h:h}"
@@ -22,3 +24,9 @@ trap '/bin/rm -rf "$temporary"' EXIT
     -o "$temporary/session-tests"
 
 "$temporary/session-tests"
+
+type="$(/usr/libexec/PlistBuddy -c 'Print :ProcessType' "$daemon/Configuration/vphoned.plist")"
+if [[ "$type" != App ]]; then
+    print -u2 -- "vphoned.plist: ProcessType is $type, not App: the proxy would wait for a CPU behind iOS's other services"
+    exit 1
+fi

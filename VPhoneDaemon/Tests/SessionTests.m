@@ -1,9 +1,12 @@
+#import "Include/VphonedNative.h"
 #import "vphoned_session.h"
 
 #import <Foundation/Foundation.h>
 
+#include <crt_externs.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -255,7 +258,51 @@ static void collectedProgram(void) {
 
 // MARK: - Entry
 
-int main(void) {
+// MARK: - Process type
+
+/// The QoS class that the main thread of a child of @type, or of its own child, begins with.
+static int childQoS(int type, char *question) {
+    char path[4096];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) != 0) return -1;
+    char *arguments[] = {path, question, NULL};
+    pid_t child = -1;
+    int status = 0;
+    if (vp_spawn_as(type, &child, path, NULL, NULL, arguments, *_NSGetEnviron()) != 0) return -1;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+/// Runs this program again through vp_spawn, as the worker runs a command, and answers what it found.
+static int reportCommandQoS(void) {
+    char path[4096];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) != 0) return 255;
+    char *arguments[] = {path, "--report-qos", NULL};
+    pid_t child = -1;
+    int status = 0;
+    if (vp_spawn(&child, path, NULL, NULL, arguments, *_NSGetEnviron()) != 0) return 255;
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : 255;
+}
+
+static void processType(void) {
+    expect(childQoS(VPSpawnProcessTypeApp, "--report-qos") == QOS_CLASS_USER_INTERACTIVE,
+           "the worker's main thread begins user-interactive");
+    int plain = childQoS(VPSpawnProcessTypeInteractiveDaemon, "--report-qos");
+    expect(plain >= 0 && plain != QOS_CLASS_USER_INTERACTIVE, "a daemon's main thread does not: %d", plain);
+    int command = childQoS(VPSpawnProcessTypeApp, "--report-command-qos");
+    expect(command == plain, "a command of the worker begins as a daemon does: %d, not %d", command, plain);
+
+    char *arguments[] = {"/nonexistent", NULL};
+    pid_t child = -1;
+    expect(vp_spawn_as(VPSpawnProcessTypeApp, &child, "/nonexistent", NULL, NULL, arguments, *_NSGetEnviron()) == ENOENT,
+           "a missing worker is reported");
+}
+
+int main(int argc, char *argv[]) {
+    if (argc == 2 && strcmp(argv[1], "--report-qos") == 0) return (int)qos_class_self();
+    if (argc == 2 && strcmp(argv[1], "--report-command-qos") == 0) return reportCommandQoS();
+
     // vphoned's worker spawns its own executable to open a session. This test
     // stands in for it, so the spawning paths run against a real child.
     if (vp_native_process_mode() == 2) return standInSession();
@@ -266,6 +313,7 @@ int main(void) {
     descriptorAccounting();
     interactiveSession();
     executedProgram();
+    processType();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
