@@ -32,6 +32,7 @@
 
 #import "CamFixPrivate.h"
 #include <math.h>
+#include <Accelerate/Accelerate.h>
 
 // MARK: - recorder
 
@@ -102,43 +103,6 @@ static id cfx_movie_connection_for_cam(id output, int cam) {
   return nil;
 }
 
-static CVPixelBufferRef cfx_movie_output_buffer(CVPixelBufferRef src) CF_RETURNS_RETAINED {
-  size_t w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src);
-  OSType fmt = CVPixelBufferGetPixelFormatType(src);
-  NSDictionary *attrs = @{
-    (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
-    (NSString *)kCVPixelBufferPixelFormatTypeKey: @(fmt),
-    (NSString *)kCVPixelBufferWidthKey: @(w),
-    (NSString *)kCVPixelBufferHeightKey: @(h),
-  };
-  CVPixelBufferRef dst = NULL;
-  if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, fmt, (__bridge CFDictionaryRef)attrs,
-                          &dst) != kCVReturnSuccess || !dst) {
-    return NULL;
-  }
-  CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
-  CVPixelBufferLockBaseAddress(dst, 0);
-  BOOL planar = CVPixelBufferIsPlanar(src);
-  size_t planes = planar ? CVPixelBufferGetPlaneCount(src) : 1;
-  for (size_t p = 0; p < planes; p++) {
-    const uint8_t *s = planar ? CVPixelBufferGetBaseAddressOfPlane(src, p)
-                              : CVPixelBufferGetBaseAddress(src);
-    uint8_t *d = planar ? CVPixelBufferGetBaseAddressOfPlane(dst, p)
-                        : CVPixelBufferGetBaseAddress(dst);
-    size_t sbpr = planar ? CVPixelBufferGetBytesPerRowOfPlane(src, p)
-                         : CVPixelBufferGetBytesPerRow(src);
-    size_t dbpr = planar ? CVPixelBufferGetBytesPerRowOfPlane(dst, p)
-                         : CVPixelBufferGetBytesPerRow(dst);
-    size_t rows = planar ? CVPixelBufferGetHeightOfPlane(src, p) : h;
-    size_t n = MIN(sbpr, dbpr);
-    for (size_t y = 0; y < rows; y++) memcpy(d + y * dbpr, s + y * sbpr, n);
-  }
-  CVPixelBufferUnlockBaseAddress(dst, 0);
-  CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
-  CVBufferPropagateAttachments(src, dst);
-  return dst;
-}
-
 static CMSampleBufferRef cfx_movie_sample_with_buffer(CMSampleBufferRef src,
                                                       CVPixelBufferRef pb) CF_RETURNS_RETAINED {
   CMSampleTimingInfo timing = {};
@@ -165,11 +129,32 @@ static CMSampleBufferRef cfx_movie_sample_with_buffer(CMSampleBufferRef src,
 // metrics and put them back before asking Camera to composite.
 // Movie hooks install when AVFCapture loads, which can be before CameraUI
 // registers CAMCaptureEngine, so the metrics hook is installed lazily.
-static id cfx_pip_engine = nil;
+pthread_mutex_t cfx_pip_lock = PTHREAD_MUTEX_INITIALIZER;
+static __weak id cfx_pip_engine = nil;
 static id cfx_pip_metrics = nil;
 static IMP cfx_orig_engine_metrics = NULL;
 static IMP cfx_orig_controller_metrics = NULL;
 static BOOL cfx_pip_metrics_hooked = NO;
+
+static BOOL cfx_objc_types_ok(Method method, const char *ret, const char **arguments,
+                              NSUInteger count) {
+  const char *encoding = method ? method_getTypeEncoding(method) : NULL;
+  if (!encoding) return NO;
+  @try {
+    NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:encoding];
+    if (!signature || signature.numberOfArguments != count ||
+        strcmp(signature.methodReturnType, ret) != 0) {
+      return NO;
+    }
+    for (NSUInteger i = 0; i < count; i++) {
+      const char *type = [signature getArgumentTypeAtIndex:i];
+      if (!type || strcmp(type, arguments[i]) != 0) return NO;
+    }
+    return YES;
+  } @catch (NSException *e) {
+    return NO;
+  }
+}
 
 static id cfx_pip_engine_from(id target) {
   if (!target) return nil;
@@ -186,11 +171,24 @@ static id cfx_pip_engine_from(id target) {
 }
 
 static void cfx_note_pip_metrics(id engine, id metrics) {
+  pthread_mutex_lock(&cfx_pip_lock);
   if (engine) cfx_pip_engine = engine;
-  if (!metrics) return;
-  BOOL first = cfx_pip_metrics == nil;
-  cfx_pip_metrics = metrics;
+  BOOL first = NO;
+  if (metrics) {
+    first = cfx_pip_metrics == nil;
+    cfx_pip_metrics = metrics;
+  }
+  pthread_mutex_unlock(&cfx_pip_lock);
   if (first) cfxlog(@"[movie] captured Dual Capture PiP metrics");
+}
+
+static void cfx_pip_snapshot(id *engineOut, id *metricsOut) {
+  pthread_mutex_lock(&cfx_pip_lock);
+  id engine = cfx_pip_engine;
+  id metrics = cfx_pip_metrics;
+  pthread_mutex_unlock(&cfx_pip_lock);
+  if (engineOut) *engineOut = engine;
+  if (metricsOut) *metricsOut = metrics;
 }
 
 static void cfx_engine_metrics_hook(id self, SEL _cmd, id metrics) {
@@ -204,40 +202,96 @@ static void cfx_controller_metrics_hook(id self, SEL _cmd, id metrics) {
 }
 
 void cfx_install_pip_metrics_hook(void) {
-  if (cfx_pip_metrics_hooked) return;
+  pthread_mutex_lock(&cfx_pip_lock);
+  if (cfx_pip_metrics_hooked) {
+    pthread_mutex_unlock(&cfx_pip_lock);
+    return;
+  }
   SEL sel = NSSelectorFromString(@"setMultiCamPictureInPictureMetrics:");
   Class engine = NSClassFromString(@"CAMCaptureEngine");
   Class controller = NSClassFromString(@"CUCaptureController");
-  if (!engine || !class_getInstanceMethod(engine, sel)) return;
-  cfx_pip_metrics_hooked = YES;
-  cfx_orig_engine_metrics = method_setImplementation(class_getInstanceMethod(engine, sel),
-                                                     (IMP)cfx_engine_metrics_hook);
-  if (controller && class_getInstanceMethod(controller, sel)) {
-    cfx_orig_controller_metrics = method_setImplementation(
-        class_getInstanceMethod(controller, sel), (IMP)cfx_controller_metrics_hook);
+  Method engineMethod = engine ? class_getInstanceMethod(engine, sel) : NULL;
+  if (!engineMethod) {
+    pthread_mutex_unlock(&cfx_pip_lock);
+    return;
   }
+  static const char *metricsArgs[] = {"@", ":", "@"};
+  if (!cfx_objc_types_ok(engineMethod, "v", metricsArgs, 3)) {
+    pthread_mutex_unlock(&cfx_pip_lock);
+    cfxlog(@"[movie] setMultiCamPictureInPictureMetrics: has unexpected types (%s)",
+           method_getTypeEncoding(engineMethod) ?: "(null)");
+    return;
+  }
+  cfx_pip_metrics_hooked = YES;
+  cfx_orig_engine_metrics = method_setImplementation(engineMethod, (IMP)cfx_engine_metrics_hook);
+  Method controllerMethod = controller ? class_getInstanceMethod(controller, sel) : NULL;
+  if (controllerMethod && cfx_objc_types_ok(controllerMethod, "v", metricsArgs, 3)) {
+    cfx_orig_controller_metrics =
+        method_setImplementation(controllerMethod, (IMP)cfx_controller_metrics_hook);
+  }
+  pthread_mutex_unlock(&cfx_pip_lock);
   cfxlog(@"installed Dual Capture PiP metrics hook");
 }
 
-static void cfx_movie_prepare_pip_metrics(CMTime timestamp) {
+static BOOL cfx_movie_has_pip_metrics(void) {
+  id metrics = nil;
+  cfx_pip_snapshot(NULL, &metrics);
+  return metrics != nil;
+}
+
+// Preview caches PiP metrics on the main thread. The compositor may not
+// exist yet when those metrics are first sent, so put the cached object
+// back on the engine before asking Camera to composite.
+static void cfx_movie_prepare_pip_metrics(void) {
   cfx_install_pip_metrics_hook();
-  cfx_ensure_pip_metrics_at(timestamp);
-  id engine = cfx_pip_engine;
-  id metrics = cfx_pip_metrics;
+  id engine = nil;
+  id metrics = nil;
+  cfx_pip_snapshot(&engine, &metrics);
   if (!engine) return;
   SEL ensure = NSSelectorFromString(@"ensureMultiCamPictureInPictureCompositingResources");
   if ([engine respondsToSelector:ensure]) {
-    ((void (*)(id, SEL))objc_msgSend)(engine, ensure);
+    [(CAMCaptureEngine *)engine ensureMultiCamPictureInPictureCompositingResources];
   }
   if (metrics) {
-    ((void (*)(id, SEL, id))objc_msgSend)(
-        engine, NSSelectorFromString(@"setMultiCamPictureInPictureMetrics:"), metrics);
+    [(CAMCaptureEngine *)engine setMultiCamPictureInPictureMetrics:metrics];
   }
 }
 
 // Guest frames are already upright. Camera's Dual Capture compositor draws
 // the PiP in a landscape buffer, so a portrait crop is turned into that
 // buffer, composited, then turned back for the saved movie.
+static CVPixelBufferPoolRef cfx_rotate_pool = NULL;
+static size_t cfx_rotate_pool_w = 0;
+static size_t cfx_rotate_pool_h = 0;
+
+static CVPixelBufferRef cfx_movie_rotate_buffer(size_t dw, size_t dh) CF_RETURNS_RETAINED {
+  if (!cfx_rotate_pool || cfx_rotate_pool_w != dw || cfx_rotate_pool_h != dh) {
+    if (cfx_rotate_pool) CVPixelBufferPoolRelease(cfx_rotate_pool);
+    cfx_rotate_pool = NULL;
+    NSDictionary *attrs = @{
+      (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+      (NSString *)kCVPixelBufferPixelFormatTypeKey:
+          @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+      (NSString *)kCVPixelBufferWidthKey: @(dw),
+      (NSString *)kCVPixelBufferHeightKey: @(dh),
+    };
+    if (CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL, (__bridge CFDictionaryRef)attrs,
+                                &cfx_rotate_pool) != kCVReturnSuccess) {
+      cfx_rotate_pool = NULL;
+      return NULL;
+    }
+    cfx_rotate_pool_w = dw;
+    cfx_rotate_pool_h = dh;
+  }
+  CVPixelBufferRef dst = NULL;
+  if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, cfx_rotate_pool, &dst) !=
+          kCVReturnSuccess ||
+      !dst) {
+    return NULL;
+  }
+  return dst;
+}
+
 static CVPixelBufferRef cfx_movie_rotate_420v(CVPixelBufferRef src, BOOL clockwise)
     CF_RETURNS_RETAINED {
   if (!src || CVPixelBufferGetPixelFormatType(src) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
@@ -245,46 +299,27 @@ static CVPixelBufferRef cfx_movie_rotate_420v(CVPixelBufferRef src, BOOL clockwi
   }
   size_t sw = CVPixelBufferGetWidth(src), sh = CVPixelBufferGetHeight(src);
   size_t dw = sh, dh = sw;
-  NSDictionary *attrs = @{
-    (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
-    (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
-    (NSString *)kCVPixelBufferWidthKey: @(dw),
-    (NSString *)kCVPixelBufferHeightKey: @(dh),
-  };
-  CVPixelBufferRef dst = NULL;
-  if (CVPixelBufferCreate(kCFAllocatorDefault, dw, dh, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                          (__bridge CFDictionaryRef)attrs, &dst) != kCVReturnSuccess ||
-      !dst) {
-    return NULL;
-  }
+  CVPixelBufferRef dst = cfx_movie_rotate_buffer(dw, dh);
+  if (!dst) return NULL;
   CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
   CVPixelBufferLockBaseAddress(dst, 0);
-  const uint8_t *sy = CVPixelBufferGetBaseAddressOfPlane(src, 0);
-  uint8_t *dy = CVPixelBufferGetBaseAddressOfPlane(dst, 0);
-  size_t srb = CVPixelBufferGetBytesPerRowOfPlane(src, 0);
-  size_t drb = CVPixelBufferGetBytesPerRowOfPlane(dst, 0);
-  for (size_t y = 0; y < sh; y++) {
-    for (size_t x = 0; x < sw; x++) {
-      size_t dx = clockwise ? (sh - 1 - y) : y;
-      size_t dyi = clockwise ? x : (sw - 1 - x);
-      dy[dyi * drb + dx] = sy[y * srb + x];
-    }
-  }
-  const uint8_t *suv = CVPixelBufferGetBaseAddressOfPlane(src, 1);
-  uint8_t *duv = CVPixelBufferGetBaseAddressOfPlane(dst, 1);
-  size_t suvb = CVPixelBufferGetBytesPerRowOfPlane(src, 1);
-  size_t duvb = CVPixelBufferGetBytesPerRowOfPlane(dst, 1);
-  size_t suvw = sw / 2, suvh = sh / 2;
-  for (size_t y = 0; y < suvh; y++) {
-    for (size_t x = 0; x < suvw; x++) {
-      size_t dx = clockwise ? (suvh - 1 - y) : y;
-      size_t dyi = clockwise ? x : (suvw - 1 - x);
-      duv[dyi * duvb + dx * 2] = suv[y * suvb + x * 2];
-      duv[dyi * duvb + dx * 2 + 1] = suv[y * suvb + x * 2 + 1];
-    }
-  }
+  vImage_Buffer ysrc = {CVPixelBufferGetBaseAddressOfPlane(src, 0), sh, sw,
+                        CVPixelBufferGetBytesPerRowOfPlane(src, 0)};
+  vImage_Buffer ydst = {CVPixelBufferGetBaseAddressOfPlane(dst, 0), dh, dw,
+                        CVPixelBufferGetBytesPerRowOfPlane(dst, 0)};
+  vImage_Buffer uvsrc = {CVPixelBufferGetBaseAddressOfPlane(src, 1), sh / 2, sw / 2,
+                         CVPixelBufferGetBytesPerRowOfPlane(src, 1)};
+  vImage_Buffer uvdst = {CVPixelBufferGetBaseAddressOfPlane(dst, 1), dh / 2, dw / 2,
+                         CVPixelBufferGetBytesPerRowOfPlane(dst, 1)};
+  uint8_t rotation = clockwise ? kRotate90DegreesClockwise : kRotate90DegreesCounterClockwise;
+  vImage_Error yerr = vImageRotate90_Planar8(&ysrc, &ydst, rotation, 0, kvImageNoFlags);
+  vImage_Error uverr = vImageRotate90_Planar16U(&uvsrc, &uvdst, rotation, 0, kvImageNoFlags);
   CVPixelBufferUnlockBaseAddress(dst, 0);
   CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+  if (yerr != kvImageNoError || uverr != kvImageNoError) {
+    CVPixelBufferRelease(dst);
+    return NULL;
+  }
   CVBufferPropagateAttachments(src, dst);
   return dst;
 }
@@ -311,24 +346,20 @@ static CMSampleBufferRef cfx_movie_landscape_for_compositor(CMSampleBufferRef sr
   return cfx_movie_rotate_sample(src, NO);
 }
 
-static CMSampleBufferRef cfx_movie_portrait_movie_sample(CMSampleBufferRef src) CF_RETURNS_RETAINED {
-  CVPixelBufferRef pb = src ? CMSampleBufferGetImageBuffer(src) : NULL;
-  if (!pb) return NULL;
-  if (CVPixelBufferGetWidth(pb) <= CVPixelBufferGetHeight(pb)) {
-    CFRetain(src);
-    return src;
-  }
-  return cfx_movie_rotate_sample(src, YES);
-}
-
 // Builds Dual Capture compositing data and asks Camera to draw the PiP.
 // Returns a retained composited sample buffer, or NULL to keep the primary.
 static CMSampleBufferRef cfx_movie_composite(CfxMovieRecorder *r, CMSampleBufferRef primary,
                                              CMSampleBufferRef secondary) CF_RETURNS_RETAINED {
   SEL sel = @selector(captureOutput:readyForClientCompositingForOutputFileAtURL:compositingData:);
-  if (!r.delegate || ![r.delegate respondsToSelector:sel]) return NULL;
-  cfx_movie_prepare_pip_metrics(CMSampleBufferGetPresentationTimeStamp(primary));
-  if (!cfx_pip_metrics) {
+  if (!r.delegate || ![r.delegate respondsToSelector:sel]) {
+    static int logged = 0;
+    if (logged++ == 0) {
+      cfxlog(@"[movie] Dual Capture delegate missing compositing callback (%@)", r.delegate);
+    }
+    return NULL;
+  }
+  cfx_movie_prepare_pip_metrics();
+  if (!cfx_movie_has_pip_metrics()) {
     static int logged = 0;
     if (logged++ == 0) cfxlog(@"[movie] Dual Capture has no PiP metrics yet");
     return NULL;
@@ -337,26 +368,65 @@ static CMSampleBufferRef cfx_movie_composite(CfxMovieRecorder *r, CMSampleBuffer
   SEL initSel = NSSelectorFromString(
       @"_initWithPrimarySampleBuffer:primaryGainMapSampleBuffer:secondarySampleBuffer:"
       @"secondaryGainMapSampleBuffer:outputSampleBuffer:outputGainMapSampleBuffer:");
-  if (!cls || ![cls instancesRespondToSelector:initSel]) return NULL;
+  Method initMethod = cls ? class_getInstanceMethod(cls, initSel) : NULL;
+  // iOS 27.3 encodes the sample-buffer arguments as ^{opaqueCMSampleBuffer=}.
+  BOOL typesOk = NO;
+  const char *encoding = initMethod ? method_getTypeEncoding(initMethod) : NULL;
+  if (encoding) {
+    @try {
+      NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:encoding];
+      typesOk = signature && signature.numberOfArguments == 8 &&
+                strcmp(signature.methodReturnType, "@") == 0 &&
+                strcmp([signature getArgumentTypeAtIndex:0], "@") == 0 &&
+                strcmp([signature getArgumentTypeAtIndex:1], ":") == 0;
+      for (NSUInteger i = 2; typesOk && i < 8; i++) {
+        const char *type = [signature getArgumentTypeAtIndex:i];
+        typesOk = type && (type[0] == '@' ||
+                           (type[0] == '^' && strstr(type, "CMSampleBuffer") != NULL));
+      }
+    } @catch (NSException *e) {
+      typesOk = NO;
+    }
+  }
+  if (!typesOk) {
+    static int logged = 0;
+    if (logged++ == 0) {
+      cfxlog(@"[movie] compositing data initializer has unexpected types (%s)",
+             encoding ?: "missing");
+    }
+    return NULL;
+  }
 
   CVPixelBufferRef primaryPb = CMSampleBufferGetImageBuffer(primary);
   if (!primaryPb) return NULL;
-  CVPixelBufferRef outPb = cfx_movie_output_buffer(primaryPb);
+  CVPixelBufferRef outPb = cfx_iosurface_copy(primaryPb);
   if (!outPb) return NULL;
   CMSampleBufferRef output = cfx_movie_sample_with_buffer(primary, outPb);
   CVPixelBufferRelease(outPb);
   if (!output) return NULL;
 
-  id data = ((id (*)(id, SEL, CMSampleBufferRef, CMSampleBufferRef, CMSampleBufferRef,
-                     CMSampleBufferRef, CMSampleBufferRef, CMSampleBufferRef))objc_msgSend)(
-      [cls alloc], initSel, primary, NULL, secondary, NULL, output, NULL);
+  id data = [(AVCaptureMultiCamClientCompositingData *)[cls alloc]
+      _initWithPrimarySampleBuffer:primary
+        primaryGainMapSampleBuffer:NULL
+             secondarySampleBuffer:secondary
+      secondaryGainMapSampleBuffer:NULL
+                outputSampleBuffer:output
+         outputGainMapSampleBuffer:NULL];
   if (!data) {
+    static int logged = 0;
+    if (logged++ == 0) cfxlog(@"[movie] compositing data initializer returned nil");
     CFRelease(output);
     return NULL;
   }
-  ((void (*)(id, SEL, id, id, id))objc_msgSend)(r.delegate, sel, r.output, r.url, data);
-  CMSampleBufferRef composed = ((CMSampleBufferRef (*)(id, SEL))objc_msgSend)(
-      data, @selector(outputSampleBuffer));
+  [(id<CfxMovieRecordingDelegate>)r.delegate captureOutput:r.output
+      readyForClientCompositingForOutputFileAtURL:r.url
+                                 compositingData:data];
+  CMSampleBufferRef composed =
+      [(AVCaptureMultiCamClientCompositingData *)data outputSampleBuffer];
+  if (!composed) {
+    static int logged = 0;
+    if (logged++ == 0) cfxlog(@"[movie] compositing callback left outputSampleBuffer empty");
+  }
   if (composed) CFRetain(composed);
   CFRelease(output);
   return composed;
@@ -373,7 +443,9 @@ static void cfx_send_did_start(CfxMovieRecorder *r) {
   id output = r.output;
   if (!output || ![r.delegate respondsToSelector:sel]) return;
   cfxlog(@"[movie] -> didStartRecordingToOutputFileAtURL: %@", r.url.lastPathComponent);
-  ((void (*)(id, SEL, id, id, id))objc_msgSend)(r.delegate, sel, output, r.url, r.connections);
+  [(id<AVCaptureFileOutputRecordingDelegate>)r.delegate captureOutput:output
+                                 didStartRecordingToOutputFileAtURL:r.url
+                                                    fromConnections:r.connections];
 }
 
 static void cfx_send_did_finish(CfxMovieRecorder *r, NSError *error) {
@@ -383,8 +455,10 @@ static void cfx_send_did_finish(CfxMovieRecorder *r, NSError *error) {
   if (!output || ![r.delegate respondsToSelector:sel]) return;
   cfxlog(@"[movie] -> didFinishRecordingToOutputFileAtURL: %@ frames=%lu audio=%lu error=%@",
          r.url.lastPathComponent, (unsigned long)r.frames, (unsigned long)r.audioBuffers, error);
-  ((void (*)(id, SEL, id, id, id, id))objc_msgSend)(r.delegate, sel, output, r.url,
-                                                    r.connections, error);
+  [(id<AVCaptureFileOutputRecordingDelegate>)r.delegate captureOutput:output
+                                didFinishRecordingToOutputFileAtURL:r.url
+                                                    fromConnections:r.connections
+                                                              error:error];
 }
 
 static NSError *cfx_movie_error(NSString *reason) {
@@ -431,6 +505,8 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
         cfx_build_oriented_cmsb(r.secondaryCam, VCC_FMT_420V, spw, sph, angle, szoom, 0, smirror,
                                 &sw, &sh);
     if (secondary) {
+      CVPixelBufferRef primaryPb = CMSampleBufferGetImageBuffer(sb);
+      BOOL turned = primaryPb && CVPixelBufferGetWidth(primaryPb) < CVPixelBufferGetHeight(primaryPb);
       CMSampleBufferRef primaryLand = cfx_movie_landscape_for_compositor(sb);
       CMSampleBufferRef secondaryLand = cfx_movie_landscape_for_compositor(secondary);
       CMSampleBufferRef composedLand = NULL;
@@ -438,7 +514,8 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
         composedLand = cfx_movie_composite(r, primaryLand, secondaryLand);
       }
       if (composedLand) {
-        composed = cfx_movie_portrait_movie_sample(composedLand);
+        composed = turned ? cfx_movie_rotate_sample(composedLand, YES)
+                          : (CMSampleBufferRef)CFRetain(composedLand);
         CFRelease(composedLand);
       }
       if (primaryLand) CFRelease(primaryLand);
@@ -709,7 +786,7 @@ static void cfx_movie_start_hook(id self, SEL _cmd, NSURL *url, id delegate) {
     secondaryCam = other;
     break;
   }
-  BOOL dual = secondaryCam >= 0 && (compositing || secondaryConn);
+  BOOL dual = compositing && secondaryCam >= 0;
   int angle = cfx_movie_connection_angle(primaryConn);
   cfxlog(@"[movie] startRecordingToOutputFileURL: %@ delegate=%@ camera=%d secondary=%d "
          @"angle=%d compositing=%d dual=%d",

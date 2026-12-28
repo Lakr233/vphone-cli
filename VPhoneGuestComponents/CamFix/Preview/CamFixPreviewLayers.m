@@ -160,6 +160,7 @@ static void cfx_pump_preview_once(void) {
       }
     }
     if (postMulti) cfx_preview_posted_multicam = YES;
+    if (multi) cfx_ensure_pip_metrics();
   });
 }
 
@@ -350,25 +351,74 @@ static void cfx_park_scan_timer_if_idle(void) {
 // that start when the layer first paints, which is before this graph
 // change, so Camera then resets alpha to 0. Post again after the change.
 static IMP cfx_orig_graph_config = NULL;
-static id cfx_pip_preview_vc = nil;
+static __weak id cfx_pip_preview_vc = nil;
+
+static BOOL cfx_pip_metrics_init_types_ok(Method method) {
+  const char *encoding = method ? method_getTypeEncoding(method) : NULL;
+  if (!encoding) return NO;
+  @try {
+    NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:encoding];
+    if (!signature || signature.numberOfArguments != 8 ||
+        strcmp(signature.methodReturnType, "@") != 0) {
+      return NO;
+    }
+    const char *selfType = [signature getArgumentTypeAtIndex:0];
+    const char *cmdType = [signature getArgumentTypeAtIndex:1];
+    const char *timeType = [signature getArgumentTypeAtIndex:2];
+    const char *frameType = [signature getArgumentTypeAtIndex:3];
+    const char *cornerType = [signature getArgumentTypeAtIndex:4];
+    const char *borderType = [signature getArgumentTypeAtIndex:5];
+    const char *colorType = [signature getArgumentTypeAtIndex:6];
+    const char *resolutionType = [signature getArgumentTypeAtIndex:7];
+    if (!selfType || strcmp(selfType, "@") != 0) return NO;
+    if (!cmdType || strcmp(cmdType, ":") != 0) return NO;
+    if (!timeType || timeType[0] != '{') return NO;
+    if (!frameType || (frameType[0] != '{' && strcmp(frameType, "{CGRect}") != 0)) return NO;
+    if (!cornerType || strcmp(cornerType, "d") != 0) return NO;
+    if (!borderType || strcmp(borderType, "d") != 0) return NO;
+    if (!colorType || colorType[0] != '^') return NO;
+    if (!resolutionType || strcmp(resolutionType, "q") != 0) return NO;
+    return YES;
+  } @catch (NSException *e) {
+    return NO;
+  }
+}
+
+static BOOL cfx_pip_canvas(CGFloat *videoWidth, CGFloat *videoHeight, NSInteger *videoResolution) {
+  uint32_t fw = 0, fh = 0;
+  if (!cfx_shm_frame_size(0, &fw, &fh) && !cfx_shm_frame_size(1, &fw, &fh)) return NO;
+  if (fw < 2 || fh < 2) return NO;
+  CGFloat shortSide = (CGFloat)MIN(fw, fh);
+  CGFloat longSide = (CGFloat)MAX(fw, fh);
+  *videoWidth = shortSide;
+  *videoHeight = longSide;
+  // CameraUI ChromeVideoResolution on iOS 27.3: 0 HD, 1 720p, 2 4K, 3 2.8K.
+  if (shortSide >= 2160) *videoResolution = 2;
+  else if (shortSide >= 1440) *videoResolution = 3;
+  else if (shortSide >= 1080) *videoResolution = 0;
+  else *videoResolution = 1;
+  return YES;
+}
 
 // Camera skips sending PiP metrics when the computed PiP size equals its
 // default size. On this guest that comparison succeeds, so the compositor
 // never receives a location. Build the same metrics from the live PiP view.
 // The initializer takes a CMTime, a frame in portrait video pixels, and an
-// integer ChromeVideoResolution. Resolution 1 is the 720x1280 portrait canvas.
+// integer ChromeVideoResolution. The canvas follows the virtual camera frame.
 void cfx_ensure_pip_metrics(void) {
   cfx_ensure_pip_metrics_at(CMClockGetTime(CMClockGetHostTimeClock()));
 }
 
 void cfx_ensure_pip_metrics_at(CMTime timestamp) {
   if (![NSThread isMainThread]) {
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
       cfx_ensure_pip_metrics_at(timestamp);
     });
     return;
   }
+  pthread_mutex_lock(&cfx_pip_lock);
   id previewVC = cfx_pip_preview_vc;
+  pthread_mutex_unlock(&cfx_pip_lock);
   if (!previewVC) return;
   id previewView = nil;
   id pipView = nil;
@@ -383,20 +433,20 @@ void cfx_ensure_pip_metrics_at(CMTime timestamp) {
   if (!pipView || !controller) return;
   if ([[pipView valueForKey:@"hidden"] boolValue]) return;
 
-  CGRect pipFrame = ((CGRect (*)(id, SEL))objc_msgSend)(pipView, @selector(frame));
+  CGRect pipFrame = [(CAMPIPVideoPreviewView *)pipView frame];
   CGRect viewport = pipFrame;
   SEL viewportSel = NSSelectorFromString(@"viewportFrame");
   if ([previewView respondsToSelector:viewportSel]) {
-    viewport = ((CGRect (*)(id, SEL))objc_msgSend)(previewView, viewportSel);
+    viewport = [(CAMPreviewView *)previewView viewportFrame];
   }
   if (viewport.size.width <= 1 || viewport.size.height <= 1) {
-    viewport = ((CGRect (*)(id, SEL))objc_msgSend)(previewView, @selector(bounds));
+    viewport = [(CAMPreviewView *)previewView bounds];
   }
   if (viewport.size.width <= 1) return;
 
-  const CGFloat videoWidth = 720.0;
-  const CGFloat videoHeight = 1280.0;
-  const NSInteger videoResolution = 1;
+  CGFloat videoWidth = 0, videoHeight = 0;
+  NSInteger videoResolution = 1;
+  if (!cfx_pip_canvas(&videoWidth, &videoHeight, &videoResolution)) return;
   CGFloat scale = videoWidth / viewport.size.width;
   CGFloat x = (pipFrame.origin.x - viewport.origin.x) * scale;
   CGFloat y = (pipFrame.origin.y - viewport.origin.y) * scale;
@@ -404,16 +454,14 @@ void cfx_ensure_pip_metrics_at(CMTime timestamp) {
   Class pipClass = NSClassFromString(@"CAMPIPVideoPreviewView");
   SEL sizeSel = NSSelectorFromString(@"sizeForViewportSize:");
   if (pipClass && [pipClass respondsToSelector:sizeSel]) {
-    pipSize = ((CGSize (*)(id, SEL, CGSize))objc_msgSend)(
-        pipClass, sizeSel, CGSizeMake(videoWidth, videoHeight));
+    pipSize = [(id)pipClass sizeForViewportSize:CGSizeMake(videoWidth, videoHeight)];
   }
   CGRect frame = CGRectMake(x, y, pipSize.width, pipSize.height);
-  id layer = ((id (*)(id, SEL))objc_msgSend)(pipView, @selector(layer));
-  double layerCorner = layer ? ((double (*)(id, SEL))objc_msgSend)(layer, @selector(cornerRadius)) : 0;
+  CALayer *layer = [(CAMPIPVideoPreviewView *)pipView layer];
+  double layerCorner = layer ? layer.cornerRadius : 0;
   double corner = layerCorner * scale;
   double border = layerCorner * 0.75 * scale;
-  CGColorRef borderColor =
-      layer ? ((CGColorRef (*)(id, SEL))objc_msgSend)(layer, @selector(borderColor)) : NULL;
+  CGColorRef borderColor = layer ? layer.borderColor : NULL;
   if (!CMTIME_IS_NUMERIC(timestamp)) {
     timestamp = CMClockGetTime(CMClockGetHostTimeClock());
   }
@@ -421,14 +469,34 @@ void cfx_ensure_pip_metrics_at(CMTime timestamp) {
   Class cls = NSClassFromString(@"CAMMultiCamPIPMetrics");
   SEL initSel = NSSelectorFromString(
       @"initWithTimestamp:frame:cornerRadius:borderWidth:borderColor:videoResolution:");
-  if (!cls || ![cls instancesRespondToSelector:initSel]) return;
-  id metrics =
-      ((id (*)(id, SEL, CMTime, CGRect, CGFloat, CGFloat, CGColorRef, NSInteger))objc_msgSend)(
-          [cls alloc], initSel, timestamp, frame, corner, border, borderColor, videoResolution);
+  Method initMethod = cls ? class_getInstanceMethod(cls, initSel) : NULL;
+  if (!cfx_pip_metrics_init_types_ok(initMethod)) {
+    static int logged = 0;
+    if (logged++ == 0) {
+      cfxlog(@"[movie] CAMMultiCamPIPMetrics initializer has unexpected types (%s)",
+             initMethod ? (method_getTypeEncoding(initMethod) ?: "(null)") : "missing");
+    }
+    return;
+  }
+  id metrics = [(CAMMultiCamPIPMetrics *)[cls alloc] initWithTimestamp:timestamp
+                                                               frame:frame
+                                                        cornerRadius:corner
+                                                         borderWidth:border
+                                                         borderColor:borderColor
+                                                     videoResolution:videoResolution];
   if (!metrics) return;
+  SEL ensureSel = NSSelectorFromString(@"ensureMultiCamPictureInPictureCompositingResources");
+  id engine = nil;
+  @try { engine = [controller valueForKey:@"captureEngine"]; } @catch (NSException *e) {}
+  if (!engine) {
+    @try { engine = [controller valueForKey:@"engine"]; } @catch (NSException *e) {}
+  }
+  if (engine && [engine respondsToSelector:ensureSel]) {
+    [(CAMCaptureEngine *)engine ensureMultiCamPictureInPictureCompositingResources];
+  }
   SEL setSel = NSSelectorFromString(@"setMultiCamPictureInPictureMetrics:");
   if ([controller respondsToSelector:setSel]) {
-    ((void (*)(id, SEL, id))objc_msgSend)(controller, setSel, metrics);
+    [(CUCaptureController *)controller setMultiCamPictureInPictureMetrics:metrics];
     static CGRect lastFrame = {{0, 0}, {0, 0}};
     if (!CGRectEqualToRect(frame, lastFrame)) {
       lastFrame = frame;
@@ -441,7 +509,9 @@ void cfx_ensure_pip_metrics_at(CMTime timestamp) {
 
 static void cfx_graph_config_hook(id self, SEL _cmd, id config, BOOL animated) {
   ((void (*)(id, SEL, id, BOOL))cfx_orig_graph_config)(self, _cmd, config, animated);
+  pthread_mutex_lock(&cfx_pip_lock);
   cfx_pip_preview_vc = self;
+  pthread_mutex_unlock(&cfx_pip_lock);
   cfx_ensure_pip_metrics();
   id pipView = nil;
   id pipLayer = nil;
