@@ -4,16 +4,71 @@
 //
 
 import CryptoKit
+import Darwin
 import Foundation
 import Img4tool
 import VPhoneCoreKit
 import VPhonePatchKit
+
+/// File metadata snapshot used to verify that a precomputed decrypted AEA digest
+/// still matches the exact file on disk before reusing it.
+public struct PrecomputedFileFingerprint: Equatable, Sendable {
+    public let fileSize: UInt64
+    public let modificationSeconds: Int
+    public let modificationNanoseconds: Int
+    public let inode: UInt64
+
+    public static func capture(at url: URL) -> PrecomputedFileFingerprint? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return PrecomputedFileFingerprint(
+            fileSize: UInt64(info.st_size),
+            modificationSeconds: info.st_mtimespec.tv_sec,
+            modificationNanoseconds: info.st_mtimespec.tv_nsec,
+            inode: info.st_ino,
+        )
+    }
+}
+
+/// Thread-safe cache of plaintext SHA-384 digests for AEA archives whose
+/// plaintext was already produced or decrypted earlier in the same pipeline run.
+/// Lookups verify `(size, mtime, inode)` on disk and fall back on any mismatch.
+public final class PrecomputedAEADigestCache: @unchecked Sendable {
+    private struct Entry {
+        let fingerprint: PrecomputedFileFingerprint
+        let digest: Data
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    public func record(digest: Data, forAEAFile url: URL) {
+        guard let fingerprint = PrecomputedFileFingerprint.capture(at: url) else { return }
+        let key = url.standardizedFileURL.path
+        lock.lock()
+        entries[key] = Entry(fingerprint: fingerprint, digest: digest)
+        lock.unlock()
+    }
+
+    public func digest(forAEAFile url: URL) -> Data? {
+        guard let current = PrecomputedFileFingerprint.capture(at: url) else { return nil }
+        let key = url.standardizedFileURL.path
+        lock.lock()
+        let entry = entries[key]
+        lock.unlock()
+        guard let entry, entry.fingerprint == current else { return nil }
+        return entry.digest
+    }
+}
 
 /// Patcher for Manifest payloads.
 public final class ManifestHashPatcher: BufferedPatcher {
     public let component = "Manifest"
     public let restoreDir: URL?
     public let verbose: Bool
+    public let precomputedAEADigests: PrecomputedAEADigestCache?
 
     let buffer: BinaryBuffer
     var patches: [PatchRecord] = []
@@ -21,10 +76,16 @@ public final class ManifestHashPatcher: BufferedPatcher {
 
     // MARK: - Init
 
-    public init(data: Data, restoreDir: URL?, verbose: Bool = true) {
+    public init(
+        data: Data,
+        restoreDir: URL?,
+        verbose: Bool = true,
+        precomputedAEADigests: PrecomputedAEADigestCache? = nil,
+    ) {
         buffer = BinaryBuffer(data)
         self.restoreDir = restoreDir
         self.verbose = verbose
+        self.precomputedAEADigests = precomputedAEADigests
     }
 
     // MARK: - Patcher
@@ -111,7 +172,14 @@ public final class ManifestHashPatcher: BufferedPatcher {
                 // Apple's manifests hash the decrypted image of an AEA-wrapped
                 // component, and an 18.x restore verifies the image it wrote
                 // against that digest ("read-back digest verification failed").
-                dict["Digest"] = try decryptedDigest(of: componentURL, in: restoreDir)
+                if let cached = precomputedAEADigests?.digest(forAEAFile: componentURL) {
+                    if verbose {
+                        print("  [manifest] reused precomputed digest for \(componentURL.lastPathComponent)")
+                    }
+                    dict["Digest"] = cached
+                } else {
+                    dict["Digest"] = try decryptedDigest(of: componentURL)
+                }
                 newBuildIdentityManifest[comp] = dict
                 continue
             }
@@ -141,30 +209,102 @@ public final class ManifestHashPatcher: BufferedPatcher {
         return try handle.read(upToCount: 4) == Data("AEA1".utf8)
     }
 
-    /// The SHA-384 of an AEA archive's decrypted payload, decrypted with
-    /// `/usr/bin/aea` beside the restore tree and hashed in chunks.
-    private func decryptedDigest(of url: URL, in restoreDir: URL) throws -> Data {
-        let work = restoreDir.appending(path: ".manifest-hash-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: work) }
-        let plain = work.appending(path: "payload")
-        let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: url) }
-        let result = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/bin/aea"),
-            ["decrypt", "-i", url.path, "-o", plain.path, "-key-value", key],
-        )
-        guard result.succeeded else {
-            throw PatcherError.invalidFormat("Unable to decrypt \(url.lastPathComponent): \(result.stderr)")
+    /// Streams a file from disk using a single reused 4 MiB buffer and returns
+    /// its SHA-384 digest without per-chunk heap allocations.
+    public static func sha384File(at url: URL) throws -> Data {
+        let fd = Darwin.open(url.path, O_RDONLY)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        if verbose {
-            print("  [manifest] hashed the decrypted \(url.lastPathComponent)")
+        defer { Darwin.close(fd) }
+        _ = Darwin.fcntl(fd, F_RDAHEAD, 1)
+
+        let chunkSize = 4 << 20
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunkSize, alignment: 4096)
+        defer { buffer.deallocate() }
+
+        var hasher = SHA384()
+        while true {
+            let bytesRead = Darwin.read(fd, buffer, chunkSize)
+            if bytesRead > 0 {
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: bytesRead))
+            } else if bytesRead == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+        return Data(hasher.finalize())
+    }
+
+    /// The SHA-384 of an AEA archive's decrypted payload, streamed straight from
+    /// `/usr/bin/aea decrypt` stdout so no multi-gigabyte temporary plaintext
+    /// file is written to disk.
+    private func decryptedDigest(of url: URL) throws -> Data {
+        let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: url) }
+        return try Self.streamingDecryptedDigest(of: url, keyValue: key, verbose: verbose)
+    }
+
+    static func streamingDecryptedDigest(
+        of url: URL,
+        keyValue: String,
+        verbose: Bool = false,
+    ) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/aea")
+        process.arguments = ["decrypt", "-i", url.path, "-key-value", keyValue]
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        try process.run()
+        // Close parent copies of the child's write ends so EOF arrives when aea exits.
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+
+        final class StderrBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let stderrBox = StderrBox()
+        let stderrGroup = DispatchGroup()
+        stderrGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            stderrBox.data = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+            try? stderrPipe.fileHandleForReading.close()
+            stderrGroup.leave()
         }
 
         var hasher = SHA384()
-        let handle = try FileHandle(forReadingFrom: plain)
-        defer { try? handle.close() }
-        while let chunk = try handle.read(upToCount: 64 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        var readError: Error?
+        let stdoutHandle = stdoutPipe.fileHandleForReading
+        defer { try? stdoutHandle.close() }
+        do {
+            while let chunk = try stdoutHandle.read(upToCount: 4 << 20), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            readError = error
+            if process.isRunning {
+                process.terminate()
+            }
+        }
+
+        process.waitUntilExit()
+        stderrGroup.wait()
+
+        if let readError {
+            throw readError
+        }
+        guard process.terminationStatus == 0 else {
+            let stderrText = String(decoding: stderrBox.data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw PatcherError.invalidFormat("Unable to decrypt \(url.lastPathComponent): \(stderrText)")
+        }
+        if verbose {
+            print("  [manifest] hashed the decrypted \(url.lastPathComponent)")
         }
         return Data(hasher.finalize())
     }
