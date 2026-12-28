@@ -212,6 +212,9 @@ size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out
 bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
+/* Two 384 MiB banks (24,576 pages/bank), mapped lazily in 16 MiB chunks: a typical 350-400
+ * process guest stays inside Bank 0 (~224 MiB resident, zero bank switches), while a long
+ * session that overflows Bank 0 into Bank 1 can keep up to 768 MiB resident per VM. */
 #define VPHONE_SHADOW_ARENA_SZ  (768ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)
 #define VPHONE_DIRTY_RING_SZ    16U
