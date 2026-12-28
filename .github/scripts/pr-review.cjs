@@ -15,16 +15,16 @@ const DECISIONS = ['pass', 'needs_changes', 'needs_clarification'];
 const BLOCKING_SEVERITIES = ['Blocker', 'Major'];
 // Exactly one of these labels marks the latest review outcome of a PR.
 const VERDICT_LABELS = {
-    pass: { name: 'codex-review:pass', color: '0e8a16', description: 'vphone Bot: all review stages passed, no Blocker/Major findings' },
-    needs_changes: { name: 'codex-review:changes', color: 'd93f0b', description: 'vphone Bot: review requests changes' },
-    needs_clarification: { name: 'codex-review:clarify', color: 'fbca04', description: 'vphone Bot: review needs clarification' },
-    needs_evidence: { name: 'codex-review:evidence', color: 'bfd4f2', description: 'vphone Bot: sound so far; needs a device run or a screenshot' },
-    error: { name: 'codex-review:error', color: 'b60205', description: 'vphone Bot: review run failed; re-run the workflow' },
+    pass: { name: 'auto-code-review:pass', color: '0e8a16', description: 'vphone Bot: all review stages passed, no Blocker/Major findings' },
+    needs_changes: { name: 'auto-code-review:changes', color: 'd93f0b', description: 'vphone Bot: review requests changes' },
+    needs_clarification: { name: 'auto-code-review:clarify', color: 'fbca04', description: 'vphone Bot: review needs clarification' },
+    needs_evidence: { name: 'auto-code-review:evidence', color: 'bfd4f2', description: 'vphone Bot: sound so far; needs a device run or a screenshot' },
+    error: { name: 'auto-code-review:error', color: 'b60205', description: 'vphone Bot: review run failed; re-run the workflow' },
 };
 const VERDICT_LABEL_NAMES = Object.values(VERDICT_LABELS).map(label => label.name);
 // Added alongside the latest verdict label when automatic re-reviews pause.
 const LIMIT_LABEL = {
-    name: 'codex-review:limit',
+    name: 'auto-code-review:limit',
     color: '5319e7',
     description: 'vphone Bot: automatic review paused after repeated rounds; needs maintainer or a fresh PR',
 };
@@ -38,7 +38,7 @@ function hash(value) {
 function policyDigest(workspace) {
     return hash([
         VERSION,
-        fs.readFileSync(path.join(workspace, '.github/prompts/codex-pr-review.md'), 'utf8'),
+        fs.readFileSync(path.join(workspace, '.github/prompts/auto-code-review.md'), 'utf8'),
         fs.readFileSync(__filename, 'utf8'),
     ]);
 }
@@ -475,7 +475,7 @@ async function needsReview(github, repo, pull, env, options = {}) {
             getPullDiff: options.getPullDiff || fetchPullDiff,
         });
         if (decision.skip) return { eligible: false, reason: decision.skip };
-        // If a legacy PR hit the limit before getting codex-review:limit, select it once so
+        // If a legacy PR hit the limit before getting auto-code-review:limit, select it once so
         // prepareReview (which has write permission) can pause and label it without running Codex.
     }
     return { eligible: true };
