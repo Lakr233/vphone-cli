@@ -326,7 +326,7 @@ static void blk_exec_chain(
 #define BLK_SLOW_US     40ULL /* A handover to a sleeping thread costs 5 to 10 us */
 #define BLK_SLOW_STEP   8U    /* Two slow requests among eight fast ones bring the helpers in ... */
 #define BLK_SLOW_MAX    24U   /* ... and 16 fast ones in a row send them away */
-#define BLK_IRQ_HOLD_US 50ULL /* A finished request waits at most this long, plus one fast one, for others */
+#define BLK_IRQ_HOLD_US 50ULL /* Looked at between requests: a finished one waits this long for others, plus the next request, however slow that is */
 
 typedef enum { BLK_READ, BLK_CHANGE, BLK_ORDER, BLK_ALONE } blk_access_t;
 
@@ -516,7 +516,8 @@ static bool blk_serve_locked(vphone_pci_dev_t *dev, blk_queue_t *q) {
     for (;;) {
         /* While requests are fast, what was taken is finished first: fewer looks at memory the guest writes. */
         blk_req_t *r = blk_is_slow(q) ? NULL : blk_startable_locked(q);
-        /* The guest is told before anything that may take long, and before this thread has nothing to do. */
+        /* The guest is told before FLUSH and the barrier, before each request while requests are slow, and before this thread
+         * has nothing to do. While they are fast, a read that turns out to be slow still holds up what finished before it. */
         if (q->irq_due && (!r || r->access == BLK_ORDER || now - q->irq_since > q->hold_ticks) && blk_raise_locked(dev, q)) continue;
         if (!r) {
             blk_fill_locked(dev, q);

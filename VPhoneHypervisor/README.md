@@ -96,7 +96,7 @@ What may run side by side:
 - **A read and a write or discard that overlap** keep their order. A read passes the others, FLUSH and the barrier.
 - Everything else runs alone.
 
-A snapshot, a device reset and a detach wait until all requests taken from the virtqueue are done. Requests that finish while an interrupt is being raised share the next one. While requests are fast, an interrupt covers up to 50 µs of them.
+A snapshot, a device reset and a detach wait until all requests taken from the virtqueue are done. Requests that finish while an interrupt is being raised share the next one. While requests are fast, an interrupt covers up to 50 µs of them and the request after that; if that one turns out to be slow, those before it wait for it, as they did when a batch had one interrupt.
 
 `make test-blk-queue` holds requests in flight to check all of this, and compares random overlapping requests with a model that runs them in order; it repeats it under ASan and TSan. `make blk-queue-bench` builds a benchmark that needs no guest: `./blk-queue-bench <scratch file> [seconds] [filter]` creates a 2 GiB file and measures reads, mixed and sequential I/O at depths 1, 2, 4 and 32.
 
