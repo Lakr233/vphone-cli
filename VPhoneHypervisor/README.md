@@ -168,7 +168,7 @@ make blkbench
 ./blkbench nbd://10.0.0.2:10809/vm1 --replay boot.trace [--think] [--allow-writes]
 ```
 
-Write-behind, the memory and file caches, read-ahead and boot-set prefetch can each be switched off (`--disk-no-…`, or by leaving out the path). On a plain image the injected latency is added on the thread that runs the request, so reads wait for it side by side (at most 8), and writes and flushes one after another.
+Write-behind, the memory and file caches, read-ahead and boot-set prefetch can each be switched off (`--disk-no-…`, or by leaving out the path). On a plain image the injected latency is added on the thread that runs the request, so reads wait for it side by side (at most 4), and writes and flushes one after another.
 
 `make test-blkio` runs the engine against a fake server that delays, reorders, drops, lies and crashes, then repeats it under ASan and TSan. It uses `/opt/homebrew/bin/qemu-nbd` (or `$QEMU_NBD`) for one more test if present.
 

@@ -397,7 +397,7 @@ static void test_depth_one_stays_on_the_worker(void) {
     guest_close(&g);
 }
 
-/* Helpers that are slow to start while others come and go: there are never more than seven. */
+/* Helpers that are slow to start while others come and go: there are never more than three. */
 static void test_helpers_are_limited(void) {
     for (int round = 0; round < 40; round++) {
         struct guest g;
@@ -413,7 +413,7 @@ static void test_helpers_are_limited(void) {
             for (uint32_t r = 0; r < n; r++) CHECK(guest_reap(&g, 10000U) >= 0, "read");
         }
         guest_close(&g);
-        CHECK(g_created <= 7U, "%u helpers", g_created);
+        CHECK(g_created <= 3U, "%u helpers", g_created);
     }
 }
 
