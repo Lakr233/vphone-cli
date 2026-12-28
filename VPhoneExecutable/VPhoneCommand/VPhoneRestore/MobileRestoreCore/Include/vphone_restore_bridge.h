@@ -182,6 +182,30 @@ int vphone_restore_run(const struct vphone_restore_options *options);
 int vphone_restore_openavb_ibss_identity(const void *image, size_t size,
     uint8_t header[VPHONE_OPENAVB_IDENTITY_SIZE], const char **reason);
 
+/* --- Restore FileData framing & chunking ------------------------------- */
+
+#define VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE 8192U
+#define VPHONE_RESTORE_MAX_FILE_DATA_CHUNK_SIZE 262144U
+
+/*
+ * Parses Arguments.DataChunkSize from a serialized restore request plist
+ * (XML or binary). Returns VPHONE_RESTORE_DEFAULT_FILE_DATA_CHUNK_SIZE when
+ * absent, invalid, or non-positive, and clamps positive values to
+ * VPHONE_RESTORE_MAX_FILE_DATA_CHUNK_SIZE.
+ */
+uint32_t vphone_restore_file_data_chunk_size(const void *plist_bytes, size_t plist_size);
+
+/*
+ * Encodes a FileData chunk (data != NULL) or FileDataDone marker (data == NULL)
+ * as a single length-prefixed binary plist frame:
+ *   [4-byte big-endian payload length][binary plist payload]
+ * Caller frees *out_frame with vphone_restore_free_buffer(). Returns 0 on success.
+ */
+int vphone_restore_encode_file_data_frame(const void *data, size_t size,
+    uint8_t **out_frame, size_t *out_size);
+
+void vphone_restore_free_buffer(void *ptr);
+
 #ifdef __cplusplus
 }
 #endif
