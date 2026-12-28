@@ -1,4 +1,4 @@
-# Reviews every pull request with Codex in three stages (requirement, approach, code) and
+# Reviews every pull request with Claude Code in three stages (requirement, approach, code) and
 # publishes one advisory review signed "vphone Bot" with a verdict label (codex-review:pass,
 # :changes, :clarify, :evidence when all that is missing is a host/guest run or a screenshot, or
 # :error when the run itself failed), plus codex-review:limit when automatic follow-ups pause.
@@ -21,9 +21,10 @@
 # (the review need not wait for the build); the hourly sweep covers PRs without a `build` run
 # (docs/website/fork PRs awaiting approval, description edits, or PRs deferred by cap/cooldown).
 #
-# Needs secret OPENAI_API_KEY (and OPENAI_BASE_URL, the Responses endpoint, when not using
-# OpenAI's default). Optional variables: OPENAI_MODEL (also read from secret of that name),
-# OPENAI_EFFORT, CODEX_MAX_REVIEWS_PER_SWEEP (5), CODEX_MAX_REVIEW_ROUNDS (5),
+# Needs secret ANTHROPIC_API_KEY (and optional ANTHROPIC_BASE_URL when using a custom endpoint).
+# Optional variables: ANTHROPIC_MODEL (default: opus; also read from secret of that name),
+# ANTHROPIC_EFFORT (default: high), CLAUDE_MAX_BUDGET_USD (default: 5),
+# CODEX_MAX_REVIEWS_PER_SWEEP (5), CODEX_MAX_REVIEW_ROUNDS (5),
 # CODEX_MAX_STAGE12_REJECTIONS (3), CODEX_REVIEW_COOLDOWN_MINUTES (30),
 # REVIEW_BOT_LOGINS (github-actions[bot]).
 name: PR Review
@@ -133,26 +134,59 @@ jobs:
           CURRENT_HEAD_SHA: ${{ steps.prepare.outputs.current_head_sha }}
         run: git fetch --no-tags origin "$BASE_SHA" "$CURRENT_HEAD_SHA"
 
-      - name: Analyze requirement, approach, and code
-        id: run_codex
+      - name: Install Claude Code CLI
         if: steps.prepare.outputs.should_review == 'true'
-        uses: openai/codex-action@v1.11
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Analyze requirement, approach, and code
+        id: run_claude
+        if: steps.prepare.outputs.should_review == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL || secrets.ANTHROPIC_MODEL || 'opus' }}
+          ANTHROPIC_EFFORT: ${{ vars.ANTHROPIC_EFFORT || 'high' }}
+          CLAUDE_MAX_BUDGET_USD: ${{ vars.CLAUDE_MAX_BUDGET_USD || '5' }}
           REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          responses-api-endpoint: ${{ secrets.OPENAI_BASE_URL }}
-          model: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-5.2-codex' }}
-          effort: ${{ vars.OPENAI_EFFORT || 'high' }}
-          # Tolerate flaky relay streams: more reconnects, longer idle timeout
-          codex-args: '-c model_providers.codex-action-responses-proxy.stream_max_retries=10 -c model_providers.codex-action-responses-proxy.stream_idle_timeout_ms=600000'
-          sandbox: danger-full-access
-          safety-strategy: drop-sudo
-          prompt-file: .github/prompts/codex-pr-review.md
-          allow-bots: true
-          allow-users: "*"
+        run: |
+          set -euo pipefail
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::ANTHROPIC_API_KEY secret is not configured"
+            exit 1
+          fi
+          if [ -z "${ANTHROPIC_BASE_URL}" ]; then
+            unset ANTHROPIC_BASE_URL
+          fi
+          RAW_OUT="${RUNNER_TEMP}/claude-review-raw.json"
+          RESULT_PATH="${RUNNER_TEMP}/claude-review-result.json"
+          PROMPT="$(cat .github/prompts/codex-pr-review.md)"
+          claude --bare -p "$PROMPT" \
+            --model "$ANTHROPIC_MODEL" \
+            --effort "$ANTHROPIC_EFFORT" \
+            --output-format json \
+            --no-session-persistence \
+            --max-budget-usd "$CLAUDE_MAX_BUDGET_USD" \
+            --tools "Read,Grep,Glob,Bash" \
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch" \
+            --dangerously-skip-permissions > "$RAW_OUT"
+          RAW_OUT="$RAW_OUT" RESULT_PATH="$RESULT_PATH" node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync(process.env.RAW_OUT, "utf8").trim();
+            const envelope = JSON.parse(raw);
+            if (envelope.is_error || envelope.subtype !== "success") {
+              throw new Error(`Claude review failed (${envelope.subtype || "error"}): ${String(envelope.result || raw).slice(0, 500)}`);
+            }
+            let text = String(envelope.result || "").trim();
+            const fence = text.match(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i);
+            if (fence) text = fence[1].trim();
+            JSON.parse(text);
+            fs.writeFileSync(process.env.RESULT_PATH, text, "utf8");
+            const models = Object.keys(envelope.modelUsage || {}).join(",") || "unknown";
+            console.log(`Claude review completed: turns=${envelope.num_turns ?? "?"}, cost=$${envelope.total_cost_usd ?? "?"}, models=${models}`);
+          '
+          echo "result_path=${RESULT_PATH}" >> "$GITHUB_OUTPUT"
 
       - name: Validate and publish one review
         id: publish
@@ -163,11 +197,14 @@ jobs:
           PR_NUMBER: ${{ matrix.pr_number }}
           MAX_REVIEW_ROUNDS: ${{ vars.CODEX_MAX_REVIEW_ROUNDS }}
           MAX_STAGE12_REJECTIONS: ${{ vars.CODEX_MAX_STAGE12_REJECTIONS }}
+          REVIEW_COOLDOWN_MINUTES: ${{ vars.CODEX_REVIEW_COOLDOWN_MINUTES }}
           REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
-          REVIEW_RESULT: ${{ steps.run_codex.outputs.final-message }}
+          REVIEW_RESULT_PATH: ${{ steps.run_claude.outputs.result_path }}
         with:
           script: |
+            const fs = require('node:fs');
             const { publishReview } = require('./.github/scripts/pr-review.cjs');
+            process.env.REVIEW_RESULT = fs.readFileSync(process.env.REVIEW_RESULT_PATH, 'utf8');
             await publishReview({ github, context, core });
 
       # A failed review gets codex-review:error so the sweeps do not retry it in a loop.
