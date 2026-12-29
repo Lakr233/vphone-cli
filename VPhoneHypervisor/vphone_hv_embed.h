@@ -203,6 +203,14 @@ IOSurfaceRef         vphone_hv_session_copy_iosurface(vphone_hv_session_t *s);
  * snapshot saves. */
 typedef void (*vphone_hv_frame_cb)(uint64_t frame_count, uint32_t width, uint32_t height, void *ctx);
 void                 vphone_hv_session_set_frame_callback(vphone_hv_session_t *s, vphone_hv_frame_cb cb, void *ctx);
+
+/* Headless-only (returns false when a CAMetalLayer is attached): the caller
+ * lends a matching-dimension, non-planar BGRA IOSurface whose bytesPerRow meets
+ * Metal's linear texture alignment (minimumLinearTextureAlignmentForPixelFormat:
+ * MTLPixelFormatBGRA8Unorm, typically 64 bytes) for exclusive writing until this
+ * returns. Publish it only on success, after GPU completion. */
+#define VPHONE_RENDER_IOSURFACE_API 1
+bool                 vphone_hv_session_render_iosurface(vphone_hv_session_t *s, IOSurfaceRef dst);
 void                 vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h);
 uint64_t             vphone_hv_session_get_frame_count(vphone_hv_session_t *s);
 void                 vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down);
