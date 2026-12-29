@@ -1268,7 +1268,53 @@ static void test_read_fresh_ram(void) {
     printf("[PASS] test_read_fresh_ram\n");
 }
 
+static void test_write_sparse_ram(void) {
+    const size_t page = 16384;
+    const size_t size = 2 * 1024 * 1024 + 7 * page + 93;
+    uint8_t *src = calloc(1, size);
+    uint8_t *dst = malloc(size);
+    assert(src && dst);
+    for (int kind = 0; kind < 3; ++kind) {
+        if (kind == 1) {
+            src[page] = 1;
+            src[3 * page - 1] = 2;
+            src[size - 1] = 3;
+        }
+        if (kind == 2) {
+            memset(src, 0x92, size);
+            memset(src + 2 * 1024 * 1024, 0, page);
+        }
+        FILE *file = tmpfile();
+        assert(file);
+        int fd = fileno(file);
+        /* SEP state follows an unaligned header, main RAM starts at 0. */
+        uint64_t at = kind == 2 ? 0 : 1656;
+        assert(ftruncate(fd, (off_t)(at + size)) == 0);
+        if (at) assert(pwrite(fd, "prefix", 6, 0) == 6);
+        assert(vphone_snap_write_sparse_ram(fd, at, src, size));
+        assert(lseek(fd, 0, SEEK_END) == (off_t)(at + size));
+        assert(pread(fd, dst, size, (off_t)at) == (ssize_t)size);
+        assert(memcmp(src, dst, size) == 0);
+        if (at) assert(pread(fd, dst, 6, 0) == 6 && !memcmp(dst, "prefix", 6));
+        memset(dst, 0, size);
+        assert(fseeko(file, (off_t)at, SEEK_SET) == 0);
+        assert(vphone_snap_read_fresh_ram(file, dst, size));
+        assert(memcmp(src, dst, size) == 0);
+        fclose(file);
+    }
+    int ro = open("/dev/null", O_RDONLY);
+    assert(ro >= 0);
+    assert(!vphone_snap_write_sparse_ram(ro, 0, src, size));
+    assert(!vphone_snap_write_sparse_ram(ro, 0, NULL, size));
+    assert(!vphone_snap_write_sparse_ram(ro, UINT64_MAX, src, 1));
+    close(ro);
+    free(src);
+    free(dst);
+    printf("[PASS] test_write_sparse_ram\n");
+}
+
 int main(void) {
+    test_write_sparse_ram();
     test_read_fresh_ram();
     test_vsock_restore_port_counter();
     test_write_clone_and_permissions();

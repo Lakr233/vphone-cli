@@ -11,6 +11,31 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static const uint8_t zero_page[16384] = {0};
+
+/* Dump only nonzero pages. Consecutive pages share a bounded write, so
+ * gigabyte-sized guests don't issue a syscall for every 16 KiB page. */
+bool vphone_snap_write_sparse_ram(int fd, uint64_t at, const uint8_t *src, size_t len) {
+    if (fd < 0 || (!src && len) || at > INT64_MAX || len > INT64_MAX - at) return false;
+    size_t start = 0;
+    for (size_t off = 0; off < len; off += sizeof(zero_page)) {
+        size_t page = len - off;
+        if (page > sizeof(zero_page)) page = sizeof(zero_page);
+        bool hole = memcmp(src + off, zero_page, page) == 0;
+        size_t end = off + page;
+        if (!hole && end < len && end - start < 1024 * 1024) continue;
+        size_t stop = hole ? off : end;
+        while (start < stop) {
+            ssize_t n = pwrite(fd, src + start, stop - start, (off_t)(at + start));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            start += (size_t)n;
+        }
+        start = end;
+    }
+    return true;
+}
+
 bool vphone_snap_read_fresh_ram(FILE *file, uint8_t *dst, size_t len) {
     /* A single nonzero byte requires a private page. Keep zero pages untouched
      * so the host can leave their backing storage unallocated. */

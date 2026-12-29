@@ -525,11 +525,13 @@ static int sep_write_snapshot_file(sep_child_t *c, const vphone_hv_vcpu_arch_sna
         if (sfd >= 0) close(sfd);
         free(hdr); return -1;
     }
+    const uint64_t tz0_off = sizeof(*hdr) + gic_sz + SEP_RAM_SIZE;
     bool ok = (fwrite(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
               (fwrite(gic_buf, 1, gic_sz, f) == gic_sz) &&
               (fwrite(c->ram, 1, SEP_RAM_SIZE, f) == SEP_RAM_SIZE) &&
-              (fwrite(c->tz0, 1, SEP_TZ0_SIZE, f) == SEP_TZ0_SIZE) &&
               (fflush(f) == 0) &&
+              (ftruncate(sfd, (off_t)(tz0_off + SEP_TZ0_SIZE)) == 0) &&
+              vphone_snap_write_sparse_ram(sfd, tz0_off, c->tz0, SEP_TZ0_SIZE) &&
               (fsync(fileno(f)) == 0);
     if (fclose(f) != 0) ok = false;
     if (!ok) (void)unlink(sep_path);
