@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 extern char **environ;
+pid_t vphone_sep_int_parent_pid;
 
 uint8_t *vphone_sep_int_read_bin(const char *path, size_t *out_len) {
     FILE *f = fopen(path, "rb");
