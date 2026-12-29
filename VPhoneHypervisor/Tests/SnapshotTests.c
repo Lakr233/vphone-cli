@@ -1307,6 +1307,37 @@ static void test_write_sparse_ram(void) {
         assert(memcmp(src, dst, size) == 0);
         fclose(file);
     }
+    /* Real-TZ0-shaped test: 64 MiB at unaligned header offset with non-zero
+     * pages near both ends and zeros in between. F_PUNCHHOLE must keep the
+     * interior hole unallocated on APFS even after fsync(). */
+    {
+        const size_t tz0_sz = 64ULL * 1024 * 1024;
+        const uint64_t tz0_at = 1387496ULL;
+        uint8_t *tz0 = calloc(1, tz0_sz);
+        assert(tz0);
+        memset(tz0, 0x5A, 64 * 1024);
+        memset(tz0 + 32ULL * 1024 * 1024, 0xA5, 64 * 1024);
+        tz0[tz0_sz - 1] = 0x3C;
+        FILE *f = tmpfile();
+        assert(f);
+        int fd = fileno(f);
+        assert(pwrite(fd, "prefix", 6, 0) == 6);
+        assert(ftruncate(fd, (off_t)(tz0_at + tz0_sz)) == 0);
+        assert(vphone_snap_write_sparse_ram(fd, tz0_at, tz0, tz0_sz));
+        struct stat st;
+        assert(fsync(fd) == 0 && fstat(fd, &st) == 0);
+        assert(st.st_size == (off_t)(tz0_at + tz0_sz));
+        assert((uint64_t)st.st_blocks * 512 < tz0_sz / 4);
+        uint8_t check[64 * 1024];
+        assert(pread(fd, check, sizeof(check), (off_t)tz0_at) == (ssize_t)sizeof(check));
+        assert(memcmp(check, tz0, sizeof(check)) == 0);
+        assert(pread(fd, check, sizeof(check), (off_t)(tz0_at + 32ULL * 1024 * 1024)) == (ssize_t)sizeof(check));
+        assert(memcmp(check, tz0 + 32ULL * 1024 * 1024, sizeof(check)) == 0);
+        uint8_t tail = 0;
+        assert(pread(fd, &tail, 1, (off_t)(tz0_at + tz0_sz - 1)) == 1 && tail == 0x3C);
+        fclose(f);
+        free(tz0);
+    }
     int ro = open("/dev/null", O_RDONLY);
     assert(ro >= 0);
     assert(!vphone_snap_write_sparse_ram(ro, 0, src, size));

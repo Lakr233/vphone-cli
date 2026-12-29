@@ -13,27 +13,64 @@
 
 static const uint8_t zero_page[16384] = {0};
 
+static void snap_punch_hole(int fd, uint64_t from, uint64_t to, uint64_t blk) {
+    if (blk == 0 || to <= from) return;
+    uint64_t aligned_from = (from + blk - 1ULL) & ~(blk - 1ULL);
+    uint64_t aligned_to = to & ~(blk - 1ULL);
+    if (aligned_to <= aligned_from) return;
+    fpunchhole_t hole = {
+        .fp_offset = (off_t)aligned_from,
+        .fp_length = (off_t)(aligned_to - aligned_from),
+    };
+    (void)fcntl(fd, F_PUNCHHOLE, &hole);
+}
+
 /* Dump only nonzero 16 KiB pages. Consecutive non-zero pages share a
  * bounded write (up to 1 MiB) so multi-megabyte snapshot regions such as
- * the 64 MiB SEP TZ0 region do not issue a syscall for every page. */
+ * the 64 MiB SEP TZ0 region do not issue a syscall for every page.
+ * Explicitly punch skipped zero runs with F_PUNCHHOLE (rounded inward to
+ * filesystem block boundaries) so APFS keeps interior holes unallocated. */
 bool vphone_snap_write_sparse_ram(int fd, uint64_t at, const uint8_t *src, size_t len) {
     if (fd < 0 || (!src && len) || at > INT64_MAX || len > INT64_MAX - at) return false;
+    struct stat st;
+    uint64_t blk = 4096ULL;
+    if (fstat(fd, &st) == 0 && st.st_blksize > 0 && (st.st_blksize & (st.st_blksize - 1)) == 0)
+        blk = (uint64_t)st.st_blksize;
     size_t start = 0;
+    size_t hole_start = 0;
+    bool in_hole = false;
     for (size_t off = 0; off < len; off += sizeof(zero_page)) {
         size_t page = len - off;
         if (page > sizeof(zero_page)) page = sizeof(zero_page);
         bool hole = memcmp(src + off, zero_page, page) == 0;
         size_t end = off + page;
-        if (!hole && end < len && end - start < 1024 * 1024) continue;
-        size_t stop = hole ? off : end;
-        while (start < stop) {
-            ssize_t n = pwrite(fd, src + start, stop - start, (off_t)(at + start));
+        if (hole) {
+            if (!in_hole) {
+                while (start < off) {
+                    ssize_t n = pwrite(fd, src + start, off - start, (off_t)(at + start));
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) return false;
+                    start += (size_t)n;
+                }
+                hole_start = off;
+                in_hole = true;
+            }
+            start = end;
+            continue;
+        }
+        if (in_hole) {
+            snap_punch_hole(fd, at + hole_start, at + off, blk);
+            in_hole = false;
+        }
+        if (end < len && end - start < 1024 * 1024) continue;
+        while (start < end) {
+            ssize_t n = pwrite(fd, src + start, end - start, (off_t)(at + start));
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) return false;
             start += (size_t)n;
         }
-        start = end;
     }
+    if (in_hole) snap_punch_hole(fd, at + hole_start, at + len, blk);
     return true;
 }
 
