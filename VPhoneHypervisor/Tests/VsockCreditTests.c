@@ -13,6 +13,14 @@ static ssize_t step_write(int fd, const void *buf, size_t n);
 #undef poll
 
 void vphone_hv_qos_apply_role(vphone_hv_qos_role_t role) { (void)role; }
+bool vphone_hv_qos_tracks_vphoned(void) { return false; }
+void vphone_hv_qos_register_preview(int wake_fd) { (void)wake_fd; }
+uint64_t vphone_hv_qos_note_request(uint32_t guest_port) { (void)guest_port; return 0; }
+int vphone_hv_qos_poll_timeout(int timeout_ms, uint64_t reply_deadline, bool stopping) {
+    (void)reply_deadline;
+    (void)stopping;
+    return timeout_ms;
+}
 bool vphone_hv_g_snap_restoring = false;
 static int (*custom_step_poll)(struct pollfd *fds, nfds_t count, int timeout);
 
@@ -114,6 +122,16 @@ static void send_tx(uint16_t op, uint32_t bytes) {
     pending_irq_t irqs[2];
     uint32_t nirq = 0;
     vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 2, NULL, NULL, 0U);
+}
+
+static void check_pending_reply(void) {
+    vsock_conn_t *c = setup_conn(0);
+    c->reply_deadline = 123;
+    send_tx(VSOCK_OP_CRED_UPD, 0);
+    assert(c->reply_deadline == 123);
+    send_tx(VSOCK_OP_RW, 1);
+    assert(!c->reply_deadline);
+    teardown_conn(c);
 }
 
 static void check_credit(bool buffered, uint16_t op, uint32_t bytes, uint32_t initial) {
@@ -508,6 +526,7 @@ static void check_accept_rx_vq_race_guard(void) {
 }
 
 int main(void) {
+    check_pending_reply();
     check_restore_listener_deferral();
     check_accept_rx_vq_race_guard();
     check_credit(true, VSOCK_OP_RW, VSOCK_BUF_ALLOC, 0);

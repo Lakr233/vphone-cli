@@ -174,7 +174,14 @@ Write-behind, the memory and file caches, read-ahead and boot-set prefetch can e
 
 ### S / P / E Core-Tier QoS Scheduling & Benchmarking (`vphone-bench` & `vphone-cli vm benchmark`)
 
-`vphone-hv` automatically detects the host Apple Silicon core topology (`Super` `S`, `Performance` `P`, `Efficiency` `E` via `hw.nperflevels` / `hw.perflevel*.name`), clears any inherited `PRIO_DARWIN_BG` daemon clamp, schedules primary AP vCPUs on `S`/`P` cores (`QOS_CLASS_USER_INTERACTIVE`), fast VirtIO I/O workers on `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`, with a 20 µs post-I/O VirtIO-blk poll), spillover AP vCPUs on `QOS_CLASS_USER_INITIATED`, and steers auxiliary/polling threads (SEP, watchdog, stdin, GDB) to `E` cores (`QOS_CLASS_UTILITY`). On macOS 27+, it also enables topology-aware native `hv_vcpu_invalidate_tlb` (all TLBIs on single-die `<=20`-core hosts; broadcast `IS` ops only on dual-die UltraFusion `>20`-core hosts). Override QoS via `VPHONE_HV_VCPU_QOS=auto|user_interactive|user_initiated|default|utility|background|off`.
+`vphone-hv` automatically detects the host Apple Silicon core topology (`Super` `S`, `Performance` `P`, `Efficiency` `E` via `hw.nperflevels` / `hw.perflevel*.name`), clears any inherited `PRIO_DARWIN_BG` daemon clamp, schedules primary AP vCPUs on `S`/`P` cores (`QOS_CLASS_USER_INTERACTIVE`), fast VirtIO I/O workers on `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`, with a 20 µs post-I/O VirtIO-blk poll), spillover AP vCPUs on `QOS_CLASS_USER_INITIATED`, and steers auxiliary/polling threads (SEP, watchdog, stdin, GDB) to `E` cores (`QOS_CLASS_UTILITY`). On macOS 27+, it also enables topology-aware native `hv_vcpu_invalidate_tlb` (all TLBIs on single-die `<=20`-core hosts; broadcast `IS` ops only on dual-die UltraFusion `>20`-core hosts). Override QoS via `VPHONE_HV_VCPU_QOS=auto|user_interactive|user_initiated|default|utility|background|vphoned|off`.
+
+When `VPHONE_HV_VCPU_QOS=vphoned` is set, AP vCPUs stay at `QOS_CLASS_DEFAULT` while idle and are temporarily boosted to `QOS_CLASS_USER_INTERACTIVE` for `380 ms` (extended up to `5.8 s` until the first `VSOCK_OP_RW` reply byte) on guest port `1339` (`vphoned`) requests, using the vsock worker's existing `poll()` loop with no extra timer thread. Optional settings (invalid or out-of-range values are silently ignored):
+
+| Variable | Range | Default | Description |
+| --- | --- | --- | --- |
+| `VPHONE_HV_VPHONED_PREVIEW_MS` | `1–5000` | off | Renew interactive boost on active frame export (`copy_iosurface` / `render_iosurface`) or visible window presentation |
+| `VPHONE_HV_VPHONED_IDLE_CPU_PERCENT` | `6–50` | off | Soft idle CPU budget for warm-restored 1-vCPU guests actively rendering unwatched frames (requires `VPHONE_HV_VCPU_QOS=vphoned` and a valid `VPHONE_HV_VPHONED_PREVIEW_MS`; static displays whose frame count does not advance are left unpaced, and pacing wakes immediately on `:1339` requests or preview frames) |
 
 ```sh
 make test-qos
