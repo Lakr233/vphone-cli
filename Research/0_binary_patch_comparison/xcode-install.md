@@ -2,6 +2,44 @@
 
 # Installing from Xcode
 
+## Direct-boot production and security state (2026-12-29)
+
+Direct boot must also publish four four-byte `/chosen` properties:
+`certificate-production-status`, `certificate-security-mode`,
+`effective-production-status-ap` and `effective-security-mode-ap`.
+All are `1` for the production/secure platform identity supplied by
+`vphone_hv_populate_platform_cfg`. The previous handoff omitted them, and
+the guest's image mounter reported all four states as false. Clients requesting
+production/secure personalized DDI tickets then failed Image4 validation with
+error 13 even though the board, chip, security domain and image matched.
+
+This restores iBoot's publication of the platform identity. In the original
+cloudOS 26.4 (23E5207q) `iBoot-13822.100.791.502.1`, the LLB and iBEC payloads
+are identical (SHA-256
+`7ce891d78cd707654b32608ddc60b8a210fe0515d9b5c1b0fd1e0e116290cc44`).
+Capstone string cross-references reveal these file-offset call paths:
+
+- Certificate production: `0xb038 -> 0x70b7c -> 0x1c4ac`.
+- Effective production: `0xb0bc -> 0x70b78 -> 0x1c490`.
+- Both security properties: `0xb078` / `0xb0fc -> 0x71440`.
+
+The production getters read MMIO `0x400008`. The security getter combines
+that value with `0x40000c`: the encoded boolean is their logical OR.
+The host supplies `1` at both addresses. All four publication sites call
+`0xd004`, which extracts the boolean bit and stores a 32-bit value.
+These offsets document this binary's reveal procedure; the host change does
+not match or patch instructions, and introduces no firmware patch or preset.
+
+Before the host fix, a same-boot trial on iOS 26.6.2 / cloudOS 26.4 using
+the same 16E5121h DDI failed with true ticket states, succeeded with false
+states matching the guest, and failed again with true states. This establishes
+the ticket mismatch, not a cold-boot test of the new host handoff.
+The updated hypervisor builds with warnings treated as errors. Cold-boot
+validation of this change, fresh-ticket mounting with unmodified clients,
+CoreDevice, debugging and iOS 27 regression remain pending. Cached ticket reuse
+does not count as a fresh-ticket test. These are global identity properties:
+XNU also consults effective production state when enabling CoreSight registers.
+
 ## Direct-boot DDI identity (2026-12-24)
 
 The host now supplies the missing

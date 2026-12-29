@@ -2166,6 +2166,8 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     // Without these, libimage4 uses the AP root or cannot evaluate CEPO.
     uint32_t ddi_secure_boot = 1U;
     uint32_t chip_epoch = 1U;
+    // Match iBoot's handoff for populate_platform_cfg's production/secure identity.
+    uint32_t production_status = 1U, security_mode = 1U;
     uint8_t rseed[256], cl4[192];
     arc4random_buf(rseed, sizeof(rseed));
     arc4random_buf(cl4, sizeof(cl4));
@@ -2178,6 +2180,10 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         {"security-domain",&security_domain,sizeof(security_domain)},
         {"use-ddi-secure-boot",&ddi_secure_boot,sizeof(ddi_secure_boot)},
         {"chip-epoch",&chip_epoch,sizeof(chip_epoch)},
+        {"certificate-production-status",&production_status,sizeof(production_status)},
+        {"certificate-security-mode",&security_mode,sizeof(security_mode)},
+        {"effective-production-status-ap",&production_status,sizeof(production_status)},
+        {"effective-security-mode-ap",&security_mode,sizeof(security_mode)},
         {"chip-id",&cid,4},{"board-id",&bid,4},{"unique-chip-id",&ecid,8},{"sepfw-load-at-boot",&sflag,4},{"protected-data-access",&sflag,4},{"random-seed",rseed,rseed_len},{"cl4-entropy",cl4,cl4_len}};
     for (size_t i = 0; i < sizeof(cp)/sizeof(cp[0]); i++) vphone_dt_set_prop(chosen, cp[i].k, cp[i].v, cp[i].s);
     (void)memset_s(rseed, sizeof(rseed), 0, sizeof(rseed));
