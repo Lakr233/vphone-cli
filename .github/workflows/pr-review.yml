@@ -5,21 +5,24 @@
 # The rules it reviews by are .github/prompts/auto-code-review.md; .github/scripts/pr-review.cjs
 # finds the pull requests, checks the model's answer and publishes it.
 #
-# A pull request is reviewed again when its commits, title, description or target branch
-# change, except: an already-passed pull request is only re-reviewed when its target branch or
-# normalized diff actually changes; an unchanged diff with unchanged title/description is
-# skipped; follow-up rounds from the second follow-up onward wait for a cooldown; and automatic
-# follow-ups pause with auto-code-review:limit after repeated non-passing rounds or consecutive
-# requirement/approach rejections. Drafts, bots' pull requests and those labelled bot-skip are
-# left alone. After auto-code-review:error nothing retries by itself (take the label off or run
-# this workflow by hand with the number); after auto-code-review:limit run this workflow by hand
-# with the number to trigger another review.
+# A pull request is reviewed automatically on its initial open and whenever its target branch
+# or normalized code diff actually changes (commits that only rebase, merge main, or amend
+# commit messages with an identical diff are skipped). Editing the title or description without
+# new commits does not trigger an automatic re-review (run this workflow by hand with
+# `pr_number` to re-review description-only updates). Follow-up rounds from the second follow-up
+# onward wait for a cooldown, and automatic follow-ups pause with auto-code-review:limit after
+# repeated non-passing rounds or consecutive requirement/approach rejections. Drafts, bots' pull
+# requests, same-repo release/* branches, and PRs labelled bot-skip are left alone. After
+# auto-code-review:error nothing retries by itself (take the label off or run this workflow by
+# hand with the number); after auto-code-review:limit run this workflow by hand with the number
+# to trigger another review.
 #
 # pull_request_target is intentionally avoided so sweeps run the default branch's code with
 # secrets without ever checking out or executing a pull request's code: PR commits are only
-# fetched and read. A pull request's `build` workflow run starts a sweep as soon as requested
-# (the review need not wait for the build); the hourly sweep covers PRs without a `build` run
-# (docs/website/fork PRs awaiting approval, description edits, or PRs deferred by cap/cooldown).
+# fetched and read. A pull request's `build` workflow run inspects only the triggering PR as
+# soon as requested (avoiding cross-PR sweeps and duplicate runners); the 4-hourly fallback
+# sweep covers PRs without a `build` run (docs/website/fork PRs awaiting approval, or PRs
+# deferred by cap/cooldown).
 #
 # Needs secret ANTHROPIC_API_KEY (and optional ANTHROPIC_BASE_URL when using a custom endpoint).
 # Optional variables: ANTHROPIC_MODEL (default: opus; also read from secret of that name),
@@ -34,7 +37,7 @@ on:
     workflows: [build]
     types: [requested]
   schedule:
-    - cron: '23 * * * *'
+    - cron: '23 */4 * * *'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -46,20 +49,29 @@ permissions: {}
 
 jobs:
   discover:
-    # `build` also runs on pushes and manual runs; only a pull request's run brings something to review.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    # `build` also runs on pushes, manual runs, and same-repo release/* version bumps.
+    if: >-
+      github.event_name != 'workflow_run'
+      || (github.event.workflow_run.event == 'pull_request'
+          && !(github.event.workflow_run.head_repository.full_name == github.repository
+               && startsWith(github.event.workflow_run.head_branch, 'release/')))
     runs-on: ubuntu-latest
     concurrency:
       group: >-
         pr-review-discover-${{ inputs.pr_number
-        || (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'pull_request' && github.run_id)
+        || (github.event_name == 'workflow_run'
+            && github.event.workflow_run.event == 'pull_request'
+            && format('{0}-{1}', github.event.workflow_run.head_repository.id || 'repo', github.event.workflow_run.head_branch || github.run_id))
+        || (github.event_name == 'workflow_run' && github.run_id)
         || 'sweep' }}
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       prs: ${{ steps.discover.outputs.prs }}
+      targets: ${{ steps.discover.outputs.targets }}
     steps:
       # Always the default branch's rules, whatever branch the pull request targets.
       - name: Checkout review policy
@@ -83,18 +95,19 @@ jobs:
             await discoverReviews({ github, context, core });
 
   pr-review:
+    name: pr-review (${{ matrix.target.number }} @ ${{ matrix.target.head_sha }})
     needs: discover
-    if: needs.discover.outputs.prs != '' && needs.discover.outputs.prs != '[]'
+    if: needs.discover.outputs.targets != '' && needs.discover.outputs.targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        pr_number: ${{ fromJson(needs.discover.outputs.prs) }}
+        target: ${{ fromJson(needs.discover.outputs.targets) }}
     concurrency:
-      group: pr-review-${{ matrix.pr_number }}
-      cancel-in-progress: false
+      group: pr-review-${{ matrix.target.number }}
+      cancel-in-progress: ${{ github.event_name == 'workflow_run' || inputs.pr_number != '' }}
     permissions:
       contents: read
       issues: read
@@ -116,7 +129,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
-          PR_NUMBER: ${{ matrix.pr_number }}
+          PR_NUMBER: ${{ matrix.target.number }}
           MAX_REVIEW_ROUNDS: ${{ vars.REVIEW_MAX_REVIEW_ROUNDS }}
           MAX_STAGE12_REJECTIONS: ${{ vars.REVIEW_MAX_STAGE12_REJECTIONS }}
           REVIEW_COOLDOWN_MINUTES: ${{ vars.REVIEW_COOLDOWN_MINUTES }}
@@ -194,7 +207,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           REVIEW_BOT_LOGINS: ${{ vars.REVIEW_BOT_LOGINS }}
-          PR_NUMBER: ${{ matrix.pr_number }}
+          PR_NUMBER: ${{ matrix.target.number }}
           MAX_REVIEW_ROUNDS: ${{ vars.REVIEW_MAX_REVIEW_ROUNDS }}
           MAX_STAGE12_REJECTIONS: ${{ vars.REVIEW_MAX_STAGE12_REJECTIONS }}
           REVIEW_COOLDOWN_MINUTES: ${{ vars.REVIEW_COOLDOWN_MINUTES }}
@@ -212,7 +225,7 @@ jobs:
         if: failure() && steps.prepare.outputs.should_review == 'true'
         uses: actions/github-script@v7
         env:
-          PR_NUMBER: ${{ matrix.pr_number }}
+          PR_NUMBER: ${{ matrix.target.number }}
           REVIEW_CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}
         with:
           script: |
