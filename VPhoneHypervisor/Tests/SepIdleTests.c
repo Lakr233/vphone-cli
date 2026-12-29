@@ -64,9 +64,46 @@ static void *ram(size_t n) {
     return p;
 }
 
+static unsigned attempts;
+static hv_return_t transient(hv_vm_config_t cfg) {
+    assert(cfg == NULL);
+    return ++attempts < 3 ? HV_NO_RESOURCES : HV_SUCCESS;
+}
+static hv_return_t rejected(hv_vm_config_t cfg) {
+    assert(cfg == NULL);
+    ++attempts;
+    return HV_DENIED;
+}
+static hv_return_t busy(hv_vm_config_t cfg) {
+    assert(cfg == NULL);
+    ++attempts;
+    return HV_NO_RESOURCES;
+}
+
+static void check_startup(void) {
+    assert(vphone_hv_create_initial_vm(transient, false) == HV_NO_RESOURCES);
+    assert(attempts == 1);
+    attempts = 0;
+    HV_OK(vphone_hv_create_initial_vm(transient, true));
+    assert(attempts == 3);
+    attempts = 0;
+    assert(vphone_hv_create_initial_vm(rejected, true) == HV_DENIED);
+    assert(attempts == 1);
+    attempts = 0;
+    assert(vphone_hv_create_initial_vm(busy, true) == HV_NO_RESOURCES);
+    assert(attempts > 1);
+
+    sep_shm_t shm = {0};
+    sep_child_t child = {.shm = &shm, .snap_load_mode = true};
+    sep_fail_start(&child, EAGAIN);
+    assert(atomic_load(&shm.started) && atomic_load(&shm.start_rc) == EAGAIN);
+    assert(atomic_load(&shm.snap_done) && atomic_load(&shm.snap_rc) == -1);
+}
+
 int main(int argc, char **argv) {
     bool stop = argc == 2 && !strcmp(argv[1], "--stop");
     alarm(30);
+    if (argc == 1) check_startup();
     sep_child_t *c = calloc(1, sizeof(*c));
     assert(c);
     sep_shm_t shm = {0};
@@ -175,6 +212,30 @@ int main(int argc, char **argv) {
         return 0;
     }
     atomic_store(&shm.in_tz0, 1);
+    int active = sep_idle_poll_ms(c, 0, 0);
+    assert(active == 1);
+    const int expected_backoff[] = {1, 1, 4, 1, 16, 1, 64, 1, 160, 1, 160, 1};
+    c->idle_probes = 0;
+    for (uint32_t k = 0; k < sizeof(expected_backoff) / sizeof(expected_backoff[0]); k++) {
+        assert(sep_idle_poll_ms(c, 0, 0) == expected_backoff[k]);
+        sep_idle_note_probe(c);
+    }
+    assert(sep_idle_poll_ms(c, 'K', 0) == active);
+    assert(sep_idle_poll_ms(c, 'R', 0) == active);
+    c->idle_probes = 0;
+    c->parked = true;
+    c->park_timer_at = 5000000000ULL;
+    assert(sep_idle_poll_ms(c, 0, 0) > active);
+    assert(sep_idle_poll_ms(c, 'K', 0) == active);
+    assert(sep_idle_poll_ms(c, 'R', 0) == active);
+    assert(sep_idle_poll_ms(c, 0, c->park_timer_at + 1) == active);
+    assert(sep_idle_poll_ms(c, 0, c->park_timer_at - 5000000ULL) == active + 5);
+    c->park_timer_at = 0;
+    assert(sep_idle_poll_ms(c, 0, 1) <= 2 * active);
+    c->paused = true;
+    assert(sep_idle_poll_ms(c, 0, 1) > active);
+    c->paused = false;
+    c->parked = false;
     c->shm = &shm;
     pthread_mutex_init(&c->spi_lock, NULL);
     pthread_mutex_init(&c->wake_lock, NULL);
@@ -211,8 +272,10 @@ int main(int argc, char **argv) {
     pthread_mutex_lock(&c->wake_lock);
     assert(sep_can_wait(c, 0));
     shm_lock(&shm);
+    assert(!sep_can_wait(c, 0));
     assert(!shm_try_lock(&shm)); /* the owner still holds it */
     shm_unlock(&shm);
+    assert(sep_can_wait(c, 0));
     assert(!sep_can_wait(c, 1));
     atomic_store(&shm.paused_req, 1);
     assert(!sep_can_wait(c, 0));
@@ -224,7 +287,8 @@ int main(int argc, char **argv) {
     assert(lo == 10 && hi == 11);
 
     char snap_dir[] = "/tmp/vphone-sep-idle-snap-XXXXXX";
-    assert(mkdtemp(snap_dir) != NULL);
+    /* The stop worker exits in sep_try_park without a snapshot or teardown. */
+    if (!stop) assert(mkdtemp(snap_dir) != NULL);
     for (unsigned i = 0; i < 32; i++) {
         HV_OK(hv_vcpu_set_reg(v, HV_REG_X5, 0x100 + i));
         c->ap_ram[i] = (uint8_t)i;

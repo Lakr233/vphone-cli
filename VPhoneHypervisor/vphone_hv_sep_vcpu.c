@@ -2,6 +2,7 @@
 #include "vphone_hv_embed.h"
 #include "vphone_hv_sep_internal.h"
 #include "vphone_hv_snap.h"
+#include "vphone_hv_vm.h"
 #include <os/object.h>
 
 #include <errno.h>
@@ -55,7 +56,9 @@ typedef struct {
     mmio_pg_t pages[MAX_MMIO_PAGES];
     sysreg_t sregs[MAX_SYSREG_SLOTS];
     bool snap_load_mode;
-    bool parked; /* spi_lock: the HVF address space is temporarily released. */
+    bool parked; /* Written under wake_lock and spi_lock. Read under either lock. */
+    uint64_t park_timer_at; /* wake_lock, host nanoseconds. */
+    uint32_t idle_probes; /* wake_lock: consecutive active probes without parking. */
     bool allow_park; /* Immutable after vCPU thread start. */
     bool checking_idle; /* wake_lock: this cancel was requested by the idle timer. */
     bool reported_park;
@@ -450,7 +453,8 @@ static int sep_wait_relative(sep_child_t *c, uint64_t ns) {
 static bool sep_create_domain(sep_child_t *c, bool waking) {
     hv_return_t status;
     do {
-        status = hv_vm_create(NULL);
+        status = waking ? hv_vm_create(NULL) :
+                          vphone_hv_create_initial_vm(hv_vm_create, vphone_hv_sep_park_enabled());
         if (status == HV_SUCCESS) break;
         if (!waking || status != HV_NO_RESOURCES) {
             fprintf(stderr, "[SEP] hv_vm_create failed: 0x%x\n", (unsigned)status);
@@ -459,7 +463,11 @@ static bool sep_create_domain(sep_child_t *c, bool waking) {
         /* Other VMs may be starting. Keep the saved state and pending
          * interrupt until an address space is available. */
         if (c->quit || atomic_load_explicit(&c->shm->stop, memory_order_acquire)) _exit(0);
-        (void)sep_wait_relative(c, 5000000ULL);
+        /* We are waking, even though no vCPU can be published yet. Do not
+         * let the command thread go back to its parked interval during a
+         * retry. It must probe promptly after we get a slot again. */
+        c->park_timer_at = 0;
+        (void)sep_wait_relative(c, 2000000ULL);
     } while (true);
     hv_gic_config_t gcfg = hv_gic_config_create();
     if (!gcfg) goto fail;
@@ -604,7 +612,9 @@ static bool sep_can_wait(sep_child_t *c, uint64_t generation) {
         atomic_load_explicit(&c->shm->paused_req, memory_order_acquire) ||
         atomic_load_explicit(&c->kick_gen, memory_order_relaxed) != generation)
         return false;
-    shm_lock(c->shm);
+    /* A contended mailbox is not idle. Never wait for the AP while
+     * holding wake_lock during this optional scheduling decision. */
+    if (!shm_try_lock(c->shm)) return false;
     bool empty = c->shm->mbox[1].count == 0;
     shm_unlock(c->shm);
     return empty;
@@ -632,9 +642,9 @@ static void sep_try_park(sep_child_t *c, hv_vcpu_t *v, hv_vcpu_exit_t **ex,
     if (!c->allow_park || !sep_can_wait(c, generation) || !sep_after_wfi(c, *v, pc)) return;
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     uint64_t ns = sep_compute_wfi_ns(*v, vtimer_off, 0, 60000000000ULL);
-    if (ns < 200000000ULL) return;
+    if (ns < 35000000ULL) return;
     /* Leave time to restore the CPU and GIC before a timer interrupt. */
-    uint64_t deadline = now + ns - 50000000ULL;
+    uint64_t deadline = now + ns - 12000000ULL;
     pthread_mutex_lock(&c->spi_lock);
     if (sep_vcpu_has_pending_irq(c, *v) || !sep_can_wait(c, generation)) {
         pthread_mutex_unlock(&c->spi_lock);
@@ -656,6 +666,8 @@ static void sep_try_park(sep_child_t *c, hv_vcpu_t *v, hv_vcpu_exit_t **ex,
     /* Serialize SPI updates with domain teardown. The worker's command
      * thread acquires wake_lock before referencing the vCPU, so it cannot
      * cancel the old ID between destroy and publishing the replacement. */
+    c->park_timer_at = now + ns;
+    c->idle_probes = 0;
     c->parked = true;
     c->vcpu_ok = false;
     pthread_mutex_unlock(&c->spi_lock);
@@ -668,7 +680,7 @@ static void sep_try_park(sep_child_t *c, hv_vcpu_t *v, hv_vcpu_exit_t **ex,
         if (deadline <= now) break;
         uint64_t remain = deadline - now;
         /* K/H/Q signal immediately. Recheck shared state as a fallback. */
-        const uint64_t quantum = 50000000ULL;
+        const uint64_t quantum = 300000000ULL;
         if (sep_wait_relative(c, remain < quantum ? remain : quantum) != ETIMEDOUT) break;
     }
     /* Service pause ('H') and snapshot save ('D') directly from the captured
@@ -721,16 +733,24 @@ static void sep_try_park(sep_child_t *c, hv_vcpu_t *v, hv_vcpu_exit_t **ex,
     pthread_mutex_unlock(&c->spi_lock);
 }
 
+static void sep_fail_start(sep_child_t *c, int rc) {
+    atomic_store(&c->shm->start_rc, rc);
+    atomic_store(&c->shm->started, 1);
+    if (c->snap_load_mode) {
+        atomic_store_explicit(&c->shm->snap_rc, -1, memory_order_release);
+        atomic_store_explicit(&c->shm->snap_done, 1, memory_order_release);
+    }
+}
+
 static void *sep_vcpu_thread(void *arg) {
     vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     sep_child_t *c = (sep_child_t *)arg;
     hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
     hv_vcpu_config_t cfg = hv_vcpu_config_create();
     hv_return_t r = hv_vcpu_create(&v, &ex, cfg);
-    os_release(cfg);
+    if (cfg) os_release(cfg);
     if (r != HV_SUCCESS) {
-        atomic_store(&c->shm->start_rc, (int)r);
-        atomic_store(&c->shm->started, 1);
+        sep_fail_start(c, (int)r);
         return NULL;
     }
     uint64_t boot_cntvct = c->shm->boot_cntvct ? c->shm->boot_cntvct : mach_absolute_time();
@@ -739,7 +759,12 @@ static void *sep_vcpu_thread(void *arg) {
     hv_ipa_t rb = 0; (void)hv_gic_get_redistributor_base(v, &rb);
     uint64_t vtimer_off = 0ULL;
     if (c->snap_load_mode) {
+        /* Restore blocks the AP. A parking worker also holds a shared HVF
+         * slot until it handles the mailbox and reaches WFI. At utility QoS
+         * it can wait behind the very guests that need it to free a slot. */
+        vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
         int lrc = sep_do_load_snapshot(c, v);
+        if (!c->allow_park) vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
         atomic_store(&c->shm->snap_rc, lrc);
         atomic_store(&c->shm->snap_done, 1);
         if (lrc != 0) {
@@ -780,7 +805,9 @@ static void *sep_vcpu_thread(void *arg) {
                    (c->paused || atomic_load_explicit(&c->shm->paused_req, memory_order_acquire))) {
                 if (atomic_exchange_explicit(&c->shm->snap_save_req, 0, memory_order_acq_rel) != 0) {
                     pthread_mutex_unlock(&c->wake_lock);
+                    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
                     int src_rc = sep_do_save_snapshot(c, v);
+                    if (!c->allow_park) vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
                     atomic_store_explicit(&c->shm->snap_rc, src_rc, memory_order_release);
                     atomic_store_explicit(&c->shm->snap_done, 1, memory_order_release);
                     pthread_mutex_lock(&c->wake_lock);
@@ -1011,6 +1038,31 @@ static void child_start_vcpu(sep_child_t *c) {
     while (!atomic_load(&c->shm->started) && !atomic_load(&c->shm->stop)) usleep(1000);
 }
 
+/* Run active probes in 1 ms pairs so consecutive WFI detection stays fast.
+ * When active probes do not lead to parking (busy SEP or timer < 35 ms),
+ * back off exponentially between pairs (4 -> 16 -> 64 -> 160 ms cap).
+ * Once parked, wake on pipe traffic or just after the guest timer. */
+static int sep_idle_poll_ms(const sep_child_t *c, char previous, uint64_t now) {
+    const int probe_ms = 1;
+    if (c->paused) return 250;
+    if (previous == 'K' || previous == 'R') return probe_ms;
+    if (!c->parked) {
+        if (c->idle_probes < 2U || (c->idle_probes & 1U)) return probe_ms;
+        uint32_t pair = (c->idle_probes / 2U) - 1U;
+        int backoff = pair >= 3U ? 160 : (4 << (pair * 2U));
+        return backoff > 160 ? 160 : backoff;
+    }
+    if (!c->park_timer_at) return 2;
+    if (c->park_timer_at <= now) return probe_ms;
+    uint64_t until = (c->park_timer_at - now) / 1000000ULL;
+    return until >= 250 ? 250 : (int)until + probe_ms;
+}
+
+static void sep_idle_note_probe(sep_child_t *c) {
+    /* Alternate 8 <-> 9 at the 160 ms cap so active probes stay paired (160, 1). */
+    c->idle_probes = c->idle_probes < 9U ? c->idle_probes + 1U : 8U;
+}
+
 static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, uint64_t ap_size,
                            const char *opensep_path, const char *sepfw_path, const char *storage_path,
                            int cmd_rd, int evt_wr) {
@@ -1038,14 +1090,18 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     for (;;) {
         if (c.allow_park) {
             struct pollfd p = {.fd = cmd_rd, .events = POLLIN};
-            /* Only probe after a quiet interval on the command pipe. */
-            int rc = poll(&p, 1, 160);
+            pthread_mutex_lock(&c.wake_lock);
+            int quiet_ms = sep_idle_poll_ms(&c, cmd, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+            pthread_mutex_unlock(&c.wake_lock);
+            int rc = poll(&p, 1, quiet_ms);
             if (rc < 0 && errno == EINTR) continue;
             if (rc < 0) break;
             if (rc == 0) {
+                cmd = 0;
                 pthread_mutex_lock(&c.wake_lock);
                 if (c.vcpu_ok && !c.paused && !atomic_load(&c.shm->paused_req)) {
                     c.checking_idle = hv_vcpus_exit(&c.vcpu, 1) == HV_SUCCESS;
+                    if (c.checking_idle) sep_idle_note_probe(&c);
                 }
                 pthread_mutex_unlock(&c.wake_lock);
                 continue;
@@ -1090,6 +1146,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
         } else if (cmd == 'K') {
             child_sync_spi(&c);
             pthread_mutex_lock(&c.wake_lock);
+            c.idle_probes = 0;
             atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
             pthread_cond_broadcast(&c.rx_sep_cv);
             if (c.vcpu_ok) hv_vcpus_exit(&c.vcpu, 1);
@@ -1105,6 +1162,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
             pthread_mutex_unlock(&c.wake_lock);
         } else if (cmd == 'R') {
             pthread_mutex_lock(&c.wake_lock);
+            c.idle_probes = 0;
             c.paused = false;
             atomic_store_explicit(&c.shm->paused_req, 0, memory_order_release);
             atomic_store_explicit(&c.shm->paused_ack, 0, memory_order_release);
@@ -1122,10 +1180,11 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
             atomic_store_explicit(&c.shm->snap_done, 0, memory_order_release);
             if (!c.th_on) {
                 c.snap_load_mode = true;
-                const char *opt = getenv("VPHONE_HV_SEP_PARK");
-                c.allow_park = opt && !strcmp(opt, "1");
-                c.th_on = true;
-                pthread_create(&c.th, NULL, sep_vcpu_thread, &c);
+                c.allow_park = vphone_hv_sep_park_enabled();
+                if (c.allow_park) vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
+                int rc = pthread_create(&c.th, NULL, sep_vcpu_thread, &c);
+                if (rc == 0) c.th_on = true;
+                else sep_fail_start(&c, rc);
             }
         }
     }
