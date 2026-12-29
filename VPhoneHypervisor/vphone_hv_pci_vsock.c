@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
+#include "vphone_hv_main_internal.h"
 #include "vphone_hv_unix.h"
 
 #include <errno.h>
@@ -178,6 +179,10 @@ static void *vsock_worker_main(void *arg) {
     const size_t rxbuf_sz = 65536U;
     uint8_t *buf = malloc(rxbuf_sz);
     if (!buf) return NULL;
+    /* Restore binds the listener before loading the virtqueues. Keep the
+     * first vphoned connection in the kernel backlog until PCI workers
+     * resume. Bound this delay even for a snapshot with no vsock driver. */
+    uint64_t defer_until = vphone_hv_g_snap_restoring ? vsock_now_ms() + 1400ULL : 0;
     while (1) {
         vphone_pci_worker_quiesce_point(dev->bus);
         struct pollfd pfds[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
@@ -223,9 +228,15 @@ static void *vsock_worker_main(void *arg) {
         /* Poll listeners when guest RX is ready OR before guest DRIVER_OK (so pre-boot connections fail fast instead of hanging in backlog).
          * When guest is running with a momentarily full RX VQ, skip polling listeners rather than stalling all active connections in usleep(). */
         bool guest_up = (dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable;
+        if (guest_up || now_ms >= defer_until) defer_until = 0;
         if (!guest_up || rx_ready) {
             for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
                 if (dev->u.vsock.listeners[li].active && dev->u.vsock.listeners[li].listen_fd >= 0) {
+                    if (defer_until && dev->u.vsock.listeners[li].guest_port == 1339U) {
+                        int remain = (int)(defer_until - now_ms);
+                        if (poll_timeout < 0 || remain < poll_timeout) poll_timeout = remain;
+                        continue;
+                    }
                     pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listeners[li].listen_fd, .events = POLLIN };
                     conn_idx[nfds++] = -2 - li;
                 }
@@ -261,6 +272,10 @@ static void *vsock_worker_main(void *arg) {
                 if (li < 0 || li >= VSOCK_MAX_LISTENERS) continue;
                 vsock_listener_t *ls = &dev->u.vsock.listeners[li];
                 if (!ls->active || ls->listen_fd < 0) continue;
+                /* Another completion may have consumed the last RX buffer
+                 * since poll. Leave clients queued until the next RX kick. */
+                if ((dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable &&
+                    !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0])) continue;
                 int cfd = accept(ls->listen_fd, NULL, NULL);
                 if (cfd >= 0) {
                     uint32_t gport = ls->guest_port;
