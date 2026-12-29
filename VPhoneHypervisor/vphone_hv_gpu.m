@@ -441,7 +441,15 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
         if (mode) disp.modeList = @[mode];
         obj->_pgDisplay = disp;
         if (need_did_resume && [(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
-            [(id<VPhonePGDeviceSuspend>)obj->_pgDevice didResume];
+            // didResume blocks on graphics services. Propagate an explicit
+            // priority only for this synchronous call, on the restore thread.
+            dispatch_block_t resume = ^{
+                [(id<VPhonePGDeviceSuspend>)obj->_pgDevice didResume];
+            };
+            dispatch_block_t work = dispatch_block_create_with_qos_class(
+                DISPATCH_BLOCK_ENFORCE_QOS_CLASS, QOS_CLASS_USER_INITIATED, 0, resume);
+            if (work) resume = work;
+            resume();
         }
         return (vphone_pg_bridge_t *)CFBridgingRetain(obj);
     }
