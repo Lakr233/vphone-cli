@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 #include "vphone_hv_snap.h"
+#include "vphone_hv_vm.h"
 #include <sys/stat.h>
 
 #include "vphone_hv_blkio.h"
@@ -876,7 +877,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
     }
 
-    hv_return_t vm_rc = hv_vm_create(NULL);
+    hv_return_t vm_rc = vphone_hv_create_initial_vm(hv_vm_create, vphone_hv_sep_park_enabled());
     if (vm_rc != HV_SUCCESS) {
         char detail[160];
         snprintf(detail, sizeof(detail), "hv_vm_create failed: 0x%x%s", (unsigned)vm_rc,

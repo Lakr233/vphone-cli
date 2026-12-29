@@ -32,8 +32,12 @@ typedef struct {
 
 typedef struct { bool pair, load; uint32_t sz; int rt1, rt2, rn; int64_t wb; } isv0_t;
 
+static inline bool shm_try_lock(sep_shm_t *shm) {
+    return !atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire);
+}
+
 static inline void shm_lock(sep_shm_t *shm) {
-    while (atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire)) {
+    while (!shm_try_lock(shm)) {
         sched_yield();
     }
 }
