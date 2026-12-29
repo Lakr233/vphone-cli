@@ -119,7 +119,7 @@ A snapshot, a device reset and a detach wait until all requests taken from the v
 
 ## Remote disk
 
-`--disk nbd://host[:port]/export[,nbd://host2[:port]/export]` serves the disk from an NBD server (fixed newstyle, no TLS, no authentication). The second address is a failover endpoint for the *same* volume. `nbd+unix:///export?socket=<path>` and `file://<path>` use the same engine. Plain paths are served by `vphone_hv_pci_blk.c` ([Local disk](#local-disk)). In `vphone_hv_config_t` the options are the `disk_io` struct. DFU mode needs a local image.
+`--disk nbd://host[:port]/export[,nbd://host2[:port]/export]` serves the disk from an NBD server (fixed newstyle, no TLS, no authentication). The second address is a failover endpoint for the *same* volume. `nbd+unix:///export?socket=<path>`, `file://<path>`, and `host://root` (with an embedder-supplied `vphone_blkio_host_t` callback in `disk_io.host`) use the same engine. Plain paths are served by `vphone_hv_pci_blk.c` ([Local disk](#local-disk)). In `vphone_hv_config_t` the options are the `disk_io` struct. DFU mode needs a local image.
 
 ```sh
 ./vphone-hv --fw-dir ./fw --boot-disk --disk nbd://10.0.0.2:10809/vm1,nbd://10.0.0.3:10809/vm1 \

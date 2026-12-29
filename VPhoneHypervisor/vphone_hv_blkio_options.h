@@ -4,6 +4,30 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef enum {
+    VPHONE_BLKIO_READ = 0,
+    VPHONE_BLKIO_WRITE = 1,
+    VPHONE_BLKIO_FLUSH = 2,
+    VPHONE_BLKIO_BARRIER = 3,
+    VPHONE_BLKIO_TRIM = 4,
+    VPHONE_BLKIO_WRITE_ZEROES = 5,
+} vphone_blkio_op_t;
+
+/* An embedder may supply a synchronous backend for host://root. The context is
+ * borrowed until session destruction. transfer() runs concurrently on the I/O
+ * workers, receives a vphone_blkio_op_t value (BARRIER is handled by the engine
+ * and never passed), returns 0 or a positive errno (negative values are mapped
+ * to EIO), and must not retain the engine's buffer. The buffer is only non-NULL
+ * for READ and WRITE. The engine orders flushes. Any error returned for WRITE,
+ * WRITE_ZEROES or FLUSH after the guest was told a write succeeded fails the
+ * disk for good; TRIM errors are logged and ignored. */
+#define VPHONE_BLKIO_HOST_API 1
+typedef struct {
+    void *ctx;
+    uint64_t size;
+    int (*transfer)(void *ctx, uint8_t op, uint64_t offset, void *buf, uint32_t len);
+} vphone_blkio_host_t;
+
 /* Zero means "default" for every field, so a zeroed struct is a valid configuration. */
 typedef struct vphone_blkio_options {
     /* Network (nbd:// only) */
@@ -35,6 +59,7 @@ typedef struct vphone_blkio_options {
     const char *trace_path;
     uint32_t    inject_read_us;
     uint32_t    inject_write_us;  /* Writes, trims and flushes */
+    vphone_blkio_host_t host;
 } vphone_blkio_options_t;
 
 #endif /* VPHONE_HV_BLKIO_OPTIONS_H */
