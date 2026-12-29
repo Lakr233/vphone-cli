@@ -10,7 +10,7 @@ Launchpad에서는 클릭 한 번이면 됩니다. [USB 연결](../launchpad/usb
 - USB/IP 클라이언트. vphone에는 포함되어 있지 않습니다. vphone과 함께 테스트한 버전인 [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0을 사용하세요. 다른 개발자가 만든 서명된 앱이며 root나 커널 확장이 필요하지 않습니다.
 - 게스트를 연결할 때 Mac의 잠금이 해제되어 있어야 합니다. 화면이 잠겨 있는 동안 macOS는 Xcode와 `devicectl`이 사용하는 네트워크 인터페이스를 설정하지 않습니다. 게스트를 찾지 못하면 Mac의 잠금을 해제한 다음 게스트의 연결을 해제하고 다시 연결하세요.
 - Xcode에서 앱을 실행하려면 게스트의 개발자 모드. Restricted Execution Mode를 적용하는 게스트에서는 사용할 수 없습니다. [Cryptex](cryptexes.md)를 참고하세요.
-- `devicectl`이나 Xcode가 개발자 디스크 이미지를 마운트하지 못하고 `0xe800010f`를 표시하면 `VPhone.bundle` 3.4 이상. 새 번들로 머신을 시작하기만 하면 됩니다. 이 수정은 iOS 26.6.2를 위한 것이며, iOS 27.3에서 `ideviceimagemounter`로 테스트했을 때는 이미지가 여전히 마운트되지 않았습니다.
+- `devicectl`이나 Xcode가 개발자 디스크 이미지를 마운트하지 못하고 `0xe800010f`를 표시하면 `VPhone.bundle` 3.4 이상. 새 번들로 머신을 시작하기만 하면 됩니다. 이 수정은 iOS 26.6.2를 위한 것입니다. `ideviceimagemounter`를 사용하려면 3.5.1 이상이 필요하며, iOS 26.4와 27.3에서 테스트했습니다.
 
 ## 게스트 연결하기
 

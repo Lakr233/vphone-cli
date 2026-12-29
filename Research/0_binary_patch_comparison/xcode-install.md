@@ -34,11 +34,23 @@ Before the host fix, a same-boot trial on iOS 26.6.2 / cloudOS 26.4 using
 the same 16E5121h DDI failed with true ticket states, succeeded with false
 states matching the guest, and failed again with true states. This establishes
 the ticket mismatch, not a cold-boot test of the new host handoff.
-The updated hypervisor builds with warnings treated as errors. Cold-boot
-validation of this change, fresh-ticket mounting with unmodified clients,
-CoreDevice, debugging and iOS 27 regression remain pending. Cached ticket reuse
-does not count as a fresh-ticket test. These are global identity properties:
-XNU also consults effective production state when enabling CoreSight registers.
+
+Cold boots of fresh clones on M1 Macs with macOS 27.3.1, with an unmodified
+`ideviceimagemounter` 1.4.0 that requests a new ticket with true states for the
+27B48 DDI:
+
+| Guest | Host without the properties (3.5.0) | Host with them |
+| --- | --- | --- |
+| iPhone17,3, iOS 26.4 (23E246) | states false, refused with error 13 | states true, mounted |
+| iPhone17,3, iOS 27.3 (24C69) | states false, refused | states true, mounted |
+| iPad15,3, iPadOS 26.4 (23E246) | states false, refused | not run |
+| iPad15,3, iPadOS 27.0.1 (24A446) | states false, refused | not run |
+
+The states are those that the guest's image mounter reports. Not tested:
+CoreDevice (`devicectl`, Xcode), debugging, HomePod, Apple TV, Vision Pro, and
+cryptexes personalized before this change. These are global identity
+properties: XNU also consults effective production state when enabling
+CoreSight registers.
 
 ## Direct-boot DDI identity (2026-12-24)
 
