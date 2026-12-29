@@ -703,6 +703,9 @@ struct FirmwarePatchSetCatalogTests {
                     && $0.identifier != "kernel-exp-frida_tss_clause_exception"
                     && $0.identifier != "kernel-exp-frida_tss_clause_audit"
                     && $0.identifier != "kernel-exp-frida_tss_clause_debug_flavors"
+                    // OpenKRW is strictly opt-in across every shipped preset.
+                    && $0.identifier != FirmwareKernelKRWPatchSet.kernelKext
+                    && $0.identifier != FirmwareKernelKRWPatchSet.guestTools
                     && $0.applicability.matches(iOSBase: version, cloudOS: cloud)
             }.map(\.identifier))
             #expect(experimental.enabled.subtracting(standard.enabled) == applicableManual)
@@ -1274,6 +1277,35 @@ struct FirmwarePatchSetCatalogTests {
             cloudOS: VPhoneVersion("27.0"),
         )
         #expect(!standard.isEnabled(id))
+    }
+
+    @Test
+    func `OpenKRW kext and guest tools are strictly opt-in in every shipped preset and resolve when allowed`() throws {
+        let krwPatches: Set<String> = [
+            FirmwareKernelKRWPatchSet.kernelKext,
+            FirmwareKernelKRWPatchSet.guestTools,
+        ]
+        #expect(krwPatches.isSubset(of: FirmwarePatchSetCatalog.manualOnlyPatches))
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            #expect(preset.patchSets.contains(.bundled(FirmwareKernelKRWPatchSet.identifier)), "\(preset.identifier) omits OpenKRW set")
+            for (base, cloud) in [("26.4", "26.4"), ("27.2", "27.2")] {
+                let defaultPlan = try VPhonePatchPlan.resolve(
+                    preset: preset,
+                    patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base),
+                    cloudOS: VPhoneVersion(cloud),
+                )
+                #expect(defaultPlan.enabled.isDisjoint(with: krwPatches), "\(preset.identifier) enabled OpenKRW by default")
+                let allowedPlan = try VPhonePatchPlan.resolve(
+                    preset: preset,
+                    patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base),
+                    cloudOS: VPhoneVersion(cloud),
+                    allowed: krwPatches,
+                )
+                #expect(allowedPlan.enabled.isSuperset(of: krwPatches), "\(preset.identifier) did not resolve allowed OpenKRW patches")
+            }
+        }
     }
 
     @Test

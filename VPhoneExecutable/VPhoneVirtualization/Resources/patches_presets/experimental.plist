@@ -60,6 +60,12 @@
 			<key>Kind</key>
 			<string>Bundled</string>
 			<key>Identifier</key>
+			<string>com.vphone.patchset.krw</string>
+		</dict>
+		<dict>
+			<key>Kind</key>
+			<string>Bundled</string>
+			<key>Identifier</key>
 			<string>com.vphone.patchset.research.board</string>
 		</dict>
 		<dict>
@@ -146,6 +152,8 @@
 			<string>kernel-exp-frida_tss_clause_audit</string>
 			<string>kernel-exp-frida_tss_clause_debug_flavors</string>
 			<string>llb-exp-nvram_scrub_bypass</string>
+			<string>kernel-exp-openkrw_kext</string>
+			<string>system-openkrw-exp-tools</string>
 		</array>
 	</dict>
 </dict>

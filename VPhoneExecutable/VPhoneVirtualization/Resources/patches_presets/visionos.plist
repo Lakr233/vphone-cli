@@ -38,6 +38,12 @@
 		</dict>
 		<dict>
 			<key>Identifier</key>
+			<string>com.vphone.patchset.krw</string>
+			<key>Kind</key>
+			<string>Bundled</string>
+		</dict>
+		<dict>
+			<key>Identifier</key>
 			<string>com.vphone.patchset.research.board</string>
 			<key>Kind</key>
 			<string>Bundled</string>
@@ -292,6 +298,8 @@
 			<string>system-watchdogd-exp-hv_vmm_cache</string>
 			<string>system-wallpaper-cfw-ios17_image_assets</string>
 			<string>txm-exp-precheck_admission</string>
+			<string>kernel-exp-openkrw_kext</string>
+			<string>system-openkrw-exp-tools</string>
 		</array>
 	</dict>
 	<key>Summary</key>

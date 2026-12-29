@@ -250,6 +250,15 @@ VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
 ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(PRODUCTTYPE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(MEMORY_WARNING) $(CELLULAR) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(HOMEVIEW) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
+ifneq ($(wildcard OpenKRW/Makefile),)
+OPENKRW_BUILD := $(OUT)/openkrw-build
+OPENKRW_STAGE := $(STAGE)/openkrw
+OPENKRW_KEXT := $(OPENKRW_STAGE)/OpenKRW.kext
+OPENKRW_CLI := $(OPENKRW_STAGE)/openkrw
+OPENKRW_LIBKRW := $(OPENKRW_STAGE)/libkrw-openkrw.dylib
+OPENKRW_ARTIFACTS := $(OPENKRW_KEXT) $(OPENKRW_CLI) $(OPENKRW_LIBKRW) $(OPENKRW_STAGE)/LICENSE $(OPENKRW_STAGE)/README.md
+ARTIFACTS += $(OPENKRW_ARTIFACTS)
+endif
 PLISTS := $(STAGE)/camfix/libcamfix.plist $(STAGE)/vcamcaptured/libvcamcaptured.plist \
 	$(STAGE)/misfix/libmisfix.plist
 GPU_PROVENANCE := $(STAGE)/gpu/README.md
@@ -1122,6 +1131,25 @@ $(IOS16DESKTOP): IOS16Desktop/libvphoneios16desktop.m ../VPhoneDaemon/Native/Inc
 	@mkdir -p $(STAGE)/ios16desktop
 	$(CLANG) $(COMMON_FLAGS) -I../VPhoneDaemon/Native/Include -dynamiclib -install_name /usr/lib/libvphoneios16desktop.dylib -o $@ $< -framework Foundation -lobjc -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
+
+ifneq ($(wildcard OpenKRW/Makefile),)
+OPENKRW_INPUTS := $(sort $(shell find OpenKRW -type f))
+
+$(OPENKRW_STAGE)/.built: $(OPENKRW_INPUTS)
+	@mkdir -p $(OPENKRW_BUILD) $(OPENKRW_STAGE)
+	$(MAKE) -C OpenKRW BUILD_DIR="$(abspath $(OPENKRW_BUILD))" kext guest
+	@rm -rf $(OPENKRW_KEXT)
+	@cp -R "$(OPENKRW_BUILD)/OpenKRW.kext" "$(OPENKRW_KEXT)"
+	@codesign --force --sign - "$(OPENKRW_KEXT)"
+	@cp "$(OPENKRW_BUILD)/guest/openkrw" "$(OPENKRW_CLI)"
+	@cp "$(OPENKRW_BUILD)/guest/libkrw-openkrw.dylib" "$(OPENKRW_LIBKRW)"
+	@cp OpenKRW/LICENSE "$(OPENKRW_STAGE)/LICENSE"
+	@cp OpenKRW/README.md "$(OPENKRW_STAGE)/README.md"
+	@touch $@
+
+$(OPENKRW_ARTIFACTS): $(OPENKRW_STAGE)/.built
+	@:
+endif
 
 .PHONY: test-ios16-lab-policy
 test-ios16-lab-policy:

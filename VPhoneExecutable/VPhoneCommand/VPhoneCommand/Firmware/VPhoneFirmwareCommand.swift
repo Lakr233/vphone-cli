@@ -416,7 +416,10 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
            case _ = try pipeline.findRestoreDirectory(),
            let input = try pipeline.researchBoardKernelcache()
         {
-            let state = try KernelCacheMixer(recipes: .locate()).state(for: input)
+            let wantsOpenKRW = selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
+                && !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
+            let extraKexts = wantsOpenKRW ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+            let state = try KernelCacheMixer(recipes: .locate()).state(for: input, extraKexts: extraKexts)
             if state != .mixed {
                 throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
             }
@@ -813,16 +816,29 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
     var kernelcache: String?
     @Option(help: ArgumentHelp("The guest family of --kernelcache", visibility: .hidden))
     var guest = "iPhone"
+    @Flag(help: ArgumentHelp(
+        "Link the bundled OpenKRW.kext into the kernelcache and stamp its anchor",
+        visibility: .hidden,
+    ))
+    var openkrw = false
 
     func run() throws {
         if let kernelcache {
             let url = URL(fileURLWithPath: kernelcache)
-            let input = try KernelCacheMixer.Input(
-                kernelcache: Data(contentsOf: url, options: .mappedIfSafe), guest: guest, restoreTree: url.deletingLastPathComponent(),
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let extraKexts = openkrw ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+            let recipes = try KernelCacheRecipes.locate()
+            let mixer = KernelCacheMixer(recipes: recipes)
+            if openkrw, (try? recipes.nativeKernel(forKernelcache: data)) != nil {
+                let output = try mixer.injectKexts(into: data, extraKexts: extraKexts)
+                print("[+] The native kernelcache with OpenKRW is ready (\(output.count) bytes).")
+                return
+            }
+            let input = KernelCacheMixer.Input(
+                kernelcache: data, guest: guest, restoreTree: url.deletingLastPathComponent(),
             )
-            let mixer = try KernelCacheMixer(recipes: .locate())
-            let data = try mixer.mix(input)
-            print("[+] The kernelcache mix is ready (\(data.count) bytes).")
+            let output = try mixer.mix(input, extraKexts: extraKexts)
+            print("[+] The kernelcache mix is ready (\(output.count) bytes).")
             return
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
@@ -830,12 +846,31 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         try bundle.requireLocalDisk(for: "building a kernelcache")
         let workspace = try geteuid() == 0 ? FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent) : nil
         defer { try? workspace?.remove() }
-        guard let input = try FirmwarePipeline(vmDirectory: workspace?.machine ?? bundle.url, variant: .jb).researchBoardKernelcache() else {
+        let machineDir = workspace?.machine ?? bundle.url
+        let selection = VPhonePatchPresetStore.selection(forVM: machineDir)
+        let wantsOpenKRW = openkrw || (
+            selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
+                && !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
+        )
+        let extraKexts = wantsOpenKRW ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+        let mixer = try KernelCacheMixer(recipes: .locate())
+        guard let input = try FirmwarePipeline(vmDirectory: machineDir, variant: .jb).researchBoardKernelcache() else {
+            if wantsOpenKRW {
+                let pipeline = FirmwarePipeline(vmDirectory: machineDir, variant: .jb)
+                let restoreDir = try pipeline.findRestoreDirectory()
+                let kernelPath = (try? FirmwarePipeline.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
+                let shipped = try Data(contentsOf: restoreDir.appending(path: kernelPath), options: .mappedIfSafe)
+                guard geteuid() != 0 else {
+                    throw ValidationError("\(name)'s OpenKRW kernelcache is not built, and root does not build it. Run this as yourself: vphone-cli fw kernelcache \(name)")
+                }
+                _ = try mixer.injectKexts(into: shipped, extraKexts: extraKexts)
+                print("[+] The native kernelcache with OpenKRW is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
+                return
+            }
             print("[=] \(name)'s cloudOS has vphone600 components; its kernelcache needs no mix.")
             return
         }
-        let mixer = try KernelCacheMixer(recipes: .locate())
-        let state = try mixer.state(for: input)
+        let state = try mixer.state(for: input, extraKexts: extraKexts)
         if state == .mixed {
             print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
             return
@@ -847,9 +882,9 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
             guard !linkOnly else {
                 throw ValidationError("\(name)'s kernelcache mix is not staged. Stage it first: vphone-cli fw kernelcache \(name)")
             }
-            try mixer.stage(input)
+            try mixer.stage(input, extraKexts: extraKexts)
         }
-        try mixer.link(input)
+        try mixer.link(input, extraKexts: extraKexts)
         print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
     }
 }

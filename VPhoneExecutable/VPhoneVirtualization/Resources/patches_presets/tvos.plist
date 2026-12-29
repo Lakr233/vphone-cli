@@ -38,6 +38,12 @@
 		</dict>
 		<dict>
 			<key>Identifier</key>
+			<string>com.vphone.patchset.krw</string>
+			<key>Kind</key>
+			<string>Bundled</string>
+		</dict>
+		<dict>
+			<key>Identifier</key>
 			<string>com.vphone.patchset.research.board</string>
 			<key>Kind</key>
 			<string>Bundled</string>
@@ -280,6 +286,8 @@
 			<string>system-launchdaemons-exp-visionos_nonfatal_services</string>
 			<string>system-preferences-exp-visionos_skip_buddy</string>
 			<string>txm-exp-precheck_admission</string>
+			<string>kernel-exp-openkrw_kext</string>
+			<string>system-openkrw-exp-tools</string>
 		</array>
 	</dict>
 	<key>Summary</key>

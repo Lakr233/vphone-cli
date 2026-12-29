@@ -158,10 +158,16 @@ struct KernelCollectionToolchain {
     /// Checks before any extraction that `base`, whose kernelcache records
     /// `version`, has a toolchain, and that it links in the base's layout.
     static func check(version: String, base: KernelCacheBase) throws -> Source {
+        try check(version: version, expectedLayout: base.builderLayout, id: base.id)
+    }
+
+    /// Checks before any extraction that a kernelcache identified by `id` with
+    /// builder version `version` has a matching toolchain with layout `expectedLayout`.
+    static func check(version: String, expectedLayout: KernelCacheBase.BuilderLayout, id: String) throws -> Source {
         guard let source = source(for: version) else {
             let known = releases.map { "\($0.kernelManagement) (macOS \($0.macOS))" }.joined(separator: ", ")
             throw PatcherError.invalidFormat(
-                "the \(base.id) kernelcache was linked by KernelManagement \(version), and no macOS here ships that kmutil "
+                "the \(id) kernelcache was linked by KernelManagement \(version), and no macOS here ships that kmutil "
                     + "(this Mac: \(hostKmutilVersion ?? "none"); known: \(known)). Add its macOS release to KernelCollectionToolchain.releases.",
             )
         }
@@ -169,8 +175,8 @@ struct KernelCollectionToolchain {
         case .host: KernelCollectionBuilder.layout(forMacOS: hostMacOS)
         case let .release(release): release.layout
         }
-        guard layout == base.builderLayout else {
-            throw PatcherError.invalidFormat("KernelManagement \(version) links \(layout.rawValue), and the \(base.id) recipe says \(base.builderLayout.rawValue)")
+        guard layout == expectedLayout else {
+            throw PatcherError.invalidFormat("KernelManagement \(version) links \(layout.rawValue), and the \(id) recipe says \(expectedLayout.rawValue)")
         }
         return source
     }
@@ -179,7 +185,18 @@ struct KernelCollectionToolchain {
 
     /// The toolchain of `version` in `cache`, prepared on first use.
     static func prepare(version: String, base: KernelCacheBase, cache: URL, log: (String) -> Void) throws -> KernelCollectionToolchain {
-        let source = try check(version: version, base: base)
+        try prepare(version: version, expectedLayout: base.builderLayout, id: base.id, cache: cache, log: log)
+    }
+
+    /// The toolchain of `version` in `cache`, prepared on first use.
+    static func prepare(
+        version: String,
+        expectedLayout: KernelCacheBase.BuilderLayout,
+        id: String,
+        cache: URL,
+        log: (String) -> Void,
+    ) throws -> KernelCollectionToolchain {
+        let source = try check(version: version, expectedLayout: expectedLayout, id: id)
         let directory = cache.appending(path: version)
         if let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: directory.appending(path: manifestName))),
            manifest.revision == revision, manifest.kernelManagement == version

@@ -167,6 +167,32 @@ public struct KernelCacheRecipes: Sendable {
         return donor
     }
 
+    /// Every native kernel recipe across `donors/` and `kernels/`.
+    public func nativeKernels() throws -> [KernelCacheDonor] {
+        var urls: [URL] = []
+        for subdirectory in ["donors", "kernels"] {
+            let directory = root.appending(path: subdirectory)
+            if FileManager.default.fileExists(atPath: directory.path) {
+                urls += try manifests(in: subdirectory)
+            }
+        }
+        return try urls.map { url in
+            var entry = try JSONDecoder().decode(KernelCacheDonor.self, from: Data(contentsOf: url))
+            entry.directory = url.deletingLastPathComponent()
+            return entry
+        }
+    }
+
+    /// Match a native `vphone600` kernelcache (IM4P container or decompressed payload)
+    /// against `donors/` and `kernels/` recipes by SHA-256.
+    public func nativeKernel(forKernelcache data: Data, decompressed: Data? = nil) throws -> KernelCacheDonor? {
+        let sha = Self.sha256(data)
+        let decompressedSHA = decompressed.map(Self.sha256)
+        return try nativeKernels().first { entry in
+            entry.kernel.matches(sha: sha) || (decompressedSHA.map { entry.kernel.matches(sha: $0) } ?? false)
+        }
+    }
+
     /// The recipe for a kernelcache, given as its IM4P or decompressed bytes,
     /// and the guest family (`VPhoneGuestDevice.Family` raw value) it boots.
     public func base(forKernelcache data: Data, guest: String) throws -> KernelCacheBase? {

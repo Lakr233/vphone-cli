@@ -157,6 +157,22 @@ extension CryptexFilesystemPatcher {
         try confined.replaceFile("usr/bin/vphoned", fromFileAt: vphonedBin, mode: 0o755, owner: (0, 0))
     }
 
+    /// Install OpenKRW's userspace CLI and libkrw provider library into the
+    /// merged rootfs before `createTrustcache` scans it, so both cdhashes land
+    /// in the StaticTrustCache on `minimal` guests.
+    func addOpenKRWTools(targetMount: String) throws {
+        let cli = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.cliResourceName)
+        let lib = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.libkrwResourceName)
+        let confined = try pinTargetMount(targetMount)
+        let cliPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
+        let libPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
+        try confined.replaceFile(cliPath, fromFileAt: cli, mode: 0o755, owner: (0, 0))
+        _ = try confined.directory("usr/lib/libkrw", create: true)
+        try confined.replaceFile(libPath, fromFileAt: lib, mode: 0o755, owner: (0, 0))
+        print("  [+] /\(cliPath)")
+        print("  [+] /\(libPath)")
+    }
+
     /// Copy in the prebuilt guest daemon.
     ///
     /// This used to be a `/usr/bin/xcrun -sdk iphoneos clang …` over the .m

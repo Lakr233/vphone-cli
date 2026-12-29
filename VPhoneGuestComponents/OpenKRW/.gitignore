@@ -1,0 +1,7 @@
+build/
+.DS_Store
+*.o
+*.a
+*.d
+*.dylib
+*.kext

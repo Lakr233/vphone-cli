@@ -2,6 +2,24 @@
 
 # Kernel compatibility and full OTA
 
+## Opt-in OpenKRW kernel extension and guest tools (`com.vphone.patchset.krw`)
+
+`com.vphone.patchset.krw` (`FirmwareKernelKRWPatchSet`) provides opt-in kernel
+read/write research instrumentation without modifying default firmware outputs
+or widening `vphoned` entitlements. Both declarations are in
+`FirmwarePatchSetCatalog.manualOnlyPatches` and explicitly excluded in all nine
+shipped presets (`standard`, `experimental`, `tvos`, `tvos-4k`, `homeview`,
+`homepod-mini`, `visionos`, `minimal`, `watchos`):
+
+|Patch|Component|Change|
+|---|---|---|
+|`kernel-exp-openkrw_kext`|`kernelcache`|Links `dev.owngoal.openkrw` (`Contents/Resources/OpenKRW/OpenKRW.kext`) into the guest's `MH_FILESET` kernel collection through `KernelCacheMixer` — appended to the research-board kext mix when `researchBoardStandsIn` is true, or injected into a native `vphone600` kernelcache (`KernelCacheMixer.injectKexts`) using its `donors/` / `kernels/` recipe and `__PRELINK_INFO` bundle list — and runs `OpenKRWAnchorStamper` to populate the unique 56-byte `OPENKRW_ANCHOR_MAGIC` (`0x57524B4E45504F4F`) anchor in `dev.owngoal.openkrw`'s `__TEXT,__const` with `unslid_self_va`, `unslid_kernel_base`, `unslid_kc_base`, `kernel_uuid`, and `OPENKRW_ANCHOR_FLAG_POPULATED \| OPENKRW_ANCHOR_FLAG_HAS_UUID` before kernel patchers run and `PAYP`-preserving `IM4P` repackaging completes. Re-patching an existing VM via `cfw update-kernel` re-links with `OpenKRW.kext` when selected and marks the patch already in place only after verifying the anchor in the kernelcache bytes.|
+|`system-openkrw-exp-tools`|Guest System (`/usr/bin/openkrw`, `/usr/lib/libkrw/libkrw-openkrw.dylib`)|Installs `/usr/bin/openkrw` (`0755`, `root:wheel`) and `/usr/lib/libkrw/libkrw-openkrw.dylib` (`0755`, `root:wheel`) during `cfw install` / `cfw update-environment` (and cleanly removes both files and the empty `/usr/lib/libkrw` directory when turned off). Under `minimal` / `watchos`, `CryptexFilesystemPatcher` stages both files into the merged rootfs before `StaticTrustCache` generation so their cdhashes enter the sealed static trust cache.|
+
+Default firmware builds leave `extraKexts` empty, keeping mix cache keys,
+staged volumes, and output bytes identical to `main`. `vphoned` retains its
+existing entitlements without `dev.owngoal.openkrw.*`.
+
 ## AppleFSCompression LZ4 decmpfs fallback on 26.x / 18.x kernels (2026-12-08)
 
 `dyld-cfw-afsc_lz4_fallback` (`DyldSharedCacheAFSCLZ4FallbackPatcher`, verb
