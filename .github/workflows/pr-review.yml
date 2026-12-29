@@ -5,24 +5,28 @@
 # The rules it reviews by are .github/prompts/auto-code-review.md; .github/scripts/pr-review.cjs
 # finds the pull requests, checks the model's answer and publishes it.
 #
-# A pull request is reviewed automatically on its initial open and whenever its target branch
+# A pull request is reviewed automatically on its initial open, whenever its target branch
 # or normalized code diff actually changes (commits that only rebase, merge main, or amend
-# commit messages with an identical diff are skipped). Editing the title or description without
-# new commits does not trigger an automatic re-review (run this workflow by hand with
-# `pr_number` to re-review description-only updates). Follow-up rounds from the second follow-up
-# onward wait for a cooldown, and automatic follow-ups pause with auto-code-review:limit after
-# repeated non-passing rounds or consecutive requirement/approach rejections. Drafts, bots' pull
-# requests, same-repo release/* branches, and PRs labelled bot-skip are left alone. After
-# auto-code-review:error nothing retries by itself (take the label off or run this workflow by
-# hand with the number); after auto-code-review:limit run this workflow by hand with the number
-# to trigger another review.
+# commit messages with an identical diff are skipped), or when its title/description changes
+# after a review that asked for context (auto-code-review:evidence or :clarify). Description-
+# only edits after :pass or :changes do not trigger an automatic re-review (run this workflow
+# by hand with `pr_number` to re-review them). Commit follow-ups wait for a cooldown from the
+# second follow-up onward (round 3+), while same-head description-only follow-ups wait from
+# the first follow-up (round 2+). Automatic follow-ups pause with auto-code-review:limit after
+# repeated non-passing rounds or consecutive requirement/approach rejections. Drafts, bots'
+# pull requests, same-repo release/* and release-* branches, and PRs labelled bot-skip are
+# left alone. After auto-code-review:error nothing retries by itself (take the label off or
+# run this workflow by hand with the number); after auto-code-review:limit run this workflow
+# by hand with the number to trigger another review.
 #
 # pull_request_target is intentionally avoided so sweeps run the default branch's code with
 # secrets without ever checking out or executing a pull request's code: PR commits are only
-# fetched and read. A pull request's `build` workflow run inspects only the triggering PR as
-# soon as requested (avoiding cross-PR sweeps and duplicate runners); the 4-hourly fallback
-# sweep covers PRs without a `build` run (docs/website/fork PRs awaiting approval, or PRs
-# deferred by cap/cooldown).
+# fetched and read. A pull request's `build` workflow run covers `opened`, `synchronize`, and
+# `reopened` events for code paths and inspects only the triggering PR as soon as requested
+# (avoiding cross-PR sweeps and duplicate runners); the 4-hourly fallback sweep or manual
+# `workflow_dispatch` covers PRs without a `build` run — docs/website/fork PRs awaiting
+# approval, drafts marked ready without a push, retargets, description updates answering
+# `needs_evidence`/`needs_clarification`, and PRs deferred by cap/cooldown.
 #
 # Needs secret ANTHROPIC_API_KEY (and optional ANTHROPIC_BASE_URL when using a custom endpoint).
 # Optional variables: ANTHROPIC_MODEL (default: opus; also read from secret of that name),
@@ -49,12 +53,13 @@ permissions: {}
 
 jobs:
   discover:
-    # `build` also runs on pushes, manual runs, and same-repo release/* version bumps.
+    # `build` also runs on pushes, manual runs, and same-repo release/* or release-* version bumps.
     if: >-
       github.event_name != 'workflow_run'
       || (github.event.workflow_run.event == 'pull_request'
           && !(github.event.workflow_run.head_repository.full_name == github.repository
-               && startsWith(github.event.workflow_run.head_branch, 'release/')))
+               && (startsWith(github.event.workflow_run.head_branch, 'release/')
+                   || startsWith(github.event.workflow_run.head_branch, 'release-'))))
     runs-on: ubuntu-latest
     concurrency:
       group: >-
@@ -95,7 +100,7 @@ jobs:
             await discoverReviews({ github, context, core });
 
   pr-review:
-    name: pr-review (${{ matrix.target.number }} @ ${{ matrix.target.head_sha }})
+    name: pr-review (${{ matrix.target.number }} @ ${{ matrix.target.head_sha }}/${{ matrix.target.base_id }})
     needs: discover
     if: needs.discover.outputs.targets != '' && needs.discover.outputs.targets != '[]'
     runs-on: ubuntu-latest
