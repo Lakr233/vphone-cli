@@ -337,16 +337,53 @@ test('publication rechecks duplicates after the model finishes, including same-h
     assert.equal((await h.publish(result())).skipped, true);
     assert.equal(h.state.posts.length, 0);
 
-    // Even if another run reviewed the same commit with a different PR body, do not double-post.
+    // Even if another run reviewed the same commit with a different PR body after prepare, do not double-post.
     const otherSnapshot = {
         ...snapshot,
         pull: { ...snapshot.pull, body: `${snapshot.pull.body}\nextra` },
     };
     otherSnapshot.input_id = inputId(otherSnapshot.pull);
-    h.state.reviews = [review({ body: renderReview(result('pass', 'needs_evidence'), otherSnapshot).body })];
+    h.state.reviews = [review({ id: 2, body: renderReview(result('pass', 'needs_evidence'), otherSnapshot).body })];
     assert.equal(hasSameHeadReview(h.state.reviews, snapshot), true);
     assert.equal((await h.publish(result())).skipped, true);
     assert.equal(h.state.posts.length, 0);
+
+    // Force-push revert A -> B -> A (with edited body) must still publish because the old review of A
+    // predates snapshot.previous_review (B) and is not a competing concurrent run.
+    const commitA = HEAD;
+    const commitB = 'd'.repeat(40);
+    const snapA = {
+        mode: 'initial',
+        pull: { head_sha: commitA, base_ref: 'main', title: h.state.pull.title, body: 'old body' },
+        input_id: inputId({ head_sha: commitA, base_ref: 'main', title: h.state.pull.title, body: 'old body' }),
+    };
+    const snapB = {
+        mode: 'follow_up_commits',
+        pull: { head_sha: commitB, base_ref: 'main', title: h.state.pull.title, body: 'old body' },
+        input_id: inputId({ head_sha: commitB, base_ref: 'main', title: h.state.pull.title, body: 'old body' }),
+    };
+    h.state.reviews = [
+        review({
+            id: 2,
+            commit_id: commitB,
+            submitted_at: '2026-09-13T02:00:00Z',
+            body: renderReview(result('pass', 'needs_evidence'), snapB, { diffId: '0000000000000000' }).body,
+        }),
+        review({
+            id: 1,
+            commit_id: commitA,
+            submitted_at: '2026-09-13T01:00:00Z',
+            body: renderReview(result('pass', 'needs_evidence'), snapA, { diffId: diffDigest(DIFF) }).body,
+        }),
+    ];
+    h.state.pull.head.sha = commitA;
+    h.state.pull.body = 'new body after reverting to A';
+    const reverted = await h.prepare();
+    assert.equal(reverted.mode, 'follow_up_commits');
+    assert.equal(reverted.previous_review.id, 2);
+    await h.publish(result());
+    assert.equal(h.state.posts.length, 1);
+    assert.equal(h.state.outputs.published, 'true');
 });
 
 for (const change of [

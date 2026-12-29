@@ -77,8 +77,10 @@ function normalizeHunkHeader(line) {
 // Hashes file headers, enclosing hunk context headings (without absolute line numbers),
 // surrounding context lines, and changed lines from a standard unified=3 diff (ignoring index
 // blob SHAs) so commit-message amends, rebases, and Update-branch merges on main hash
-// identically even when upstream changes shift hunk line numbers. Returns null for binary
-// diffs so binary replacements are never falsely deduplicated.
+// identically even when upstream changes shift hunk line numbers. Trade-off (similar to
+// `git patch-id`): moving an identical edit between identical 3-line contexts under the same
+// enclosing heading (e.g. methods of one Swift type) hashes identically. Returns null for
+// binary diffs so binary replacements are never falsely deduplicated.
 function diffDigest(diff) {
     const kept = [];
     let inHunks = false;
@@ -181,13 +183,11 @@ function hasReview(reviews, snapshot) {
     );
 }
 
-// For explicit manual retries (where an earlier review already carries the same input_id),
-// reject publication only if another bot review landed after preparation ran.
-function hasCompetingReview(reviews, snapshot) {
+function competingReviews(reviews, snapshot) {
     const prevId = snapshot.previous_review?.id ?? null;
     const prevTs = snapshot.previous_review?.submitted_at
         ? Date.parse(snapshot.previous_review.submitted_at) : null;
-    return reviews.some(review => {
+    return reviews.filter(review => {
         if (prevId !== null && review.id === prevId) return false;
         if (prevId !== null && typeof review.id === 'number') return review.id > prevId;
         if (prevTs !== null) {
@@ -196,6 +196,12 @@ function hasCompetingReview(reviews, snapshot) {
         }
         return prevId === null;
     });
+}
+
+// For explicit manual retries (where an earlier review already carries the same input_id),
+// reject publication only if another bot review landed after preparation ran.
+function hasCompetingReview(reviews, snapshot) {
+    return competingReviews(reviews, snapshot).length > 0;
 }
 
 function hasSameHeadReview(reviews, snapshot) {
@@ -1064,7 +1070,7 @@ async function publishReview({
     const existingReviews = await listBotReviews(github, request, env);
     const duplicate = snapshot.manual
         ? hasCompetingReview(existingReviews, snapshot)
-        : (hasReview(existingReviews, snapshot) || hasSameHeadReview(existingReviews, snapshot));
+        : (hasReview(existingReviews, snapshot) || hasSameHeadReview(competingReviews(existingReviews, snapshot), snapshot));
     if (duplicate) {
         return skip(core, 'these inputs have already been reviewed');
     }

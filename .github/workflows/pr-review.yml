@@ -107,7 +107,7 @@ jobs:
         target: ${{ fromJson(needs.discover.outputs.targets) }}
     concurrency:
       group: pr-review-${{ matrix.target.number }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name == 'workflow_run' || inputs.pr_number != '' }}
     permissions:
       contents: read
       issues: read
