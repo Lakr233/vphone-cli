@@ -10,7 +10,7 @@
 - USB/IP 客户端。vphone 不包含客户端。请使用 [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0，vphone 就是用这个版本测试的。它是另一位开发者的已签名 App，不需要 root，也不需要内核扩展。
 - 接入客户机时，Mac 需处于解锁状态。屏幕锁定时，macOS 不会设置 Xcode 和 `devicectl` 所用的网络接口。如果它们找不到客户机，请解锁 Mac，然后断开客户机并重新接入。
 - 要从 Xcode 运行 App，客户机需要打开开发者模式。强制执行 Restricted Execution Mode 的客户机无法使用它；见 [Cryptex](cryptexes.md)。
-- 如果 `devicectl` 或 Xcode 无法挂载开发者磁盘映像并报告 `0xe800010f`，需要 `VPhone.bundle` 3.4 或更新版本。用新的 bundle 启动机器即可。这项修复针对 iOS 26.6.2；在 iOS 27.3 上用 `ideviceimagemounter` 测试时，映像仍无法挂载。
+- 如果 `devicectl` 或 Xcode 无法挂载开发者磁盘映像并报告 `0xe800010f`，需要 `VPhone.bundle` 3.4 或更新版本。用新的 bundle 启动机器即可。这项修复针对 iOS 26.6.2。使用 `ideviceimagemounter` 需要 3.5.1 或更新版本，已在 iOS 26.4 和 27.3 上测试。
 
 ## 接入客户机
 

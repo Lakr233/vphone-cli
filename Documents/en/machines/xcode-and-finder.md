@@ -10,7 +10,7 @@ In Launchpad, this takes one click; see [USB Connection](../launchpad/usb-connec
 - A USB/IP client. vphone does not include one. Use [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0, the version vphone is tested with. It is a signed app by another developer and needs no root and no kernel extension.
 - Your Mac unlocked when you attach the guest. While its screen is locked, macOS does not set up the network interface that Xcode and `devicectl` use. If they do not find the guest, unlock the Mac, then detach the guest and attach it again.
 - Developer Mode in the guest, to run apps from Xcode. A guest that enforces Restricted Execution Mode cannot use it; see [Cryptexes](cryptexes.md).
-- `VPhone.bundle` 3.4 or later, if `devicectl` or Xcode cannot mount the developer disk image and reports `0xe800010f`. Starting the machine with the new bundle is enough. This was repaired for iOS 26.6.2; in a test on iOS 27.3 with `ideviceimagemounter`, the image still did not mount.
+- `VPhone.bundle` 3.4 or later, if `devicectl` or Xcode cannot mount the developer disk image and reports `0xe800010f`. Starting the machine with the new bundle is enough. This was repaired for iOS 26.6.2. With `ideviceimagemounter` you need 3.5.1 or later, tested on iOS 26.4 and 27.3.
 
 ## Attach a guest
 
