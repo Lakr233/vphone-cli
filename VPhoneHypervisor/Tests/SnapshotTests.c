@@ -1268,7 +1268,89 @@ static void test_read_fresh_ram(void) {
     printf("[PASS] test_read_fresh_ram\n");
 }
 
+static void test_write_sparse_ram(void) {
+    const size_t page = 16384;
+    const size_t size = 2 * 1024 * 1024 + 7 * page + 93;
+    uint8_t *src = calloc(1, size);
+    uint8_t *dst = malloc(size);
+    assert(src && dst);
+    for (int kind = 0; kind < 3; ++kind) {
+        if (kind == 1) {
+            src[page] = 1;
+            src[3 * page - 1] = 2;
+            src[size - 1] = 3;
+        }
+        if (kind == 2) {
+            memset(src, 0x92, size);
+            memset(src + 2 * 1024 * 1024, 0, page);
+        }
+        FILE *file = tmpfile();
+        assert(file);
+        int fd = fileno(file);
+        /* SEP state follows an unaligned header, main RAM starts at 0. */
+        uint64_t at = kind == 2 ? 0 : 1656;
+        if (at) assert(pwrite(fd, "prefix", 6, 0) == 6);
+        assert(ftruncate(fd, (off_t)(at + size)) == 0);
+        assert(vphone_snap_write_sparse_ram(fd, at, src, size));
+        if (kind == 0) {
+            struct stat st;
+            assert(fsync(fd) == 0 && fstat(fd, &st) == 0);
+            assert((uint64_t)st.st_blocks * 512 < size / 2);
+        }
+        assert(lseek(fd, 0, SEEK_END) == (off_t)(at + size));
+        assert(pread(fd, dst, size, (off_t)at) == (ssize_t)size);
+        assert(memcmp(src, dst, size) == 0);
+        if (at) assert(pread(fd, dst, 6, 0) == 6 && !memcmp(dst, "prefix", 6));
+        memset(dst, 0, size);
+        assert(fseeko(file, (off_t)at, SEEK_SET) == 0);
+        assert(vphone_snap_read_fresh_ram(file, dst, size));
+        assert(memcmp(src, dst, size) == 0);
+        fclose(file);
+    }
+    /* Real-TZ0-shaped test: 64 MiB at unaligned header offset with non-zero
+     * pages near both ends and zeros in between. F_PUNCHHOLE must keep the
+     * interior hole unallocated on APFS even after fsync(). */
+    {
+        const size_t tz0_sz = 64ULL * 1024 * 1024;
+        const uint64_t tz0_at = 1387496ULL;
+        uint8_t *tz0 = calloc(1, tz0_sz);
+        assert(tz0);
+        memset(tz0, 0x5A, 64 * 1024);
+        memset(tz0 + 32ULL * 1024 * 1024, 0xA5, 64 * 1024);
+        tz0[tz0_sz - 1] = 0x3C;
+        FILE *f = tmpfile();
+        assert(f);
+        int fd = fileno(f);
+        assert(pwrite(fd, "prefix", 6, 0) == 6);
+        assert(ftruncate(fd, (off_t)(tz0_at + tz0_sz)) == 0);
+        assert(vphone_snap_write_sparse_ram(fd, tz0_at, tz0, tz0_sz));
+        struct stat st;
+        assert(fsync(fd) == 0 && fstat(fd, &st) == 0);
+        assert(st.st_size == (off_t)(tz0_at + tz0_sz));
+        assert((uint64_t)st.st_blocks * 512 < tz0_sz / 4);
+        uint8_t check[64 * 1024];
+        assert(pread(fd, check, sizeof(check), (off_t)tz0_at) == (ssize_t)sizeof(check));
+        assert(memcmp(check, tz0, sizeof(check)) == 0);
+        assert(pread(fd, check, sizeof(check), (off_t)(tz0_at + 32ULL * 1024 * 1024)) == (ssize_t)sizeof(check));
+        assert(memcmp(check, tz0 + 32ULL * 1024 * 1024, sizeof(check)) == 0);
+        uint8_t tail = 0;
+        assert(pread(fd, &tail, 1, (off_t)(tz0_at + tz0_sz - 1)) == 1 && tail == 0x3C);
+        fclose(f);
+        free(tz0);
+    }
+    int ro = open("/dev/null", O_RDONLY);
+    assert(ro >= 0);
+    assert(!vphone_snap_write_sparse_ram(ro, 0, src, size));
+    assert(!vphone_snap_write_sparse_ram(ro, 0, NULL, size));
+    assert(!vphone_snap_write_sparse_ram(ro, UINT64_MAX, src, 1));
+    close(ro);
+    free(src);
+    free(dst);
+    printf("[PASS] test_write_sparse_ram\n");
+}
+
 int main(void) {
+    test_write_sparse_ram();
     test_read_fresh_ram();
     test_vsock_restore_port_counter();
     test_write_clone_and_permissions();

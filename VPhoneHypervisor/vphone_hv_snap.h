@@ -208,6 +208,9 @@ int vphone_pl061_load_state(struct vphone_pl061 *g, const void *buf, size_t len)
 int vphone_snap_write_file_0600(const char *path, const void *data, size_t len);
 /* The destination must be a fresh, zero-filled mapping (16 KiB host-page aligned for full page-level fault skipping). */
 bool vphone_snap_read_fresh_ram(FILE *file, uint8_t *dst, size_t len);
+
+/* The destination range must be zero-filled (e.g. newly extended with ftruncate). */
+bool vphone_snap_write_sparse_ram(int fd, uint64_t at, const uint8_t *src, size_t len);
 int vphone_snap_clone_file_mode(const char *src, const char *dst, unsigned int mode);
 int vphone_snap_clone_or_copy_file(const char *src, const char *dst);
 int vphone_snap_is_snapshot_dir(const char *dir);
