@@ -314,6 +314,89 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+watch_bg_logs() {
+  local log_file once=0 quiet=0 lines=50 tail_pid=0
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -f|--file)
+        shift
+        log_file="${1:-}"
+        ;;
+      -n|--lines)
+        shift
+        lines="${1:-50}"
+        ;;
+      --once)
+        once=1
+        ;;
+      -q|--quiet)
+        quiet=1
+        ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: watch_bg_logs [-f FILE] [-n LINES] [--once] [-q|--quiet]
+  -f, --file FILE    Path to log file (defaults to nexus_mcp_bridge.log)
+  -n, --lines N      Initial line count to display (default: 50)
+  --once             Print recent lines and exit without following
+  -q, --quiet        Suppress status messages when log is missing
+EOF
+        return 0
+        ;;
+      *)
+        [ "$quiet" -eq 0 ] && printf 'watch_bg_logs: unknown option: %s\n' "$1" >&2
+        return 2
+        ;;
+    esac
+    shift
+  done
+
+  if [ -z "${log_file:-}" ]; then
+    local log_dir="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/nexus"
+    log_file="${NEXUS_BRIDGE_LOG:-$log_dir/nexus_mcp_bridge.log}"
+  fi
+
+  if [ ! -e "$log_file" ] || [ ! -r "$log_file" ]; then
+    [ "$quiet" -eq 0 ] && printf 'watch_bg_logs: log not found or unreadable: %s\n' "$log_file" >&2
+    return 0
+  fi
+
+  if ! command -v tail >/dev/null 2>&1; then
+    [ "$quiet" -eq 0 ] && printf 'watch_bg_logs: tail not found\n' >&2
+    return 0
+  fi
+
+  case "$lines" in
+    ''|*[!0-9]*) lines=50 ;;
+  esac
+
+  if [ "$once" -eq 1 ]; then
+    tail -n "$lines" -- "$log_file" 2>/dev/null || true
+    return 0
+  fi
+
+  _watch_bg_logs_cleanup() {
+    if [ "$tail_pid" -gt 0 ] && kill -0 "$tail_pid" 2>/dev/null; then
+      kill "$tail_pid" 2>/dev/null || true
+      wait "$tail_pid" 2>/dev/null || true
+    fi
+    trap - INT TERM PIPE
+  }
+
+  trap '_watch_bg_logs_cleanup; return 0' INT TERM PIPE
+
+  # Follow by descriptor/path safely; fall back if BusyBox/Toybox lacks -F
+  if tail -n "$lines" -F -- "$log_file" 2>/dev/null & then
+    tail_pid=$!
+  else
+    tail -n "$lines" -f -- "$log_file" 2>/dev/null &
+    tail_pid=$!
+  fi
+
+  wait "$tail_pid" 2>/dev/null || true
+  _watch_bg_logs_cleanup
+  return 0
+}
 
 # Streamlit
 .streamlit/secrets.toml
