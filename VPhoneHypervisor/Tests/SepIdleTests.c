@@ -109,10 +109,11 @@ int main(int argc, char **argv) {
     atomic_store(&shm.in_tz0, 1);
     int active = sep_idle_poll_ms(c, 0, 0);
     assert(active == 1);
-    const int expected_backoff[] = {1, 1, 4, 1, 16, 1, 64, 1, 160, 1, 160};
+    const int expected_backoff[] = {1, 1, 4, 1, 16, 1, 64, 1, 160, 1, 160, 1};
+    c->idle_probes = 0;
     for (uint32_t k = 0; k < sizeof(expected_backoff) / sizeof(expected_backoff[0]); k++) {
-        c->idle_probes = k;
         assert(sep_idle_poll_ms(c, 0, 0) == expected_backoff[k]);
+        sep_idle_note_probe(c);
     }
     assert(sep_idle_poll_ms(c, 'K', 0) == active);
     assert(sep_idle_poll_ms(c, 'R', 0) == active);

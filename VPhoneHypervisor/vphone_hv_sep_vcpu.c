@@ -1056,6 +1056,11 @@ static int sep_idle_poll_ms(const sep_child_t *c, char previous, uint64_t now) {
     return until >= 250 ? 250 : (int)until + probe_ms;
 }
 
+static void sep_idle_note_probe(sep_child_t *c) {
+    /* Alternate 8 <-> 9 at the 160 ms cap so active probes stay paired (160, 1). */
+    c->idle_probes = c->idle_probes < 9U ? c->idle_probes + 1U : 8U;
+}
+
 static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, uint64_t ap_size,
                            const char *opensep_path, const char *sepfw_path, const char *storage_path,
                            int cmd_rd, int evt_wr) {
@@ -1094,7 +1099,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
                 pthread_mutex_lock(&c.wake_lock);
                 if (c.vcpu_ok && !c.paused && !atomic_load(&c.shm->paused_req)) {
                     c.checking_idle = hv_vcpus_exit(&c.vcpu, 1) == HV_SUCCESS;
-                    if (c.checking_idle && c.idle_probes < 10U) c.idle_probes++;
+                    if (c.checking_idle) sep_idle_note_probe(&c);
                 }
                 pthread_mutex_unlock(&c.wake_lock);
                 continue;
