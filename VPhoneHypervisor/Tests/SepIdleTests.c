@@ -2,6 +2,8 @@
  * image, firmware, application or data files required. */
 #include "../vphone_hv_sep_vcpu.c"
 #include <assert.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 #define HV_OK(call) assert((call) == HV_SUCCESS)
 
@@ -106,6 +108,109 @@ int main(int argc, char **argv) {
     assert(c);
     sep_shm_t shm = {0};
     atomic_flag_clear(&shm.lock);
+    if (argc == 2 && !strcmp(argv[1], "--lost-parent")) {
+        alarm(10);
+        /* 1) Real MAP_SHARED shm_lock across fork(): parent holds shm->lock and is killed
+         *    with SIGKILL while the child worker spins in shm_lock() and must exit 0. */
+        sep_shm_t *shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE,
+                                 MAP_ANON | MAP_SHARED, -1, 0);
+        assert(shared != MAP_FAILED);
+        atomic_flag_clear(&shared->lock);
+        int p_ready[2], p_exit[2];
+        assert(pipe(p_ready) == 0 && pipe(p_exit) == 0);
+        pid_t mid = fork();
+        assert(mid >= 0);
+        if (mid == 0) {
+            close(p_ready[0]);
+            close(p_exit[0]);
+            shm_lock(shared);
+            pid_t worker = fork();
+            assert(worker >= 0);
+            if (worker == 0) {
+                alarm(5);
+                vphone_sep_int_parent_pid = getppid();
+                assert(vphone_sep_int_parent_pid > 1);
+                pid_t me = getpid();
+                assert(write(p_ready[1], &me, sizeof(me)) == (ssize_t)sizeof(me));
+                close(p_ready[1]);
+                /* p_exit[1] stays open until _exit(0) inside shm_lock(). */
+                shm_lock(shared);
+                /* Unreachable: parent was SIGKILLed while holding shared->lock. */
+                char bad = 'X';
+                (void)write(p_exit[1], &bad, 1);
+                _exit(1);
+            }
+            close(p_ready[1]);
+            close(p_exit[1]);
+            for (;;) pause();
+        }
+        close(p_ready[1]);
+        close(p_exit[1]);
+        pid_t worker_pid = 0;
+        assert(read(p_ready[0], &worker_pid, sizeof(worker_pid)) == (ssize_t)sizeof(worker_pid));
+        close(p_ready[0]);
+        assert(worker_pid > 1);
+        /* Give the worker a moment to enter shm_lock(), then SIGKILL its parent. */
+        usleep(20000);
+        assert(kill(mid, SIGKILL) == 0);
+        int st = 0;
+        assert(waitpid(mid, &st, 0) == mid && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
+        /* Worker must exit well before its alarm(5) without writing 'X', closing p_exit[1] (EOF). */
+        struct pollfd pfd = { .fd = p_exit[0], .events = POLLIN | POLLHUP };
+        int prc = poll(&pfd, 1, 1500);
+        if (prc != 1) (void)kill(worker_pid, SIGKILL);
+        assert(prc == 1);
+        char ch = 0;
+        assert(read(p_exit[0], &ch, 1) == 0);
+        close(p_exit[0]);
+        munmap(shared, sizeof(*shared));
+
+        /* 2) Reparented startup guard: pass valid CLI args + backed shm_fd so removing the
+         *    getppid() <= 1 guard enters sep_child_main() and _exit(1)s before writing to p_rc. */
+        char shm_tpl[] = "/tmp/vphone-sep-idle-shm-XXXXXX";
+        int shm_fd = mkstemp(shm_tpl);
+        assert(shm_fd >= 0);
+        assert(unlink(shm_tpl) == 0);
+        assert(ftruncate(shm_fd, (off_t)sizeof(sep_shm_t)) == 0);
+        char shm_fd_str[16];
+        snprintf(shm_fd_str, sizeof(shm_fd_str), "%d", shm_fd);
+        int p_rc[2];
+        assert(pipe(p_rc) == 0);
+        pid_t mid2 = fork();
+        assert(mid2 >= 0);
+        if (mid2 == 0) {
+            close(p_rc[0]);
+            pid_t orphan = fork();
+            assert(orphan >= 0);
+            if (orphan == 0) {
+                alarm(5);
+                for (int tries = 0; tries < 500 && getppid() > 1; tries++) usleep(5000);
+                char *fake_argv[] = {
+                    "vphone-hv",
+                    "--shm-fd", shm_fd_str,
+                    "--cmd-fd", "0",
+                    "--evt-fd", "0",
+                    "--opensep", "/nonexistent-opensep-bin",
+                    NULL
+                };
+                int rc = (getppid() <= 1) ? vphone_hv_sep_worker_main(9, fake_argv) : -1;
+                assert(write(p_rc[1], &rc, sizeof(rc)) == (ssize_t)sizeof(rc));
+                close(p_rc[1]);
+                _exit(0);
+            }
+            close(p_rc[1]);
+            _exit(0);
+        }
+        close(p_rc[1]);
+        close(shm_fd);
+        assert(waitpid(mid2, &st, 0) == mid2);
+        int orphan_rc = -1;
+        assert(read(p_rc[0], &orphan_rc, sizeof(orphan_rc)) == (ssize_t)sizeof(orphan_rc));
+        close(p_rc[0]);
+        assert(orphan_rc == 1);
+        puts("SEP lost-parent SIGKILL and reparented-startup tests passed");
+        return 0;
+    }
     atomic_store(&shm.in_tz0, 1);
     int active = sep_idle_poll_ms(c, 0, 0);
     assert(active == 1);

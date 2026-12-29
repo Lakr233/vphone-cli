@@ -32,12 +32,22 @@ typedef struct {
 
 typedef struct { bool pair, load; uint32_t sz; int rt1, rt2, rn; int64_t wb; } isv0_t;
 
+/* Process-local, set only at worker entry, before starting any threads. */
+extern pid_t vphone_sep_int_parent_pid;
+
 static inline bool shm_try_lock(sep_shm_t *shm) {
     return !atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire);
 }
 
 static inline void shm_lock(sep_shm_t *shm) {
+    unsigned spins = 0;
     while (!shm_try_lock(shm)) {
+        /* A force-stopped AP may have owned this flag. Its worker must not
+         * spin forever or try to recover a partially updated mailbox. */
+        if (++spins == 256) {
+            if (vphone_sep_int_parent_pid > 0 && getppid() != vphone_sep_int_parent_pid) _exit(0);
+            spins = 0;
+        }
         sched_yield();
     }
 }
