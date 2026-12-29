@@ -1289,9 +1289,14 @@ static void test_write_sparse_ram(void) {
         int fd = fileno(file);
         /* SEP state follows an unaligned header, main RAM starts at 0. */
         uint64_t at = kind == 2 ? 0 : 1656;
-        assert(ftruncate(fd, (off_t)(at + size)) == 0);
         if (at) assert(pwrite(fd, "prefix", 6, 0) == 6);
+        assert(ftruncate(fd, (off_t)(at + size)) == 0);
         assert(vphone_snap_write_sparse_ram(fd, at, src, size));
+        if (kind == 0) {
+            struct stat st;
+            assert(fsync(fd) == 0 && fstat(fd, &st) == 0);
+            assert((uint64_t)st.st_blocks * 512 < size / 2);
+        }
         assert(lseek(fd, 0, SEEK_END) == (off_t)(at + size));
         assert(pread(fd, dst, size, (off_t)at) == (ssize_t)size);
         assert(memcmp(src, dst, size) == 0);

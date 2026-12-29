@@ -13,8 +13,9 @@
 
 static const uint8_t zero_page[16384] = {0};
 
-/* Dump only nonzero pages. Consecutive pages share a bounded write, so
- * gigabyte-sized guests don't issue a syscall for every 16 KiB page. */
+/* Dump only nonzero 16 KiB pages. Consecutive non-zero pages share a
+ * bounded write (up to 1 MiB) so multi-megabyte snapshot regions such as
+ * the 64 MiB SEP TZ0 region do not issue a syscall for every page. */
 bool vphone_snap_write_sparse_ram(int fd, uint64_t at, const uint8_t *src, size_t len) {
     if (fd < 0 || (!src && len) || at > INT64_MAX || len > INT64_MAX - at) return false;
     size_t start = 0;
@@ -39,15 +40,14 @@ bool vphone_snap_write_sparse_ram(int fd, uint64_t at, const uint8_t *src, size_
 bool vphone_snap_read_fresh_ram(FILE *file, uint8_t *dst, size_t len) {
     /* A single nonzero byte requires a private page. Keep zero pages untouched
      * so the host can leave their backing storage unallocated. */
-    static const uint8_t zeros[16384] = {0};
-    uint8_t buffer[4 * sizeof(zeros)];
+    uint8_t buffer[4 * sizeof(zero_page)];
     while (len) {
         size_t bytes = len < sizeof(buffer) ? len : sizeof(buffer);
         if (fread(buffer, 1, bytes, file) != bytes) return false;
-        for (size_t offset = 0; offset < bytes; offset += sizeof(zeros)) {
+        for (size_t offset = 0; offset < bytes; offset += sizeof(zero_page)) {
             size_t size = bytes - offset;
-            if (size > sizeof(zeros)) size = sizeof(zeros);
-            if (memcmp(buffer + offset, zeros, size) != 0)
+            if (size > sizeof(zero_page)) size = sizeof(zero_page);
+            if (memcmp(buffer + offset, zero_page, size) != 0)
                 memcpy(dst + offset, buffer + offset, size);
         }
         dst += bytes;
