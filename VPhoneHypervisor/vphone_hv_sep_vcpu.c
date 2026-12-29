@@ -58,6 +58,7 @@ typedef struct {
     bool snap_load_mode;
     bool parked; /* Written under wake_lock and spi_lock. Read under either lock. */
     uint64_t park_timer_at; /* wake_lock, host nanoseconds. */
+    uint32_t idle_probes; /* wake_lock: consecutive active probes without parking. */
     bool allow_park; /* Immutable after vCPU thread start. */
     bool checking_idle; /* wake_lock: this cancel was requested by the idle timer. */
     bool reported_park;
@@ -664,6 +665,7 @@ static void sep_try_park(sep_child_t *c, hv_vcpu_t *v, hv_vcpu_exit_t **ex,
      * thread acquires wake_lock before referencing the vCPU, so it cannot
      * cancel the old ID between destroy and publishing the replacement. */
     c->park_timer_at = now + ns;
+    c->idle_probes = 0;
     c->parked = true;
     c->vcpu_ok = false;
     pthread_mutex_unlock(&c->spi_lock);
@@ -1034,13 +1036,20 @@ static void child_start_vcpu(sep_child_t *c) {
     while (!atomic_load(&c->shm->started) && !atomic_load(&c->shm->stop)) usleep(1000);
 }
 
-/* Run two short probes while active. Once parked, wake on pipe traffic or
- * just after the guest timer. Keep a bounded fallback for shared-memory
- * wakeups. A kick or resume can race the transition out of parked state. */
+/* Run active probes in 1 ms pairs so consecutive WFI detection stays fast.
+ * When active probes do not lead to parking (busy SEP or timer < 35 ms),
+ * back off exponentially between pairs (4 -> 16 -> 64 -> 160 ms cap).
+ * Once parked, wake on pipe traffic or just after the guest timer. */
 static int sep_idle_poll_ms(const sep_child_t *c, char previous, uint64_t now) {
     const int probe_ms = 1;
     if (c->paused) return 250;
-    if (!c->parked || previous == 'K' || previous == 'R') return probe_ms;
+    if (previous == 'K' || previous == 'R') return probe_ms;
+    if (!c->parked) {
+        if (c->idle_probes < 2U || (c->idle_probes & 1U)) return probe_ms;
+        uint32_t pair = (c->idle_probes / 2U) - 1U;
+        int backoff = pair >= 3U ? 160 : (4 << (pair * 2U));
+        return backoff > 160 ? 160 : backoff;
+    }
     if (!c->park_timer_at) return 2;
     if (c->park_timer_at <= now) return probe_ms;
     uint64_t until = (c->park_timer_at - now) / 1000000ULL;
@@ -1085,6 +1094,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
                 pthread_mutex_lock(&c.wake_lock);
                 if (c.vcpu_ok && !c.paused && !atomic_load(&c.shm->paused_req)) {
                     c.checking_idle = hv_vcpus_exit(&c.vcpu, 1) == HV_SUCCESS;
+                    if (c.checking_idle && c.idle_probes < 10U) c.idle_probes++;
                 }
                 pthread_mutex_unlock(&c.wake_lock);
                 continue;
@@ -1129,6 +1139,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
         } else if (cmd == 'K') {
             child_sync_spi(&c);
             pthread_mutex_lock(&c.wake_lock);
+            c.idle_probes = 0;
             atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
             pthread_cond_broadcast(&c.rx_sep_cv);
             if (c.vcpu_ok) hv_vcpus_exit(&c.vcpu, 1);
@@ -1144,6 +1155,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
             pthread_mutex_unlock(&c.wake_lock);
         } else if (cmd == 'R') {
             pthread_mutex_lock(&c.wake_lock);
+            c.idle_probes = 0;
             c.paused = false;
             atomic_store_explicit(&c.shm->paused_req, 0, memory_order_release);
             atomic_store_explicit(&c.shm->paused_ack, 0, memory_order_release);
