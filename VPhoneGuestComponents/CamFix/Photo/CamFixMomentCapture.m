@@ -129,7 +129,28 @@ BOOL cfx_delegate_registers_still_requests(id delegate) {
   return [delegate respondsToSelector:NSSelectorFromString(@"_resultsQueueRegisteredStillImageRequests")];
 }
 
+// Report a capture that produced no photo. Without this the client waits
+// forever and its shutter appears dead.
+static void cfx_fail_capture(id output, id delegate, int64_t uid) {
+  NSError *err = [NSError errorWithDomain:AVFoundationErrorDomain
+                                     code:-11800
+                                 userInfo:@{NSLocalizedDescriptionKey:@"Unable to take the photo. Try again."}];
+  id resolved = cfx_build_minimal_resolved(uid);
+  SEL finishSel = @selector(captureOutput:didFinishCaptureForResolvedSettings:error:);
+  if ([delegate respondsToSelector:finishSel]) {
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(delegate, finishSel, output, resolved, err);
+  }
+  SEL stillSel = NSSelectorFromString(@"_didFinishStillImageCaptureForUniqueID:error:");
+  if ([delegate respondsToSelector:stillSel]) {
+    ((void (*)(id, SEL, int64_t, id))objc_msgSend)(delegate, stillSel, uid, err);
+  }
+}
+
 void cfx_drive_capture(id output, id delegate, id settings) {
+  // UIImagePickerController clients load CameraUI long after AVFCapture, so
+  // the request class was still missing when the hooks were installed.
+  // class_addMethod leaves stubs that are already there alone.
+  cfx_install_capturerequest_stubs();
   // The photo comes from the camera the output is bound to.
   int cam = cfx_output_vcam_index(output);
   // Extract uniqueID from AVMomentCaptureSettings.
@@ -176,13 +197,7 @@ void cfx_drive_capture(id output, id delegate, id settings) {
   IOSurfaceRef surf = cfx_build_iosurface_from_shm(cam, &w, &h);
   if (!surf || !w || !h) {
     cfxlog(@"[drive] no IOSurface — falling back to error finish");
-    NSError *err = [NSError errorWithDomain:AVFoundationErrorDomain
-                                       code:-11800
-                                   userInfo:@{NSLocalizedDescriptionKey:@"Unable to take the photo. Try again."}];
-    SEL finishSel = @selector(captureOutput:didFinishCaptureForResolvedSettings:error:);
-    if ([delegate respondsToSelector:finishSel]) {
-      ((void (*)(id, SEL, id, id, id))objc_msgSend)(delegate, finishSel, output, nil, err);
-    }
+    cfx_fail_capture(output, delegate, uid);
     if (surf) CFRelease(surf);
     return;
   }
@@ -192,7 +207,8 @@ void cfx_drive_capture(id output, id delegate, id settings) {
   id photo = cfx_build_avcapturephoto_with_request(surf, w, h, captureRequest);
   CFRelease(surf);  // photo retains it
   if (!photo) {
-    cfxlog(@"[drive] no AVCapturePhoto — abort");
+    cfxlog(@"[drive] no AVCapturePhoto — reporting an error");
+    cfx_fail_capture(output, delegate, uid);
     return;
   }
 
