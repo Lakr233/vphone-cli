@@ -21,7 +21,7 @@ extension GuestAPI {
             return try sizedScreenshot(try GuestScreenshotSizing.parse(params))
         case .appsList:
             let filter = params["filter"] as? String ?? "all"
-            let apps = try listedApps()
+            let apps = try listedApps(bundleID: params["bundle_id"] as? String)
             let pids = try Dictionary(
                 GuestAppLookup.running().compactMap { app -> (String, Int)? in
                     guard let id = app["bundle_id"] as? String, let pid = app["pid"] as? Int else { return nil }

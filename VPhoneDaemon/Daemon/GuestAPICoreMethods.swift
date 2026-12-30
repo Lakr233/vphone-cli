@@ -84,7 +84,8 @@ enum CoreMethod: String, GuestMethod {
                                                     .required("point_width", .number),
                                                     .required("region", .object),
                                                     .required("width", .integer)])
-        case .appsList: MethodSpec(.optional("filter", .string, "Which apps to list", values: ["all", "running", "user", "system"], default: "all"),
+        case .appsList: MethodSpec(.optional("bundle_id", .string, "Restrict results to an exact bundle identifier"),
+                                    .optional("filter", .string, "Which apps to list", values: ["all", "running", "user", "system"], default: "all"),
                                     summary: "List installed apps with bundle id, name, version, type, and running state.", result: [.required("apps", .array)], paged: MethodSpec.Paged(key: "apps", order: .keys(["bundle_id", "path"])))
         case .appsSearch: MethodSpec(.required("query", .string, "Text to match against app names and bundle ids"),
                                       summary: "Search installed apps by name or bundle id.", result: [.required("apps", .array), .required("query", .string)])

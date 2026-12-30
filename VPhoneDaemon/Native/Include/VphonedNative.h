@@ -268,6 +268,8 @@ NSDictionary<NSString *, id> * _Nonnull vp_hid_input_devices(void);
 /// does not list it or is still installing it, and for a part of the system
 /// such as SpringBoard.
 NSDictionary<NSString *, NSString *> * _Nullable vp_app_record(NSString * _Nonnull bundleID);
+/// The complete icli row of a registered container app, or nil for a full lookup.
+NSDictionary<NSString *, id> * _Nullable vp_app_details(NSString * _Nonnull bundleID);
 /// `bundle_id` and `pid` of every app RunningBoard reports as running. With an
 /// executable also each process that runs it, marked with `runs_executable`.
 /// nil when RunningBoard or the process list cannot be read.
