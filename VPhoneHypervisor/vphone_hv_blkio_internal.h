@@ -78,6 +78,7 @@ struct blkio_backend {
 blkio_backend_t *blkio_nbd_open(const char *url, bool read_only, const vphone_blkio_options_t *o,
                                 char *err, size_t err_cap);
 blkio_backend_t *blkio_file_open(const char *path, bool read_only, char *err, size_t err_cap);
+blkio_backend_t *blkio_host_open(vphone_blkio_host_t host, bool read_only, char *err, size_t err_cap);
 
 /* ---- Worker pool (vphone_hv_blkio_file.c) ---- */
 
