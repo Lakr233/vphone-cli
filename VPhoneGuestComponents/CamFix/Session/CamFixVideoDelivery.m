@@ -2,6 +2,7 @@
 // sessions whose capture graph never runs.
 
 #import "CamFixPrivate.h"
+#include <stdatomic.h>
 #include "CamFixFrameGeometry.h"
 #include "CamFixSessionReference.h"
 
@@ -51,7 +52,7 @@ BOOL cfx_has_vcam_sessions(void) {
   NSArray *sessions = cfx_vcam_sessions.allObjects;
   pthread_mutex_unlock(&cfx_vcam_sessions_lock);
   for (AVCaptureSession *sess in sessions) {
-    if (!cfx_session_is_client_stopped(sess) && cfx_session_vcam_index(sess) >= 0) {
+    if (cfx_session_is_vcam_running(sess) && cfx_session_vcam_index(sess) >= 0) {
       return YES;
     }
   }
@@ -84,9 +85,25 @@ static int cfx_connection_angle(id conn) {
   return ((int)lround(a / 90.0) & 3) * 90;
 }
 
+// Dimensions reported in AVCaptureVideoDataOutput.videoSettings (already
+// oriented for the output's connection by AVFoundation); 0 x 0 when absent.
+static void cfx_output_settings_size(id out, uint32_t *w, uint32_t *h) {
+  *w = 0;
+  *h = 0;
+  NSDictionary *settings = nil;
+  @try { settings = [out valueForKey:@"videoSettings"]; } @catch (NSException *e) {}
+  if (![settings isKindOfClass:[NSDictionary class]]) return;
+  id wObj = settings[(NSString *)kCVPixelBufferWidthKey];
+  id hObj = settings[(NSString *)kCVPixelBufferHeightKey];
+  if ([wObj respondsToSelector:@selector(unsignedIntValue)] &&
+      [hObj respondsToSelector:@selector(unsignedIntValue)]) {
+    *w = [wObj unsignedIntValue];
+    *h = [hObj unsignedIntValue];
+  }
+}
+
 // Landscape size a session preset delivers on a real camera; 0 x 0 when the
-// preset does not pin one (Photo, High, InputPriority), so the frame's own
-// size is kept.
+// preset does not pin one (Photo, High, InputPriority).
 static void cfx_preset_size(id out, uint32_t *w, uint32_t *h) {
   NSString *preset = nil;
   @try { preset = [[out valueForKey:@"session"] valueForKey:@"sessionPreset"]; }
@@ -95,7 +112,9 @@ static void cfx_preset_size(id out, uint32_t *w, uint32_t *h) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     sizes = @{
+      AVCaptureSessionPresetLow: @[@192, @144],
       AVCaptureSessionPreset352x288: @[@352, @288],
+      AVCaptureSessionPresetMedium: @[@480, @360],
       AVCaptureSessionPreset640x480: @[@640, @480],
       AVCaptureSessionPreset1280x720: @[@1280, @720],
       AVCaptureSessionPreset1920x1080: @[@1920, @1080],
@@ -108,31 +127,117 @@ static void cfx_preset_size(id out, uint32_t *w, uint32_t *h) {
   *h = [wh[1] unsignedIntValue];
 }
 
+// Active device format dimensions for the connection's (or session's) vcam
+// device, in unrotated sensor orientation; 0 x 0 when unavailable.
+static void cfx_active_format_size(id out, id conn, uint32_t *w, uint32_t *h) {
+  *w = 0;
+  *h = 0;
+  Class devInputCls = NSClassFromString(@"AVCaptureDeviceInput");
+  if (!devInputCls) return;
+  id dev = nil;
+  @try {
+    for (id port in [conn valueForKey:@"inputPorts"]) {
+      id inp = [port valueForKey:@"input"];
+      if (![inp isKindOfClass:devInputCls]) continue;
+      id candidate = [inp valueForKey:@"device"];
+      if (cfx_vcam_index_for_uid([candidate valueForKey:@"uniqueID"]) >= 0) {
+        dev = candidate;
+        break;
+      }
+    }
+    if (!dev) {
+      id sess = [out valueForKey:@"session"];
+      for (id inp in [sess valueForKey:@"inputs"]) {
+        if (![inp isKindOfClass:devInputCls]) continue;
+        id candidate = [inp valueForKey:@"device"];
+        if (cfx_vcam_index_for_uid([candidate valueForKey:@"uniqueID"]) >= 0) {
+          dev = candidate;
+          break;
+        }
+      }
+    }
+    id fmt = [dev valueForKey:@"activeFormat"];
+    if (fmt && [fmt respondsToSelector:@selector(formatDescription)]) {
+      CMFormatDescriptionRef desc =
+          ((CMFormatDescriptionRef (*)(id, SEL))objc_msgSend)(fmt, @selector(formatDescription));
+      if (desc) {
+        CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(desc);
+        if (dims.width > 0 && dims.height > 0) {
+          *w = (uint32_t)dims.width;
+          *h = (uint32_t)dims.height;
+        }
+      }
+    }
+  } @catch (NSException *e) {}
+}
+
+static void cfx_target_size_for(id out, id conn, int angle, uint32_t *tw, uint32_t *th,
+                                uint32_t *swOut, uint32_t *shOut,
+                                uint32_t *pwOut, uint32_t *phOut) {
+  uint32_t sw = 0, sh = 0, pw = 0, ph = 0, aw = 0, ah = 0;
+  cfx_output_settings_size(out, &sw, &sh);
+  cfx_preset_size(out, &pw, &ph);
+  cfx_active_format_size(out, conn, &aw, &ah);
+  cfx_resolve_target_size(sw, sh, pw, ph, aw, ah, angle, tw, th);
+  if (swOut) *swOut = sw;
+  if (shOut) *shOut = sh;
+  if (pwOut) *pwOut = pw;
+  if (phOut) *phOut = ph;
+}
+
 static id cfx_first_video_connection(id out) {
   NSArray *conns = nil;
   @try { conns = [out valueForKey:@"connections"]; } @catch (NSException *e) {}
   return conns.firstObject;
 }
 
-// The size this output's frames will have: the preset turned for the
-// connection, or the portrait / landscape crop of the frame of the camera
-// the output is bound to.
+// The size this output's frames will have: videoSettings / preset / active
+// format turned for the connection, or the portrait / landscape crop of the
+// frame of the camera the output is bound to.
 BOOL cfx_output_frame_size(id out, uint32_t *w, uint32_t *h) {
-  uint32_t pw = 0, ph = 0, fw = 0, fh = 0;
-  cfx_preset_size(out, &pw, &ph);
+  uint32_t tw = 0, th = 0, fw = 0, fh = 0;
+  id conn = cfx_first_video_connection(out);
+  int angle = cfx_connection_angle(conn);
+  cfx_target_size_for(out, conn, angle, &tw, &th, NULL, NULL, NULL, NULL);
   int cam = cfx_output_vcam_index(out);
   if (cam < 0 || !cfx_shm_frame_size(cam, &fw, &fh)) return NO;
   cfx_frame_plan_t plan;
   double extra = [cfx_overrides()[@"zoom"] doubleValue];
   if (!(extra >= 1.0)) extra = 1.0;
   double zoom = cfx_device_zoom_for_camera(cam) * extra;
-  if (cfx_frame_plan(fw, fh, pw, ph, cfx_connection_angle(cfx_first_video_connection(out)),
-                     zoom, &plan) != 0) {
+  if (cfx_frame_plan(fw, fh, tw, th, angle, zoom, &plan) != 0) {
     return NO;
   }
   *w = plan.out_w;
   *h = plan.out_h;
   return YES;
+}
+
+// Per-connection in-flight token used to honor alwaysDiscardsLateVideoFrames:
+// while the client's callback queue is busy processing a frame, late ticks are
+// dropped before allocating/scaling another IOSurface.
+@interface CfxVideoConnectionGate : NSObject {
+ @public
+  _Atomic int inFlight;
+}
+@end
+
+@implementation CfxVideoConnectionGate
+@end
+
+static const char kCFXConnectionGateKey = 0;
+static pthread_mutex_t cfx_conn_gate_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static CfxVideoConnectionGate *cfx_gate_for_connection(id conn) {
+  pthread_mutex_lock(&cfx_conn_gate_lock);
+  CfxVideoConnectionGate *gate = objc_getAssociatedObject(conn, &kCFXConnectionGateKey);
+  if (!gate) {
+    gate = [[CfxVideoConnectionGate alloc] init];
+    objc_setAssociatedObject(conn, &kCFXConnectionGateKey, gate,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  pthread_mutex_unlock(&cfx_conn_gate_lock);
+  return gate;
 }
 
 static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
@@ -146,12 +251,12 @@ static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
   double extra = [ov[@"zoom"] doubleValue];
   if (!(extra >= 1.0)) extra = 1.0;
   double zoom = cfx_device_zoom_for_camera(cam) * extra;
-  uint32_t pw = 0, ph = 0;
-  cfx_preset_size(out, &pw, &ph);
+  uint32_t tw = 0, th = 0, sw = 0, sh = 0, pw = 0, ph = 0;
+  cfx_target_size_for(out, conn, angle, &tw, &th, &sw, &sh, &pw, &ph);
 
   uint32_t w = 0, h = 0;
   CMSampleBufferRef sb =
-      cfx_build_oriented_cmsb(cam, fmt, pw, ph, angle, zoom, turns, mirror, &w, &h);
+      cfx_build_oriented_cmsb(cam, fmt, tw, th, angle, zoom, turns, mirror, &w, &h);
   // Override `dumpFrame`: every 3 s, save what the client receives.
   static CFAbsoluteTime dumpedAt = 0;
   if (sb && [ov[@"dumpFrame"] boolValue] && CFAbsoluteTimeGetCurrent() - dumpedAt > 3) {
@@ -167,9 +272,9 @@ static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
                  ((uint64_t)w << 40) ^ (uint64_t)h;
   if (sb && key != shapeKey) {
     shapeKey = key;
-    cfxlog(@"[video delivery] shape fmt=%.4s preset=%ux%u angle=%d turns=%d mirror=%d zoom=%.2f -> %ux%u",
-           (char *)&(uint32_t){CFSwapInt32HostToBig(fmt)}, pw, ph, angle, turns & 3, mirror,
-           zoom, w, h);
+    cfxlog(@"[video delivery] shape fmt=%.4s settings=%ux%u preset=%ux%u angle=%d turns=%d mirror=%d zoom=%.2f -> %ux%u",
+           (char *)&(uint32_t){CFSwapInt32HostToBig(fmt)}, sw, sh, pw, ph, angle, turns & 3,
+           mirror, zoom, w, h);
   }
   return sb;
 }
@@ -183,6 +288,7 @@ void cfx_deliver_video_frames_once(void) {
   if (!dataOutCls) return;
 
   for (id sess in sessions) {
+    if (!cfx_session_is_vcam_running(sess)) continue;
     if (cfx_session_vcam_index(sess) < 0) continue;
     NSArray *outputs = nil;
     @try { outputs = [sess valueForKey:@"outputs"]; } @catch (NSException *e) { continue; }
@@ -193,17 +299,40 @@ void cfx_deliver_video_frames_once(void) {
       @try { delegate = [out valueForKey:@"sampleBufferDelegate"]; } @catch (NSException *e) {}
       @try { q = [out valueForKey:@"sampleBufferCallbackQueue"]; } @catch (NSException *e) {}
       if (!delegate) continue;
+      BOOL discardLate = YES;
+      @try {
+        id flag = [out valueForKey:@"alwaysDiscardsLateVideoFrames"];
+        if (flag) discardLate = [flag boolValue];
+      } @catch (NSException *e) {}
       NSArray *conns = nil;
       @try { conns = [out valueForKey:@"connections"]; } @catch (NSException *e) {}
       for (id conn in conns) {
         BOOL enabled = NO;
         @try { enabled = [[conn valueForKey:@"enabled"] boolValue]; } @catch (NSException *e) {}
         if (!enabled) continue;
+        BOOL active = YES;
+        @try {
+          id flag = [conn valueForKey:@"active"];
+          if (flag) active = [flag boolValue];
+        } @catch (NSException *e) {}
+        if (!active) continue;
         int cam = cfx_connection_vcam_index(conn);
         if (cam < 0) cam = cfx_session_vcam_index(sess);
         if (cam < 0) continue;
+        CfxVideoConnectionGate *gate = discardLate ? cfx_gate_for_connection(conn) : nil;
+        if (gate) {
+          int expected = 0;
+          if (!atomic_compare_exchange_strong_explicit(&gate->inFlight, &expected, 1,
+                                                       memory_order_acq_rel,
+                                                       memory_order_relaxed)) {
+            continue;
+          }
+        }
         CMSampleBufferRef sb = cfx_build_cmsb_for(cam, out, conn);
-        if (!sb) continue;
+        if (!sb) {
+          if (gate) atomic_store_explicit(&gate->inFlight, 0, memory_order_release);
+          continue;
+        }
         cfx_video_deliver_count++;
         dispatch_async(q ?: dispatch_get_main_queue(), ^{
           @autoreleasepool {
@@ -221,6 +350,7 @@ void cfx_deliver_video_frames_once(void) {
               }
             }
             CFRelease(sb);
+            if (gate) atomic_store_explicit(&gate->inFlight, 0, memory_order_release);
           }
         });
       }

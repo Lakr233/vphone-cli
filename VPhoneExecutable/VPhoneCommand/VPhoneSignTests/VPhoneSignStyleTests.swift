@@ -49,6 +49,43 @@ struct VPhoneSignStyleTests {
         }
     }
 
+    @Test
+    func `a file spanning write chunks retains every byte and its permissions`() throws {
+        let manager = FileManager.default
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? manager.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("large.c")
+        let file = directory.appendingPathComponent("large.dylib")
+        // Generate the payload at test time instead of committing a large fixture.
+        try """
+        __attribute__((used)) const unsigned char payload[16 * 1024 * 1024 + 123] = {
+            [0] = 0x5a, [16 * 1024 * 1024] = 0xa5
+        };
+        """.write(to: source, atomically: true, encoding: .utf8)
+        let build = try VPhoneSignFixtures.run(
+            URL(fileURLWithPath: "/usr/bin/xcrun"),
+            ["clang", "-arch", "arm64", "-dynamiclib", source.path, "-o", file.path],
+        )
+        try #require(build.status == 0, "\(build.error)")
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: file.path)
+
+        let signed = try VPhoneSigner.sign(
+            fileAt: file,
+            options: .init(identifier: "large", style: .appleAdHoc),
+        )
+        #expect(signed.count > 16 * 1024 * 1024)
+        #expect(signed.count % (16 * 1024 * 1024) != 0, "the final write must be a partial chunk")
+        #expect(try Data(contentsOf: file) == signed)
+        let attributes = try manager.attributesOfItem(atPath: file.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o555)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path).sorted() == ["large.c", "large.dylib"])
+        let verification = try VPhoneSignFixtures.run(
+            URL(fileURLWithPath: "/usr/bin/codesign"),
+            ["--verify", "-vvv", file.path],
+        )
+        #expect(verification.status == 0, "\(verification.error)")
+    }
+
     // MARK: - Refusing rather than corrupting
 
     @Test

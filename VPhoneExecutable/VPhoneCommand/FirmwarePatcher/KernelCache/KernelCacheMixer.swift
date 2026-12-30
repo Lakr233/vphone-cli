@@ -389,9 +389,9 @@ public final class KernelCacheMixer {
         return try mix(input, extraKexts: extraKexts)
     }
 
-    /// Inject `extraKexts` into a native `vphone600` kernelcache (cloudOS 26.1–26.4 beta,
-    /// where `researchBoardStandsIn` is false): matches the shipped kernelcache against
-    /// `donors/` and `kernels/` recipes by SHA-256, extracts its KDK natively with its
+    /// Inject `extraKexts` into a native `vphone600` kernelcache (where
+    /// `researchBoardStandsIn` is false): matches the shipped kernelcache against
+    /// the recipes of `KernelCacheRecipes.injectableKernels` by SHA-256, extracts its KDK natively with its
     /// symbol map, stages every kext from its `__PRELINK_INFO` plus `extraKexts`, links
     /// via the matching `KernelCollectionToolchain`, runs `finalize` (including
     /// `VMAppleKRWAnchorStamper`), and caches under `mix/vphone600-krw/<key>.im4p`.
@@ -500,7 +500,7 @@ public final class KernelCacheMixer {
         let parsedExtras = try Self.parseExtraKexts(extraKexts)
         let payload = try Self.payload(of: shipped)
         guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else {
-            let supported = (try? recipes.nativeKernels().map(\.id).joined(separator: ", ")) ?? "none"
+            let supported = (try? recipes.injectableKernels().map(\.id).joined(separator: ", ")) ?? "none"
             throw PatcherError.invalidFormat(
                 "no native kernelcache recipe matches SHA-256 \(KernelCacheRecipes.sha256(shipped)) "
                     + "(decompressed \(KernelCacheRecipes.sha256(payload))) for extra kext injection; "
@@ -579,6 +579,7 @@ public final class KernelCacheMixer {
             material += try Data(contentsOf: symbols)
         }
         material += Data("\(Self.revision)|\(KDKExtraction.revision)".utf8)
+        material += Data("|vtables:\(KDKBaseVTableSymbols.revision)".utf8)
         for extra in extraKexts.sorted(by: { $0.bundleIdentifier < $1.bundleIdentifier }) {
             material += Data("|extra:\(extra.bundleIdentifier):\(extra.infoPlistSHA256):\(extra.executableSHA256)".utf8)
         }
@@ -875,8 +876,8 @@ public final class KernelCacheMixer {
                 )
                 known = augmented.known
                 if !augmented.added.isEmpty {
-                    log("  [kc] resolved \(augmented.added.count) base-class vtable symbol(s) for extra kexts")
-                    messages.append("Resolved \(augmented.added.count) base-class vtable symbols: \(augmented.added.map(\.name).joined(separator: ", "))")
+                    log("  [kc] resolved or corrected \(augmented.added.count) base-class vtable symbol(s) for extra kexts")
+                    messages.append("Resolved or corrected \(augmented.added.count) base-class vtable symbols: \(augmented.added.map(\.name).joined(separator: ", "))")
                 }
             }
         }
@@ -1012,6 +1013,7 @@ public final class KernelCacheMixer {
             material += Data("|\(overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))".utf8)
         }
         if !extraKexts.isEmpty {
+            material += Data("|vtables:\(KDKBaseVTableSymbols.revision)".utf8)
             for extra in extraKexts.sorted(by: { $0.bundleIdentifier < $1.bundleIdentifier }) {
                 material += Data("|extra:\(extra.bundleIdentifier):\(extra.infoPlistSHA256):\(extra.executableSHA256)".utf8)
             }

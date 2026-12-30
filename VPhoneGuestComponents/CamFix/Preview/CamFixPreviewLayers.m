@@ -35,9 +35,78 @@ static BOOL cfx_app_in_background = NO;
 static uint64_t cfx_timer_arm_gen = 0;
 static IMP cfx_orig_pv_initWithSession = NULL;
 static IMP cfx_orig_pv_initWithSessionMakeConnection = NULL;
+static IMP cfx_orig_pv_setSession = NULL;
+static IMP cfx_orig_pv_setSessionNoConn = NULL;
+static IMP cfx_orig_pv_isPreviewing = NULL;
+static const char kCFXLayerPreviewingKey = 0;
 
 static void cfx_park_timers_if_backgrounded(void);
 static void cfx_observe_app_lifecycle_once(void);
+
+BOOL cfx_preview_layer_is_previewing(id layer) {
+  if (!layer) return NO;
+  if (![objc_getAssociatedObject(layer, &kCFXLayerPreviewingKey) boolValue]) return NO;
+  AVCaptureSession *session = nil;
+  @try { session = [layer valueForKey:@"session"]; } @catch (NSException *e) {}
+  return session && cfx_session_is_vcam_running(session);
+}
+
+static void cfx_set_layer_previewing_on_main(id layer, BOOL previewing) {
+  if (!layer) return;
+  BOOL current = [objc_getAssociatedObject(layer, &kCFXLayerPreviewingKey) boolValue];
+  if (current == previewing) return;
+  [layer willChangeValueForKey:@"previewing"];
+  objc_setAssociatedObject(layer, &kCFXLayerPreviewingKey,
+                           previewing ? @YES : nil,
+                           OBJC_ASSOCIATION_RETAIN);
+  [layer didChangeValueForKey:@"previewing"];
+}
+
+static void cfx_reset_layer_previewing(id layer) {
+  if (!layer) return;
+  void (^reset)(void) = ^{
+    [cfx_preview_started_layers removeObject:layer];
+    cfx_set_layer_previewing_on_main(layer, NO);
+  };
+  if ([NSThread isMainThread]) {
+    reset();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), reset);
+  }
+}
+
+void cfx_preview_note_session_stopped(AVCaptureSession *session) {
+  if (!session) return;
+  void (^stopOnMain)(BOOL checkStopped) = ^(BOOL checkStopped) {
+    if (checkStopped && cfx_session_is_vcam_running(session)) return;
+    pthread_mutex_lock(&cfx_preview_layers_lock);
+    NSArray *all = cfx_preview_layers.allObjects ?: @[];
+    pthread_mutex_unlock(&cfx_preview_layers_lock);
+    for (AVCaptureVideoPreviewLayer *layer in all) {
+      AVCaptureSession *layerSession = nil;
+      @try { layerSession = layer.session; } @catch (NSException *e) {}
+      if (layerSession == session) {
+        [cfx_preview_started_layers removeObject:layer];
+        cfx_set_layer_previewing_on_main(layer, NO);
+      }
+    }
+  };
+  if ([NSThread isMainThread]) {
+    stopOnMain(NO);
+  } else {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      stopOnMain(YES);
+    });
+  }
+}
+
+static CALayerContentsGravity cfx_ca_gravity_for_preview_layer(AVCaptureVideoPreviewLayer *layer) {
+  NSString *vg = nil;
+  @try { vg = layer.videoGravity; } @catch (NSException *e) {}
+  if ([vg isEqualToString:AVLayerVideoGravityResizeAspect]) return kCAGravityResizeAspect;
+  if ([vg isEqualToString:AVLayerVideoGravityResize]) return kCAGravityResize;
+  return kCAGravityResizeAspectFill;
+}
 
 // Adds the layers and returns how many were new.
 static NSUInteger cfx_preview_add_layers(NSArray *layers) {
@@ -66,7 +135,8 @@ static NSArray *cfx_preview_layers_snapshot(void) {
   for (AVCaptureVideoPreviewLayer *layer in all) {
     AVCaptureSession *session = nil;
     @try { session = layer.session; } @catch (NSException *e) {}
-    if (session && cfx_session_is_client_stopped(session)) continue;
+    if (!session || !cfx_session_is_for_vcam(session)) continue;
+    if (!cfx_session_is_vcam_running(session)) continue;
     [active addObject:layer];
   }
   return active;
@@ -147,15 +217,21 @@ static void cfx_pump_preview_once(void) {
     if (!multi) cfx_preview_posted_multicam = NO;
     BOOL postMulti = multi && !cfx_preview_posted_multicam;
     for (NSUInteger i = 0; i < targets.count; i++) {
-      CALayer *layer = targets[i];
+      AVCaptureVideoPreviewLayer *layer = targets[i];
+      AVCaptureSession *session = nil;
+      @try { session = layer.session; } @catch (NSException *e) {}
+      if (!session || !cfx_session_is_vcam_running(session)) continue;
       layer.contents = images[i];
-      layer.contentsGravity = kCAGravityResizeAspectFill;
+      layer.contentsGravity = cfx_ca_gravity_for_preview_layer(layer);
       BOOL first = ![cfx_preview_started_layers containsObject:layer];
+      if (first) {
+        cfx_set_layer_previewing_on_main(layer, YES);
+        [cfx_preview_started_layers addObject:layer];
+      }
       if (first || postMulti) {
         [[NSNotificationCenter defaultCenter]
             postNotificationName:@"AVCaptureVideoPreviewLayerDidStartRunningNotification"
                           object:layer];
-        if (first) [cfx_preview_started_layers addObject:layer];
         cfxlog(@"posted preview start for %p multi=%d", layer, multi);
       }
     }
@@ -220,12 +296,26 @@ void cfx_preview_start_timer(void) {
   pthread_mutex_unlock(&cfx_timer_state_lock);
 }
 
-static void cfx_adopt_preview_layer(id layer) {
-  cfx_preview_add_layers(@[ layer ]);
-  cfx_preview_start_timer();
+static void cfx_track_preview_layer_for_session(id layer, AVCaptureSession *session) {
+  if (!layer) return;
+  if (session) {
+    cfx_preview_add_layers(@[ layer ]);
+    if (cfx_session_is_for_vcam(session) && cfx_session_is_vcam_running(session)) {
+      cfx_preview_start_timer();
+    }
+  } else {
+    cfx_preview_remove_layer(layer);
+  }
 }
 
 // MARK: - preview layer hooks
+
+static BOOL cfx_pv_isPreviewing_hook(id self, SEL _cmd) {
+  if (cfx_preview_layer_is_previewing(self)) return YES;
+  if (!cfx_orig_pv_isPreviewing) return NO;
+  typedef BOOL (*Fn)(id, SEL);
+  return ((Fn)cfx_orig_pv_isPreviewing)(self, _cmd);
+}
 
 __attribute__((ns_returns_retained))
 static id cfx_pv_initWithSession_hook(id self, SEL _cmd, AVCaptureSession *session) {
@@ -237,7 +327,7 @@ static id cfx_pv_initWithSession_hook(id self, SEL _cmd, AVCaptureSession *sessi
          ret,
          forVcam,
          NSStringFromClass([ret class]));
-  if (ret && forVcam) cfx_adopt_preview_layer(ret);
+  if (ret && session) cfx_track_preview_layer_for_session(ret, session);
   return ret;
 }
 
@@ -260,25 +350,34 @@ static id cfx_pv_initWithSessionMakeConnection_hook(
          ret,
          forVcam,
          NSStringFromClass([ret class]));
-  if (ret && forVcam) cfx_adopt_preview_layer(ret);
+  if (ret && session) cfx_track_preview_layer_for_session(ret, session);
   return ret;
 }
 
-static IMP cfx_orig_pv_setSession = NULL;
-static void cfx_pv_setSession_hook(id self, SEL _cmd, AVCaptureSession *session) {
+static void cfx_pv_setSession_common(id self, SEL _cmd, AVCaptureSession *session, IMP orig,
+                                     const char *label) {
+  AVCaptureSession *oldSession = nil;
+  @try { oldSession = [self valueForKey:@"session"]; } @catch (NSException *e) {}
   typedef void (*Fn)(id, SEL, AVCaptureSession *);
-  ((Fn)cfx_orig_pv_setSession)(self, _cmd, session);
+  ((Fn)orig)(self, _cmd, session);
+  if (oldSession != session) cfx_reset_layer_previewing(self);
   BOOL forVcam = (session != nil) && cfx_session_is_for_vcam(session);
-  cfxlog(@"[PVLayer setSession:%p] self=%p forVcam=%d cls=%@",
+  cfxlog(@"[PVLayer %s:%p] self=%p forVcam=%d cls=%@",
+         label,
          session,
          self,
          forVcam,
          NSStringFromClass([self class]));
-  if (session && forVcam) {
-    cfx_adopt_preview_layer(self);
-  } else {
-    cfx_preview_remove_layer(self);
-  }
+  cfx_track_preview_layer_for_session(self, session);
+}
+
+static void cfx_pv_setSession_hook(id self, SEL _cmd, AVCaptureSession *session) {
+  cfx_pv_setSession_common(self, _cmd, session, cfx_orig_pv_setSession, "setSession");
+}
+
+static void cfx_pv_setSessionNoConn_hook(id self, SEL _cmd, AVCaptureSession *session) {
+  cfx_pv_setSession_common(self, _cmd, session, cfx_orig_pv_setSessionNoConn,
+                           "setSessionWithNoConnection");
 }
 
 void cfx_install_preview_layer_hooks(void) {
@@ -287,9 +386,13 @@ void cfx_install_preview_layer_hooks(void) {
   SEL s1 = @selector(initWithSession:);
   SEL s2 = NSSelectorFromString(@"_initWithSession:makeConnection:");
   SEL s3 = @selector(setSession:);
+  SEL s4 = @selector(setSessionWithNoConnection:);
+  SEL s5 = @selector(isPreviewing);
   Method m1 = class_getInstanceMethod(cls, s1);
   Method m2 = class_getInstanceMethod(cls, s2);
   Method m3 = class_getInstanceMethod(cls, s3);
+  Method m4 = class_getInstanceMethod(cls, s4);
+  Method m5 = class_getInstanceMethod(cls, s5);
   if (m1) {
     cfx_orig_pv_initWithSession =
         method_setImplementation(m1, (IMP)cfx_pv_initWithSession_hook);
@@ -302,10 +405,20 @@ void cfx_install_preview_layer_hooks(void) {
     cfx_orig_pv_setSession =
         method_setImplementation(m3, (IMP)cfx_pv_setSession_hook);
   }
-  cfxlog(@"installed PVLayer hooks (init=%p initMC=%p setSession=%p)",
+  if (m4) {
+    cfx_orig_pv_setSessionNoConn =
+        method_setImplementation(m4, (IMP)cfx_pv_setSessionNoConn_hook);
+  }
+  if (m5) {
+    cfx_orig_pv_isPreviewing =
+        method_setImplementation(m5, (IMP)cfx_pv_isPreviewing_hook);
+  }
+  cfxlog(@"installed PVLayer hooks (init=%p initMC=%p setSession=%p setSessionNC=%p isPreviewing=%p)",
          cfx_orig_pv_initWithSession,
          cfx_orig_pv_initWithSessionMakeConnection,
-         cfx_orig_pv_setSession);
+         cfx_orig_pv_setSession,
+         cfx_orig_pv_setSessionNoConn,
+         cfx_orig_pv_isPreviewing);
 }
 
 // MARK: - preview layer scan
@@ -658,7 +771,7 @@ void cfx_start_scan_timer(void) {
   if (!cfx_app_in_background && cfx_scan_timer && !cfx_scan_timer_armed) {
     cfx_scan_timer_armed = YES;
     dispatch_source_set_timer(cfx_scan_timer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)),
                               1000000000ull,
                               100000000ull);
     cfxlog(@"scan timer armed (1 Hz)");

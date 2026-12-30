@@ -2,6 +2,22 @@
 
 # Camera
 
+## Camera hook: `videoSettings` dimensions and session/preview lifecycle (2026-12-30)
+
+no new patch and no new library; `libcamfix.dylib` changes behaviour only.
+`AVCaptureVideoDataOutput` delivery now resolves frame dimensions from
+`output.videoSettings` (unrotated for portrait connections), `sessionPreset`,
+and `device.activeFormat` so a portrait `720×1280` request no longer receives
+`404×720`, enforces `alwaysDiscardsLateVideoFrames`, and marks IOSurface copies
+Metal/CoreGraphics-compatible. `AVCaptureSession` `isRunning` stays `NO` until
+`startRunning`, fires KVO `@"running"`, `AVCaptureSessionDidStartRunningNotification` /
+`DidStopRunningNotification`, and `AVCaptureInputPortFormatDescriptionDidChangeNotification`,
+and fills `synchronizationClock` / `masterClock` / port `clock` and
+`formatDescription` fallbacks. `AVCaptureVideoPreviewLayer` adopts layers
+created before `addInput:` or via `setSessionWithNoConnection:`, maps
+`videoGravity`, and drives `isPreviewing` with KVO `@"previewing"`. Details:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#videosettings-dimensions-and-sessionpreview-lifecycle-2026-12-30).
+
 ## Camera hook: Dual Capture PiP and movies (2026-12-28)
 
 no new patch and no new library; `libvcamcaptured.dylib` and

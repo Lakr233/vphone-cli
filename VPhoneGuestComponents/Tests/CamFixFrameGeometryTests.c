@@ -104,6 +104,63 @@ int main(void) {
   cfx_frame_plan_t q;
   CHECK(cfx_frame_plan(0, 720, 640, 480, 0, 1, &q) == -1, "empty frame");
 
+  // Issue #1191: AVCaptureVideoDataOutput.videoSettings carries oriented
+  // 720x1280 for a portrait connection while sessionPreset is High (0x0).
+  uint32_t tw = 0, th = 0;
+  cfx_resolve_target_size(720, 1280, 0, 0, 1280, 720, 90, &tw, &th);
+  CHECK(tw == 1280 && th == 720, "settings portrait unrotated %ux%u", tw, th);
+  p = plan(1280, 720, tw, th, 90, 1);
+  CHECK(p.crop_w == 404 && p.crop_h == 720 && p.crop_x == 438 && p.crop_y == 0,
+        "issue 1191 crop %ux%u@%u,%u", p.crop_w, p.crop_h, p.crop_x, p.crop_y);
+  CHECK(p.out_w == 720 && p.out_h == 1280 && p.turns == 0,
+        "issue 1191 portrait out %ux%u turns %d", p.out_w, p.out_h, p.turns);
+  check_inside(p, 1280, 720);
+
+  // Portrait upside-down (270) keeps 720x1280 with turns=2.
+  cfx_resolve_target_size(720, 1280, 0, 0, 1280, 720, 270, &tw, &th);
+  CHECK(tw == 1280 && th == 720, "settings 270 unrotated %ux%u", tw, th);
+  p = plan(1280, 720, tw, th, 270, 1);
+  CHECK(p.out_w == 720 && p.out_h == 1280 && p.turns == 2,
+        "settings 270 out %ux%u turns %d", p.out_w, p.out_h, p.turns);
+
+  // Landscape (0 and 180) keeps 1280x720.
+  cfx_resolve_target_size(1280, 720, 0, 0, 1280, 720, 0, &tw, &th);
+  CHECK(tw == 1280 && th == 720, "settings 0 target %ux%u", tw, th);
+  p = plan(1280, 720, tw, th, 0, 1);
+  CHECK(p.out_w == 1280 && p.out_h == 720 && p.turns == 0, "settings 0 out");
+
+  cfx_resolve_target_size(1280, 720, 0, 0, 1280, 720, 180, &tw, &th);
+  p = plan(1280, 720, tw, th, 180, 1);
+  CHECK(p.out_w == 1280 && p.out_h == 720 && p.turns == 2, "settings 180 out");
+
+  // Custom videoSettings size overrides preset and activeFormat.
+  cfx_resolve_target_size(540, 960, 1280, 720, 1280, 720, 90, &tw, &th);
+  p = plan(1280, 720, tw, th, 90, 1);
+  CHECK(p.out_w == 540 && p.out_h == 960 && p.turns == 0,
+        "custom portrait settings out %ux%u", p.out_w, p.out_h);
+  check_inside(p, 1280, 720);
+
+  cfx_resolve_target_size(640, 480, 1280, 720, 1280, 720, 0, &tw, &th);
+  p = plan(1280, 720, tw, th, 0, 1);
+  CHECK(p.out_w == 640 && p.out_h == 480 && p.turns == 0,
+        "custom landscape settings out %ux%u", p.out_w, p.out_h);
+  check_inside(p, 1280, 720);
+
+  // Fallbacks when videoSettings omits Width/Height: preset first, then activeFormat.
+  cfx_resolve_target_size(0, 0, 640, 480, 1280, 720, 90, &tw, &th);
+  CHECK(tw == 640 && th == 480, "preset fallback %ux%u", tw, th);
+  p = plan(1280, 720, tw, th, 90, 1);
+  CHECK(p.out_w == 480 && p.out_h == 640, "preset fallback portrait out %ux%u", p.out_w, p.out_h);
+
+  cfx_resolve_target_size(0, 0, 0, 0, 1280, 720, 90, &tw, &th);
+  CHECK(tw == 1280 && th == 720, "activeFormat fallback %ux%u", tw, th);
+  p = plan(1280, 720, tw, th, 90, 1);
+  CHECK(p.out_w == 720 && p.out_h == 1280, "activeFormat fallback portrait out %ux%u",
+        p.out_w, p.out_h);
+
+  cfx_resolve_target_size(0, 0, 0, 0, 0, 0, 90, &tw, &th);
+  CHECK(tw == 0 && th == 0, "empty fallback %ux%u", tw, th);
+
   printf("%d checks, %d failures\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

@@ -431,7 +431,11 @@ struct VPhoneMachOImage {
         guard blob.count <= size else {
             throw VPhoneSignError.malformed("the signature grew between being measured and being written")
         }
-        return code + blob + Data(count: size - blob.count)
+        code.append(blob)
+        if blob.count < size {
+            code.append(Data(count: size - blob.count))
+        }
+        return code
     }
 }
 

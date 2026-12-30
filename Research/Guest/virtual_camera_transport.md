@@ -296,7 +296,10 @@ has the provider class but no `FigCaptureSourceManager`, and still serves
 - `CamFix/Session/CamFixSessionGuards.m`: the `isRunning` lie made Camera.app
   log "Session is already running. Skipping call to startRunning", so
   `_setRunning:YES`, which started the preview-layer scan, never came and the
-  viewfinder stayed black. The lie now starts the scan too.
+  viewfinder stayed black. The lie now starts the scan too. (Superseded on
+  2026-12-30: `-isRunning` is now a pure read-only getter that stays `NO` until
+  `-startRunning`, and `-startRunning` / `-addInput:` arm the timers; see
+  [below](#videosettings-dimensions-and-sessionpreview-lifecycle-2026-12-30).)
 
 The daemon only parses the session configuration (`cameraCfgs.count=1`,
 "Wide back BGRA/1280x720"); it never builds a graph or asks the vendor for
@@ -391,7 +394,11 @@ in `AVCaptureSession dealloc`. Registering that dying session in the weak table
 aborts in `objc_storeWeak` → `weak_register_no_lock`.
 
 Keep tracking in the getter: some clients skip `startRunning` when it returns
-`YES`. `cfx_load_live_session` uses `objc_storeWeakOrNil` and an ARC weak load to
+`YES`. (Superseded on 2026-12-30: session tracking and timer arming moved to
+`-startRunning` / `-addInput:` while keeping `-isRunning` read-only and safe
+during `-dealloc`; see
+[below](#videosettings-dimensions-and-sessionpreview-lifecycle-2026-12-30).)
+`cfx_load_live_session` uses `objc_storeWeakOrNil` and an ARC weak load to
 skip dying sessions and hold live ones through insertion. Its argument remains
 `__unsafe_unretained` so entry does not retain an object already in deallocation.
 
@@ -615,3 +622,118 @@ Private CameraUI names this path uses:
 `setMultiCamPictureInPictureMetrics:`,
 `ensureMultiCamPictureInPictureCompositingResources`,
 `didChangeToGraphConfiguration:animated:`.
+
+## `videoSettings` dimensions and session/preview lifecycle (2026-12-30)
+
+[Issue #1191](https://github.com/Lakr233/vphone-cli/issues/1191) reported that a
+third-party portrait verification flow (`BDTuringPortraitLiveViewController`)
+stayed on "Preparing camera" with a black preview while its
+`AVCaptureVideoDataOutput` delegate received continuous `404×720` BGRA buffers
+even though `output.videoSettings` requested `720×1280` BGRA.
+
+Inspection of `AVFCapture` and `libcamfix` identified four gaps:
+
+1. **Delivered frame size (`CamFix/Session/CamFixVideoDelivery.m`, `CamFix/Frame/CamFixFrameGeometry.{h,c}`)**:
+   On iOS 16+, `-[AVCaptureVideoDataOutput _updateVideoSettingsForConnection:connectionBeingAdded:]`
+   populates `output.videoSettings` with `kCVPixelBufferWidthKey` and
+   `kCVPixelBufferHeightKey` already oriented for the output's connection
+   (`720×1280` for a portrait `90°` connection on the `1280×720` virtual camera).
+   `CamFixVideoDelivery.m` previously ignored `videoSettings` dimensions and only
+   mapped six dimension-named presets, passing `0×0` to `cfx_frame_plan` for
+   `AVCaptureSessionPresetHigh`, `Medium`, `Low`, `Photo` and `InputPriority`.
+   At `angle=90`, `cfx_frame_plan(1280, 720, 0, 0, 90, 1.0)` cropped the upright
+   `1280×720` SHM frame to `404×720` and delivered it unscaled.
+   `cfx_resolve_target_size` now resolves the unrotated target dimensions in
+   order: `output.videoSettings` (unrotated when `angle` is `90`/`270`),
+   `sessionPreset` (including `Medium` `480×360` and `Low` `192×144`), then the
+   connected device's `activeFormat.formatDescription` dimensions, so both
+   delivered sample buffers and `recommendedVideoSettingsForAssetWriterWithOutputFileType:`
+   produce `720×1280`. `cfx_deliver_video_frames_once` now also checks
+   `connection.active`, gates delivery on a started session, and honors
+   `alwaysDiscardsLateVideoFrames` per connection so slow ML delegates do not
+   accumulate unbounded IOSurfaces. `cfx_iosurface_copy` adds
+   `kCVPixelBufferMetalCompatibilityKey`, `kCVPixelBufferCGImageCompatibilityKey`,
+   and `kCVPixelBufferCGBitmapContextCompatibilityKey`.
+2. **Client-driven `AVCaptureSession` running state, KVO, and notifications (`CamFix/Session/CamFixSessionGuards.m`)**:
+   `cfx_session_isRunning_hook` previously returned `YES` as soon as a vcam input
+   was added, before `-startRunning` was called. Apple's
+   `-[AVCaptureSession startRunning]` checks `[self isRunning]` before calling
+   `-_setRunning:YES`, so clients checking `if (!session.isRunning)` skipped
+   `-startRunning`, KVO for `@"running"` never fired, and
+   `AVCaptureSessionDidStartRunningNotification` was either never posted or
+   posted prematurely during `addInput:` before observers were registered.
+   `isRunning` is now a pure read-only getter that returns `NO` until
+   `-startRunning` (or `-_setRunning:YES`) runs, and `-startRunning` /
+   `-stopRunning` (plus `-addInput:` / `-addInputWithNoConnections:` on a session
+   started while empty) drive KVO `@"running"` and
+   `AVCaptureSessionDidStartRunningNotification` /
+   `AVCaptureSessionDidStopRunningNotification` while still bypassing the 9 s
+   `_buildAndRunGraph:skipWait:` wait and preserving
+   `beginConfiguration`/`commitConfiguration` exception checks.
+3. **`AVCaptureSession` clocks and `AVCaptureInputPort` metadata (`CamFix/Session/CamFixSessionGuards.m`)**:
+   When the real getters return `NULL` on a running vcam session/port,
+   `synchronizationClock`, `masterClock`, and `AVCaptureInputPort.clock` return
+   `CMClockGetHostTimeClock()`, `AVCaptureInputPort.formatDescription` falls back
+   to the vcam device's `activeFormat.formatDescription`, and
+   `AVCaptureInputPortFormatDescriptionDidChangeNotification` is posted on start.
+4. **`AVCaptureVideoPreviewLayer` pre-input adoption, `-isPreviewing`, and `videoGravity` (`CamFix/Preview/CamFixPreviewLayers.m`)**:
+   Preview layers attached before `addInput:` or via `setSessionWithNoConnection:`
+   are now tracked immediately instead of waiting for the window scan (whose
+   initial delay also dropped from 2 s to 100 ms). `isPreviewing` is hooked and
+   transitions `NO -> YES` with KVO `@"previewing"` on the first painted frame
+   (and back to `NO` on `stopRunning` or session change), and `contentsGravity`
+   now follows `layer.videoGravity`.
+
+Tests: `make -C VPhoneGuestComponents test-camfix-geometry test-camfix-session-lifecycle`
+(plus `test-camfix-session-reference`, `test-camfix-zoom`, and the `test-vcam-*`
+host suites). CI runs all of them.
+
+### Live guest verification (2026-12-30)
+
+Verified on an Apple Silicon Mac (`Apple M5 Pro`, macOS `27.3.1`, Build `26C91`)
+using an isolated APFS copy-on-write clone of an `iPad16,1` guest running
+iPadOS `27.0.1 (24A446)` on cloudOS `26.4 (23E5207q)`, fed with a `1280×720`
+BGRA test pattern in `/var/mobile/Media/SimulatedCamera/vphone-vcam-frame*.shm`.
+A sandboxed third-party probe app attached `AVCaptureVideoPreviewLayer`
+(`AVLayerVideoGravityResizeAspect`) before `[session addInput:]` on the front
+virtual camera (`vphone:vcam:1`), requested portrait `720×1280` BGRA via
+`AVCaptureVideoDataOutput.videoSettings` with `videoRotationAngle = 90`, and
+observed KVO/notifications before and after hot-updating `/usr/lib/libcamfix.dylib`
+via `environment.install`:
+
+| Observation | Before (stock `libcamfix.dylib`) | After (this fix) |
+| --- | --- | --- |
+| `session.isRunning` after `addInput:`, before `startRunning` | `1` (premature) | `0` |
+| `[session startRunning]` elapsed time | `0.03 ms` | `2.98 ms` (no 9 s `_buildAndRunGraph:` stall) |
+| `kvoRunningTrueCount` / `didStartNotifCount` | `0` / `1` | `1` / `1` |
+| `port.formatDescription != NULL` / `formatDescNotifCount` | `0` / `0` | `1` / `1` |
+| `session.synchronizationClock != NULL` / `port.clock != NULL` | `1` / `1` | `1` / `1` |
+| Delivered `CVPixelBuffer` (`videoSettings` `720×1280`, `angle=90`) | `404×720` BGRA | `720×1280` BGRA (`IOSurface` backed, host-clock PTS) |
+| Delivered `CVPixelBuffer` (`AVCaptureSessionPresetHigh` only, `angle=90`) | `404×720` BGRA | `720×1280` BGRA |
+| `previewLayer.isPreviewing` / `kvoPreviewingTrueCount` | `0` / `0` | `1` / `1` |
+| `previewLayer.contentsGravity` (for `ResizeAspect`) | `resizeAspectFill` | `resizeAspect` |
+| `stopRunning` -> `isRunning` / `didStopNotifCount` / `isPreviewing` / `framesAfterStop` | `0` / `0` / `0` / `0` | `0` / `1` / `0` / `0` |
+
+Regression checks on the same guest after installing the updated `libcamfix.dylib`:
+- `SessionProbe.ipa`: `Completed 100 configured-session release cycles.` with 0 crashes.
+- Live camera switch on a running session (`removeInput:front` → 150 ms pause while
+  the 30 Hz pump logs `preview pump suspended (idle)` → `addInput:back`):
+  `isRunning` stayed `1` with 0 spurious start/stop notifications, the pump
+  re-armed (`preview pump armed (30 Hz)`), and both `AVCaptureVideoDataOutput`
+  (`720×1280` BGRA) and `AVCaptureVideoPreviewLayer` switched from Front (blue
+  `20,80,245`) to Back (red `240,20,20`).
+- `removeInput:` before `stopRunning` followed by session reuse: `stopRunning`
+  cleared `isRunning` to `0`, posted 1 `AVCaptureSessionDidStopRunningNotification`,
+  reset `isPreviewing` to `0`, kept `isRunning == 0` when re-adding an input, and
+  cleanly restarted on the subsequent `startRunning`.
+- Dual Capture (`AVCaptureMultiCamSession` with Back + Front inputs, two
+  `AVCaptureVideoPreviewLayer`s, and two `AVCaptureVideoDataOutput`s):
+  `isMultiCamSupported == 1`, `startRunning` posted 1 session start notification
+  and `posted preview start ... multi=1` for both layers, both preview layers
+  reached `isPreviewing == 1`, and both outputs streamed concurrently (Back red
+  `240,20,20`, Front blue `20,80,245`).
+- `com.apple.camera` (`Camera.app`): rendered the live Back (red) preview, saved
+  a Back photo (`DCIM/100APPLE/IMG_0002.JPG`, `59,010` bytes), flipped Back→Front
+  live (`FlipButton` `后置`→`前置`, viewfinder switched to blue), saved a Front
+  photo (`IMG_0003.JPG`, `49,001` bytes), switched to Video mode and recorded a
+  ~3.5 s clip (`IMG_0004.MOV`, `18,415` bytes), with 0 new crash reports.

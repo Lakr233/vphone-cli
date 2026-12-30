@@ -183,12 +183,23 @@ public struct KernelCacheRecipes: Sendable {
         }
     }
 
+    /// The kernelcache a guest with vphone600 components boots. The release one
+    /// the donors are made of only runs during a restore, and has other bytes
+    /// and addresses although the kernel in it is the same.
+    static let nativeFileName = "kernelcache.research.vphone600"
+
+    /// The recipes an extra kext can be linked with: those of a kernelcache a
+    /// guest boots.
+    public func injectableKernels() throws -> [KernelCacheDonor] {
+        try nativeKernels().filter { $0.kernel.file == Self.nativeFileName }
+    }
+
     /// Match a native `vphone600` kernelcache (IM4P container or decompressed payload)
-    /// against `donors/` and `kernels/` recipes by SHA-256.
+    /// against the ``injectableKernels()`` by SHA-256.
     public func nativeKernel(forKernelcache data: Data, decompressed: Data? = nil) throws -> KernelCacheDonor? {
         let sha = Self.sha256(data)
         let decompressedSHA = decompressed.map(Self.sha256)
-        return try nativeKernels().first { entry in
+        return try injectableKernels().first { entry in
             entry.kernel.matches(sha: sha) || (decompressedSHA.map { entry.kernel.matches(sha: $0) } ?? false)
         }
     }

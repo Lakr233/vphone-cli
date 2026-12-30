@@ -312,7 +312,7 @@ struct KernelCacheMixerTests {
     func nativeKernels() throws {
         // A VM boots the research kernelcache; the release one is a donor or
         // describes the same kernel to the host.
-        let booted = try Self.recipes.nativeKernels().filter { $0.kernel.file == "kernelcache.research.vphone600" }
+        let booted = try Self.recipes.injectableKernels()
         let released = try Self.recipes.nativeKernels().filter { $0.kernel.file == "kernelcache.release.vphone600" }
         #expect(booted.map(\.id).sorted() == [
             "vphone600_26.1_23B78_research", "vphone600_26.2_23C55_research",

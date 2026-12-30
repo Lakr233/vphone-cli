@@ -184,6 +184,10 @@ id cfx_build_avcapturephoto_with_request(IOSurfaceRef surf,
           *(CMTime *)out = ts;
         } else if ([label isEqualToString:@"photoSurface"]) {
           *(IOSurfaceRef *)out = surf;
+        } else if ([label isEqualToString:@"previewPhotoSurface"]) {
+          // The system camera screen shows this one on its Retake / Use Photo
+          // page; without it that page is black although the photo is fine.
+          *(IOSurfaceRef *)out = surf;
         } else if ([label isEqualToString:@"photoSurfaceSize"]) {
           *(CGSize *)out = sz;
         } else if ([label isEqualToString:@"processedFileType"]) {
@@ -198,7 +202,7 @@ id cfx_build_avcapturephoto_with_request(IOSurfaceRef surf,
         } else if ([label isEqualToString:@"sourceDeviceType"]) {
           *(__unsafe_unretained id *)out = deviceType;
         }
-        // Every other arg (preview/thumbnail/depth/portrait/hair/skin/
+        // Every other arg (thumbnail/depth/portrait/hair/skin/
         // teeth/glasses/constantColor surfaces + their metadata dicts,
         // bracketSettings, expectedPhotoProcessingFlags, etc.) stays
         // zero/nil — works for both Camera.app (with non-nil
