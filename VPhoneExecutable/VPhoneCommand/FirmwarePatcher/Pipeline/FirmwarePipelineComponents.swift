@@ -334,17 +334,17 @@ extension FirmwarePipeline {
         //    On a cloudOS without vphone600 components the research board's
         //    kernelcache has no iPhone virtualisation kexts: its release kernel
         //    is rebuilt with them first (KernelCacheMixer), and the patchers
-        //    run over that. When opt-in `kernel-exp-openkrw_kext` is enabled,
-        //    `OpenKRW.kext` is linked into the mix (or injected into a native
+        //    run over that. When opt-in `kernel-exp-vmapplekrw_kext` is enabled,
+        //    `libvmapplekrw.kext` is linked into the mix (or injected into a native
         //    vphone600 kernelcache) and its anchor stamped before the patchers run.
         let kernelMixPatch = FirmwareResearchBoardPatchSet.kernelMix
         let mixesKernel = includesSet(FirmwareResearchBoardPatchSet.identifier)
             && isEnabled(kernelMixPatch, fallback: true)
             && !notApplicablePatches.contains(kernelMixPatch)
-        let openKRWPatch = FirmwareKernelKRWPatchSet.kernelKext
-        let includeOpenKRW = includesSet(FirmwareKernelKRWPatchSet.identifier)
-            && isEnabled(openKRWPatch, fallback: false)
-            && !notApplicablePatches.contains(openKRWPatch)
+        let vmAppleKRWPatch = FirmwareKernelKRWPatchSet.kernelKext
+        let includeVMAppleKRW = includesSet(FirmwareKernelKRWPatchSet.identifier)
+            && isEnabled(vmAppleKRWPatch, fallback: false)
+            && !notApplicablePatches.contains(vmAppleKRWPatch)
         let restoreKernelPath = try? Self.manifestComponentPath("RestoreKernelCache", in: restoreDir)
         let kernelCachePath = (try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
         let kernelMix: (() throws -> (container: Data, records: [PatchRecord]))? = mixesKernel ? { [self] in
@@ -357,7 +357,7 @@ extension FirmwarePipeline {
             let input = KernelCacheMixer.Input(kernelcache: shipped, guest: guestDevice.family.rawValue, restoreTree: restoreDir)
             let base = try mixer.base(for: input)
             try stashGuestDonors(for: input, mixer: mixer)
-            let extraKexts = includeOpenKRW ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+            let extraKexts = includeVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             var records = [
                 PatchRecord(
                     patchID: kernelMixPatch,
@@ -369,9 +369,9 @@ extension FirmwarePipeline {
                     description: "the \(base.id) research board kernelcache, rebuilt with the kexts of \(base.donors.joined(separator: " and "))",
                 ),
             ]
-            if includeOpenKRW {
+            if includeVMAppleKRW {
                 records.append(PatchRecord(
-                    patchID: openKRWPatch,
+                    patchID: vmAppleKRWPatch,
                     component: "kernelcache",
                     fileOffset: 0,
                     virtualAddress: nil,
@@ -385,14 +385,14 @@ extension FirmwarePipeline {
         let kernelReplacement: (() throws -> (container: Data, records: [PatchRecord]))?
         if let kernelMix {
             kernelReplacement = kernelMix
-        } else if includeOpenKRW {
+        } else if includeVMAppleKRW {
             kernelReplacement = { [self] in
                 let shipped = try Data(contentsOf: pristineInput(for: restoreDir.appending(path: kernelCachePath)).url)
-                let openKRWKext = try KernelCacheMixer.resolveOpenKRWKext()
+                let vmAppleKRWKext = try KernelCacheMixer.resolveVMAppleKRWKext()
                 let mixer = try KernelCacheMixer(recipes: .locate(), verbose: verbose)
-                let container = try mixer.injectKexts(into: shipped, extraKexts: [openKRWKext])
+                let container = try mixer.injectKexts(into: shipped, extraKexts: [vmAppleKRWKext])
                 let record = PatchRecord(
-                    patchID: openKRWPatch,
+                    patchID: vmAppleKRWPatch,
                     component: "kernelcache",
                     fileOffset: 0,
                     virtualAddress: nil,

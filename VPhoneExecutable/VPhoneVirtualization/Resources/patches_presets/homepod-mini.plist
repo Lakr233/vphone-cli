@@ -271,8 +271,8 @@
 			<string>system-launchdaemons-exp-visionos_nonfatal_services</string>
 			<string>system-preferences-exp-visionos_skip_buddy</string>
 			<string>txm-exp-precheck_admission</string>
-			<string>kernel-exp-openkrw_kext</string>
-			<string>system-openkrw-exp-tools</string>
+			<string>kernel-exp-vmapplekrw_kext</string>
+			<string>system-vmapplekrw-exp-tools</string>
 		</array>
 	</dict>
 	<key>Summary</key>

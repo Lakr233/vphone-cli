@@ -181,14 +181,14 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 # its _CodeSignature still matches.
 /bin/cp -R "$guest_products/virtiosound/VPhoneVirtIOSound.driver" "$guest/VPhoneVirtIOSound.driver"
 
-# Opt-in OpenKRW kext and guest tools, built from VPhoneGuestComponents/OpenKRW.
-if [[ -d "$root/VPhoneGuestComponents/OpenKRW" ]]; then
-    /bin/mkdir -p "$resources/OpenKRW"
-    /bin/rm -rf "$resources/OpenKRW/OpenKRW.kext"
-    /bin/cp -R "$guest_products/openkrw/OpenKRW.kext" "$resources/OpenKRW/OpenKRW.kext"
-    /bin/cp "$guest_products/openkrw/LICENSE" "$guest_products/openkrw/README.md" "$resources/OpenKRW/"
-    /bin/cp "$guest_products/openkrw/openkrw" "$guest/openkrw"
-    /bin/cp "$guest_products/openkrw/libkrw-openkrw.dylib" "$guest/libkrw-openkrw.dylib"
+# Opt-in VMAppleKRW kext and guest tools, built from VPhoneGuestComponents/libvmapplekrw.
+if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
+    /bin/mkdir -p "$resources/libvmapplekrw"
+    /bin/rm -rf "$resources/libvmapplekrw/libvmapplekrw.kext"
+    /bin/cp -R "$guest_products/libvmapplekrw/libvmapplekrw.kext" "$resources/libvmapplekrw/libvmapplekrw.kext"
+    /bin/cp "$guest_products/libvmapplekrw/LICENSE" "$guest_products/libvmapplekrw/README.md" "$resources/libvmapplekrw/"
+    /bin/cp "$guest_products/libvmapplekrw/vmapplekrw" "$guest/vmapplekrw"
+    /bin/cp "$guest_products/libvmapplekrw/libkrw-vmapplekrw.dylib" "$guest/libkrw-vmapplekrw.dylib"
 fi
 
 # The commit this bundle was built from, shown in vphone-hv's app menu next to

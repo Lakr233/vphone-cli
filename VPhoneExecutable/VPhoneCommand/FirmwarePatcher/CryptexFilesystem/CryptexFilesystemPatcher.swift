@@ -344,8 +344,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
                 try patchDebugserver(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareKernelKRWPatchSet.guestTools) {
-                print("- Adding OpenKRW guest tools…")
-                try addOpenKRWTools(targetMount: targetMount)
+                print("- Adding VMAppleKRW guest tools…")
+                try addVMAppleKRWTools(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareRestoreImagePatchSet.launchdJetsam) {
                 print("- Patching launchd's jetsam panic guard…")

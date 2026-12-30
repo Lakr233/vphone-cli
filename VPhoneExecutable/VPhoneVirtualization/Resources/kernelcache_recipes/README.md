@@ -83,7 +83,7 @@ kexts whose imports have no counterpart there (15 donor kexts instead of 18).
 
 `kernels/vphone600_26.4_23E5207q_research` is the kernelcache a guest of the
 26.4 beta cloudOS boots (`kernelcache.research.vphone600`), and the only native
-one an extra kext (OpenKRW) can be linked into. The donor of that cloudOS is its
+one an extra kext (VMAppleKRW) can be linked into. The donor of that cloudOS is its
 release kernelcache: the same kernel by LC_UUID, at other addresses, with the
 release AppleMobileFileIntegrity and without AppleFirmwareKit and
 EndpointSecurity. Its map is the donor's, each address carried over as image,

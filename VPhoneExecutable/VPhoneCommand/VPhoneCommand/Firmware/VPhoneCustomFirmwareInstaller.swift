@@ -1236,12 +1236,12 @@ struct VPhoneCustomFirmwareInstaller {
             let iOSBase = recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init)
             let cloudOS = recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init)
             let resolvedKernelPlan = try pipeline.resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
-            let wantsOpenKRW = resolvedKernelPlan?.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) == true
-            let extraKexts = wantsOpenKRW ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+            let wantsVMAppleKRW = resolvedKernelPlan?.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) == true
+            let extraKexts = wantsVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             let unpatched: URL?
             do {
                 unpatched = try unpatchedKernelcache(isMix: isMix, extraKexts: extraKexts, in: bundleDirectory, work: work)
-            } catch where (isMix || wantsOpenKRW) && !(error is KernelCacheMixer.Stopped) {
+            } catch where (isMix || wantsVMAppleKRW) && !(error is KernelCacheMixer.Stopped) {
                 // The tree holds the kernel of the last `fw patch`. It stands in
                 // while the owner has not switched a kernel patch since.
                 if let recordedPlan, try pipeline.kernelPatchesSwitched(since: recordedPlan).isEmpty,
@@ -3945,37 +3945,37 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
 
-        let openKRWTools = FirmwareKernelKRWPatchSet.guestTools
-        let openKRWCLIPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
-        let openKRWLibDir = "usr/lib/libkrw"
-        let openKRWLibPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
-        isolate([openKRWTools]) {
-            if on(openKRWTools) {
+        let vmAppleKRWTools = FirmwareKernelKRWPatchSet.guestTools
+        let vmAppleKRWCLIPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
+        let vmAppleKRWLibDir = "usr/lib/libkrw"
+        let vmAppleKRWLibPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
+        isolate([vmAppleKRWTools]) {
+            if on(vmAppleKRWTools) {
                 let cli = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.cliResourceName)
                 let lib = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.libkrwResourceName)
-                try system.replaceFile(openKRWCLIPath, fromFileAt: cli, mode: 0o755, owner: Self.guestOwner)
-                _ = try system.directory(openKRWLibDir, create: true, mode: 0o755)
-                try system.replaceFile(openKRWLibPath, fromFileAt: lib, mode: 0o755, owner: Self.guestOwner)
-                live.insert(openKRWTools)
-                print("  [+] \(openKRWTools): installed /\(openKRWCLIPath) and /\(openKRWLibPath)")
+                try system.replaceFile(vmAppleKRWCLIPath, fromFileAt: cli, mode: 0o755, owner: Self.guestOwner)
+                _ = try system.directory(vmAppleKRWLibDir, create: true, mode: 0o755)
+                try system.replaceFile(vmAppleKRWLibPath, fromFileAt: lib, mode: 0o755, owner: Self.guestOwner)
+                live.insert(vmAppleKRWTools)
+                print("  [+] \(vmAppleKRWTools): installed /\(vmAppleKRWCLIPath) and /\(vmAppleKRWLibPath)")
             } else {
                 var removed = false
-                if try system.exists(openKRWCLIPath) {
-                    try system.removeItem(openKRWCLIPath)
+                if try system.exists(vmAppleKRWCLIPath) {
+                    try system.removeItem(vmAppleKRWCLIPath)
                     removed = true
                 }
-                if try system.exists(openKRWLibPath) {
-                    try system.removeItem(openKRWLibPath)
+                if try system.exists(vmAppleKRWLibPath) {
+                    try system.removeItem(vmAppleKRWLibPath)
                     removed = true
                 }
-                if try system.exists(openKRWLibDir),
-                   let entries = try? system.directory(openKRWLibDir).entries(),
+                if try system.exists(vmAppleKRWLibDir),
+                   let entries = try? system.directory(vmAppleKRWLibDir).entries(),
                    entries.isEmpty
                 {
-                    try? system.removeItem(openKRWLibDir)
+                    try? system.removeItem(vmAppleKRWLibDir)
                 }
                 if removed {
-                    print("  [+] \(openKRWTools): removed /\(openKRWCLIPath) and /\(openKRWLibPath)")
+                    print("  [+] \(vmAppleKRWTools): removed /\(vmAppleKRWCLIPath) and /\(vmAppleKRWLibPath)")
                 }
             }
         }

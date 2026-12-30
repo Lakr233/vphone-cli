@@ -373,12 +373,12 @@ public final class FirmwarePipeline {
             throw PatcherError.invalidFormat("this build has no kernelcache component to patch")
         }
         let payload = try loader.load(from: url)
-        if (try? OpenKRWAnchorStamper.readAnchor(in: payload)) != nil {
+        if (try? VMAppleKRWAnchorStamper.readAnchor(in: payload)) != nil {
             outcomes.inPlace.insert(FirmwareKernelKRWPatchSet.kernelKext)
         }
         guard !kernel.patcherFactories.isEmpty else {
             // The preset turns every kernel patcher off: judge any kernel-level
-            // replacement patches (such as OpenKRW) against the bytes already in `url`.
+            // replacement patches (such as VMAppleKRW) against the bytes already in `url`.
             try judgePatches(of: [.kernelcache], records: [], plan: plan)
             return false
         }

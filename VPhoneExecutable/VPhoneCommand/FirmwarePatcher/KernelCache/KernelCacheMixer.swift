@@ -138,7 +138,7 @@ public final class KernelCacheMixer {
         }
         arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--guest", input.guest]
         if !extraKexts.isEmpty {
-            arguments.append("--openkrw")
+            arguments.append("--vmapplekrw")
         }
         print("[*] Building the kernelcache mix as uid \(user.uid)")
         fflush(stdout)
@@ -155,7 +155,7 @@ public final class KernelCacheMixer {
         }
     }
 
-    /// Runs this vphone-cli as the sudo user to inject OpenKRW into a native
+    /// Runs this vphone-cli as the sudo user to inject VMAppleKRW into a native
     /// `vphone600` kernelcache, then reads the cached result.
     func injectKextsAsInvokingUser(kernelcache: URL, extraKexts: [URL]) throws {
         guard let user = VPhoneInvokingUser.current else {
@@ -165,8 +165,8 @@ public final class KernelCacheMixer {
         if let root = ProcessInfo.processInfo.environment["VPHONE_ROOT"], !root.isEmpty {
             arguments.append("VPHONE_ROOT=\(root)")
         }
-        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--openkrw"]
-        print("[*] Linking the native kernelcache with OpenKRW as uid \(user.uid)")
+        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--vmapplekrw"]
+        print("[*] Linking the native kernelcache with VMAppleKRW as uid \(user.uid)")
         fflush(stdout)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
@@ -174,7 +174,7 @@ public final class KernelCacheMixer {
         process.standardInput = FileHandle.nullDevice
         try Self.runPassingOnStops(process)
         guard process.terminationStatus == 0 else {
-            throw PatcherError.invalidFormat("linking the native kernelcache with OpenKRW as uid \(user.uid) failed with exit code \(process.terminationStatus)")
+            throw PatcherError.invalidFormat("linking the native kernelcache with VMAppleKRW as uid \(user.uid) failed with exit code \(process.terminationStatus)")
         }
     }
 
@@ -243,14 +243,14 @@ public final class KernelCacheMixer {
         case missing
     }
 
-    /// Resolve the bundled `OpenKRW.kext` directory.
-    public static func resolveOpenKRWKext() throws -> URL {
-        let url = VPhoneResources.resolve().openKRWKext
+    /// Resolve the bundled `libvmapplekrw.kext` directory.
+    public static func resolveVMAppleKRWKext() throws -> URL {
+        let url = VPhoneResources.resolve().vmAppleKRWKext
         guard FileManager.default.fileExists(atPath: url.appending(path: "Contents/Info.plist").path)
             || FileManager.default.fileExists(atPath: url.appending(path: "Info.plist").path)
         else {
             throw PatcherError.fileNotFound(
-                "OpenKRW.kext (\(url.path)); rebuild VPhone.bundle with OpenKRW staged under Contents/Resources/OpenKRW",
+                "libvmapplekrw.kext (\(url.path)); rebuild VPhone.bundle with VMAppleKRW staged under Contents/Resources/VMAppleKRW",
             )
         }
         return url
@@ -380,7 +380,7 @@ public final class KernelCacheMixer {
     /// the recipes of `KernelCacheRecipes.injectableKernels` by SHA-256, extracts its KDK natively with its
     /// symbol map, stages every kext from its `__PRELINK_INFO` plus `extraKexts`, links
     /// via the matching `KernelCollectionToolchain`, runs `finalize` (including
-    /// `OpenKRWAnchorStamper`), and caches under `mix/vphone600-krw/<key>.im4p`.
+    /// `VMAppleKRWAnchorStamper`), and caches under `mix/vphone600-krw/<key>.im4p`.
     public func injectKexts(into shipped: Data, extraKexts: [URL]) throws -> Data {
         guard !extraKexts.isEmpty else { return shipped }
         let parsedExtras = try Self.parseExtraKexts(extraKexts)
@@ -786,10 +786,10 @@ public final class KernelCacheMixer {
             payload = stubs.payload
             changed = true
         }
-        if identifiers.contains(OpenKRWAnchorStamper.bundleIdentifier) {
-            let stamped = try OpenKRWAnchorStamper.stamp(in: payload)
+        if identifiers.contains(VMAppleKRWAnchorStamper.bundleIdentifier) {
+            let stamped = try VMAppleKRWAnchorStamper.stamp(in: payload)
             log(
-                "  [kc] stamped OpenKRW anchor at 0x\(String(stamped.fileOffset, radix: 16)) "
+                "  [kc] stamped VMAppleKRW anchor at 0x\(String(stamped.fileOffset, radix: 16)) "
                     + "(self=0x\(String(stamped.anchor.unslidSelfVA, radix: 16)), "
                     + "kernel=0x\(String(stamped.anchor.unslidKernelBase, radix: 16)), "
                     + "kc=0x\(String(stamped.anchor.unslidKCBase, radix: 16)))",
