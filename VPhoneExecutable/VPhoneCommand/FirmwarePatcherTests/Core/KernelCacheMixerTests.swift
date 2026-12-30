@@ -306,6 +306,24 @@ struct KernelCacheMixerTests {
         let parsedB = try KernelCacheMixer.parseExtraKexts([kextA])
         let keyB = try mixer.cacheKey(base: base, donors: donors, extraKexts: parsedB)
         #expect(keyB != keyA)
+
+        // Every donor map ships the base-class vtable symbols needed so
+        // KDKBaseVTableSymbols.augmentKnown applies identical virtual-method
+        // corrections to donor KDKs as to the base KDK during extra-kext mixes.
+        let map = root.appending(path: "donor-symbols.json")
+        let allDonorIDs = try Set(Self.recipes.bases().flatMap(\.donors)).sorted()
+        for donorID in allDonorIDs {
+            let donor = try Self.recipes.donor(id: donorID)
+            try VPhoneArchiveWriter.decompress(#require(donor.symbolsURL), to: map)
+            let names = try Set(KDKLinkSymbols.loadKnown(Data(contentsOf: map)).values.joined())
+            try FileManager.default.removeItem(at: map)
+            for vtable in [
+                "__ZTV15OSMetaClassBase", "__ZTV11OSMetaClass", "__ZTV8OSObject",
+                "__ZTV15IORegistryEntry", "__ZTV9IOService", "__ZTV12IOUserClient",
+            ] {
+                #expect(names.contains(vtable), "\(donor.id): \(vtable)")
+            }
+        }
     }
 
     @Test("Every vphone600 kernelcache a VM boots has a recipe to link a kext into")

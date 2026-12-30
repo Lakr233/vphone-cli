@@ -31,8 +31,10 @@ import VPhonePatchKit
 
 enum KDKBaseVTableSymbols {
     /// Part of the cache key of every mix with an extra kext: raise it when the
-    /// names an extra kext is linked against change.
-    static let revision = 2
+    /// names an extra kext or its donors are linked against change.
+    /// 3: apply vtable corrections to donor KDKs too, so donor kexts and the base
+    /// kernel agree on every moved virtual-method symbol name.
+    static let revision = 3
 
     /// Known Libkern / IOKit base-class inheritance chains (most-derived -> root),
     /// used as a fallback when an undefined symbol has no auth-bind entry in the

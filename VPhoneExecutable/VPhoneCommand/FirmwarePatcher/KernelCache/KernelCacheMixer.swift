@@ -621,7 +621,14 @@ public final class KernelCacheMixer {
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         log("  [kc] staging in \(paths.staged.path)")
 
-        let donorKDKs = try donors.map { try donorKDK($0, restoreTree: input.restoreTree) }
+        let donorKDKs = try donors.map {
+            try donorKDK(
+                $0,
+                restoreTree: input.restoreTree,
+                extraKexts: parsedExtras,
+                workDirectory: parsedExtras.isEmpty ? nil : work,
+            )
+        }
         let payload = try Self.payload(of: input.kernelcache)
         try Self.check(payload, base.kernel.decompressedSHA256, "decompressed \(base.kernel.file)")
         let decompressed = work.appending(path: "\(base.kernel.file).decompressed")
@@ -938,8 +945,17 @@ public final class KernelCacheMixer {
     }
 
     /// The donor's KDK, extracted once into `donors/<id>`.
-    func donorKDK(_ donor: KernelCacheDonor, restoreTree: URL) throws -> URL {
-        if let kdk = try cachedDonorKDK(donor) {
+    /// When `extraKexts` is non-empty, extracts into `workDirectory` with the
+    /// same `KDKBaseVTableSymbols` corrections that `baseKDK` applies, so donor
+    /// kexts and the base kernel agree on every moved virtual-method symbol name
+    /// without altering the default `donors/<id>/extract` cache.
+    func donorKDK(
+        _ donor: KernelCacheDonor,
+        restoreTree: URL,
+        extraKexts: [ParsedExtraKext] = [],
+        workDirectory: URL? = nil,
+    ) throws -> URL {
+        if extraKexts.isEmpty, let kdk = try cachedDonorKDK(donor) {
             log("  [kc] using the cached donor KDK \(kdk.path)")
             return kdk
         }
@@ -948,15 +964,25 @@ public final class KernelCacheMixer {
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let payload = try Self.payload(of: donorKernelcache(donor, in: directory, restoreTree: restoreTree))
         try Self.check(payload, donor.kernel.decompressedSHA256, "decompressed donor \(donor.kernel.file)")
-        let decompressed = directory.appending(path: "\(donor.kernel.file).decompressed")
+        let extractTarget: URL
+        let decompressed: URL
+        if let workDirectory {
+            extractTarget = workDirectory.appending(path: "donor-\(donor.id)")
+            decompressed = workDirectory.appending(path: "donor-\(donor.id).decompressed")
+        } else {
+            extractTarget = directory.appending(path: "extract")
+            decompressed = directory.appending(path: "\(donor.kernel.file).decompressed")
+        }
         try payload.write(to: decompressed)
         defer { try? fm.removeItem(at: decompressed) }
         log("  [kc] extracting the donor kernelcache \(donor.id)")
         let extracted = try extract(
             kernelcache: decompressed, symbols: donor.symbolsURL, kdk: donor.kernel.kdk,
-            into: directory.appending(path: "extract"),
+            into: extractTarget, extraKexts: extraKexts,
         )
-        try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
+        if extraKexts.isEmpty {
+            try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
+        }
         return extracted
     }
 
