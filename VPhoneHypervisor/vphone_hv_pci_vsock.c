@@ -55,6 +55,7 @@ bool vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c, vsock_credit_log_t 
     c->credit_requested = false;
     c->credit_requests = 0U;
     c->piggyback_updates = 0U;
+    c->reply_deadline = 0ULL;
     c->active = false;
     return logged;
 }
@@ -247,8 +248,9 @@ static void *vsock_worker_main(void *arg) {
         }
         for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
             vsock_conn_t *c = &dev->u.vsock.conns[i];
-            if (!c->active || c->is_loopback || c->connecting || c->fd < 0) continue;
+            if (!c->active || c->is_loopback || c->fd < 0) continue;
             if (c->reply_deadline > reply_deadline) reply_deadline = c->reply_deadline;
+            if (c->connecting) continue;
             short ev = 0;
             /* With pending host bytes, ask once for credit before parking. */
             if (rx_ready && !c->credit_requested) ev |= POLLIN;
@@ -295,11 +297,18 @@ static void *vsock_worker_main(void *arg) {
                             if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
                     }
                     if (nc) {
-                        if (track_requests) vphone_hv_qos_note_request(gport);
+                        uint64_t deadline = 0ULL;
+                        if (track_requests) {
+                            deadline = vphone_hv_qos_note_request(gport);
+                            if (deadline) {
+                                uint64_t cap = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000ULL;
+                                if (deadline > cap) deadline = cap;
+                            }
+                        }
                         uint32_t hport = 40000U + (dev->u.vsock.next_host_port++ & 0x3fffU);
                         *nc = (vsock_conn_t){ .active = true, .connecting = true, .fd = cfd,
                                               .local_cid = dev->u.vsock.cfg.guest_cid, .peer_cid = 2ULL,
-                                              .connect_ms = vsock_now_ms(),
+                                              .connect_ms = vsock_now_ms(), .reply_deadline = deadline,
                                               .local_port = gport, .peer_port = hport };
                         vsock_send_reply_locked(dev, 2ULL, nc->local_cid, hport, nc->local_port,
                                                 VSOCK_OP_REQ, 0U, 0U, NULL, 0U, irqs, &nirq, max_irqs);
