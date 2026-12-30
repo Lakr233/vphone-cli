@@ -466,6 +466,7 @@ jobs:
             test-camfix-moment-capture \
             test-camfix-session-reference \
             test-camfix-zoom \
+            test-camfix-session-lifecycle \
             test-video-decode-flow \
             test-video-decode-hooks \
             test-paravirt-encoder \

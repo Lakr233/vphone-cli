@@ -25,4 +25,17 @@ int cfx_frame_plan(uint32_t frame_w, uint32_t frame_h, uint32_t preset_w,
                    uint32_t preset_h, int angle, double zoom,
                    cfx_frame_plan_t *plan);
 
+// Resolves the unrotated (landscape) target dimensions to pass as
+// preset_w x preset_h into cfx_frame_plan:
+//   1. settings_w x settings_h from AVCaptureVideoDataOutput.videoSettings
+//      (already oriented for `angle` by AVFoundation: e.g. 720x1280 at 90/270,
+//      so unrotated is 1280x720 -> cfx_frame_plan outputs 720x1280);
+//   2. preset_w x preset_h from the session preset when non-zero;
+//   3. format_w x format_h from the active device format when non-zero;
+//   4. 0 x 0 otherwise (deliver crop at its own size).
+void cfx_resolve_target_size(uint32_t settings_w, uint32_t settings_h,
+                             uint32_t preset_w, uint32_t preset_h,
+                             uint32_t format_w, uint32_t format_h,
+                             int angle, uint32_t *out_w, uint32_t *out_h);
+
 #endif

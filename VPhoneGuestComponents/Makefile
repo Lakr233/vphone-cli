@@ -996,6 +996,19 @@ test-camfix-zoom:
 		-o $(OUT)/CamFixZoomTests Tests/CamFixZoomTests.m CamFix/Device/CamFixZoom.m
 	@$(OUT)/CamFixZoomTests
 
+# Host proof harness for AVCaptureSession, AVCaptureInputPort and
+# AVCaptureVideoPreviewLayer lifecycle hooks in libcamfix.
+.PHONY: test-camfix-session-lifecycle
+test-camfix-session-lifecycle:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -O1 -fsanitize=address,undefined \
+		-Wall -Wextra -Wno-unused-parameter -Werror \
+		-ICamFix -IVCamCaptured -IVCamDataPlane \
+		-framework Foundation -framework CoreMedia -framework CoreGraphics -framework QuartzCore \
+		-o $(OUT)/CamFixSessionLifecycleTests Tests/CamFixSessionLifecycleTests.m \
+		CamFix/Session/CamFixSessionGuards.m CamFix/Preview/CamFixPreviewLayers.m
+	@$(OUT)/CamFixSessionLifecycleTests
+
 # Host proof harness for the crop, size and turn plan libcamfix uses for
 # AVCaptureVideoDataOutput frames.
 .PHONY: test-camfix-geometry

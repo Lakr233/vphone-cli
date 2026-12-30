@@ -210,7 +210,12 @@ BOOL cfx_shm_frame_size(int cam, uint32_t *w, uint32_t *h) {
 CVPixelBufferRef cfx_iosurface_copy(CVPixelBufferRef src) CF_RETURNS_RETAINED {
   size_t w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src);
   OSType fmt = CVPixelBufferGetPixelFormatType(src);
-  NSDictionary *attrs = @{(NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+  NSDictionary *attrs = @{
+    (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+    (NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+    (NSString *)kCVPixelBufferCGImageCompatibilityKey: @YES,
+    (NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
+  };
   CVPixelBufferRef dst = NULL;
   if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, fmt, (__bridge CFDictionaryRef)attrs,
                           &dst) != kCVReturnSuccess || !dst) {
