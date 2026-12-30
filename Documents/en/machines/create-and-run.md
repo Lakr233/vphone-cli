@@ -69,6 +69,7 @@ It stands for a kernel an attacker already controls, and turns off none of the k
 - The kernel has to be linked with the tools Apple used for it. The first time, that downloads about 1 GB unless your Mac has them.
 - A VM with `--krw` is never cloned from a template made without it, nor the reverse.
 - Other programs in the guest can use it too. Keep nothing private on such a VM.
+- In Launchpad, enable **Kernel read and write (libvmapplekrw)** under **New Machine > Advanced Options > Patches > Preset Options** when creating an iPhone or iPad machine.
 
 To add it to a VM you already have, stop the VM and run:
 
@@ -91,6 +92,8 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 Plain `vm launch` does not wait for vphoned. The VM window and menu provide Home and power keys, app installation and file browsing. `vm launch --headless` boots without a VM window or menu bar.
 
 `vm launch --enable-feature phyrw` (and `boot --enable-feature phyrw`) turns on the opt-in `HVC #0` physical memory interface (`libvmapplephyrw`) for that launch only: it lets the guest read and write all physical RAM and mounted MMIO registers and query kernel layout metadata, bypassing guest page tables, PPL, SPTM and KTRR. It is off by default, is never saved to `config.plist` or patch manifests, and is unavailable with `--dfu`. Build the guest tool on demand with `make -C VPhoneGuestComponents libvmapplephyrw`.
+
+In Launchpad, turn on **Physical Memory Access** under **General > Advanced** in the stopped machine's inspector before starting it (it applies to that launch only, requires a Core Bundle with `--enable-feature`, and is never saved to `config.plist`); you still need to build `vmapplephyrw` and copy it into the guest to run it.
 
 To see an iPhone, iPad or Apple Watch guest in its device, choose **Device > Display > Show Device Frame**. The device's rounded corners cut the corners of the screen, as on the real one. The buttons of the device work, except the ring switch of older iPhones: hold one with the mouse for as long as you would hold the real one. Drag the device to move the window.
 

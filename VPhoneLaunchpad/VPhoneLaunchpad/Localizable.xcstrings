@@ -2669,6 +2669,40 @@
         }
       }
     },
+    "Advanced" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고급"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nâng cao"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高级"
+          }
+        }
+      }
+    },
     "Advanced Options" : {
       "localizations" : {
         "en" : {
@@ -16099,6 +16133,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法确定虚拟机资料库所在的宗卷。"
+          }
+        }
+      }
+    },
+    "Unable to determine whether Physical Memory Access is enabled for this running machine." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to determine whether Physical Memory Access is enabled for this running machine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のこのマシンで物理メモリアクセスが有効かどうかを確認できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중인 이 머신에서 물리 메모리 접근이 켜져 있는지 확인할 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể xác định liệu Truy cập bộ nhớ vật lý có đang bật cho máy ảo đang chạy này hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确定当前运行中的虚拟机是否已开启物理内存访问。"
           }
         }
       }

@@ -60,9 +60,16 @@ extension FormHeightRun {
                 view.machine = research
                 await stage.check("running", dark: page == 0)
                 if page == 0 {
-                    library.setPhysRWEnabled(true, for: research.path)
+                    library.applyPreview(activePhysRW: [research.path: true])
                     await stage.check("running-phyrw-on", dark: true)
-                    library.setPhysRWEnabled(false, for: research.path)
+                    library.applyPreview(activePhysRW: [:])
+                    await stage.check("running-phyrw-unknown")
+                    expectToolTip(
+                        String(localized: "Unable to determine whether Physical Memory Access is enabled for this running machine."),
+                        on: String(localized: "Physical Memory Access"),
+                        in: stage,
+                    )
+                    library.applyPreview(activePhysRW: [research.path: false])
                 }
                 for (name, state) in [
                     ("connecting", VPhoneLaunchpadUSBConnections.State.connecting), ("connected", .connected),

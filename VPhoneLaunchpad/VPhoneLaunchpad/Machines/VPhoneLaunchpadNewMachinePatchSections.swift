@@ -134,7 +134,7 @@ final class VPhoneLaunchpadPresetFeaturesSection: VPhoneFormSection {
     private typealias Feature = VPhoneLaunchpadPatchCatalog.Feature
 
     private let form: VPhoneLaunchpadNewMachineForm
-    private let list = VPhoneFormListView(visibleRows: 3)
+    private let list = VPhoneFormListView(visibleRows: 2)
     private var features: [(feature: Feature, control: VPhoneSwitch)] = []
 
     init(_ form: VPhoneLaunchpadNewMachineForm) {

@@ -69,6 +69,7 @@ vmapplekrw kw64 <address> <value>  # 64비트 쓰기
 - 커널은 Apple이 사용한 것과 같은 도구로 링크해야 합니다. Mac에 없으면 처음 한 번 약 1 GB를 다운로드합니다.
 - `--krw`를 지정한 가상 머신은 이 옵션 없이 만든 템플릿에서 복제되지 않으며, 그 반대도 마찬가지입니다.
 - 게스트의 다른 프로그램도 사용할 수 있습니다. 이런 가상 머신에는 개인 데이터를 두지 마세요.
+- Launchpad에서 iPhone 또는 iPad 가상 머신을 만들 때는 **새로운 머신 > 고급 옵션 > 패치 > 프리셋 옵션**에서 **Kernel read and write (libvmapplekrw)**를 켤 수 있습니다.
 
 이미 있는 가상 머신에 추가하려면 가상 머신을 중지한 뒤 다음을 실행하세요.
 
@@ -91,6 +92,8 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 `vm launch`는 vphoned를 기다리지 않습니다. 가상 머신 창과 메뉴에서 홈 버튼과 전원 버튼, 앱 설치, 파일 탐색을 사용할 수 있습니다. `vm launch --headless`는 가상 머신 창과 메뉴 막대 없이 부팅합니다.
 
 `vm launch --enable-feature phyrw`(및 `boot --enable-feature phyrw`)는 이번 실행에 한해 옵트인 `HVC #0` 물리 메모리 인터페이스(`libvmapplephyrw`)를 켭니다. 게스트는 페이지 테이블, PPL, SPTM, KTRR을 우회해 물리 RAM과 연결된 MMIO 레지스터를 읽고 쓸 수 있으며 커널 배치 메타데이터를 조회할 수 있습니다. 기본값은 꺼짐이며 `config.plist`나 패치 매니페스트에 저장되지 않고 `--dfu`와 함께 사용할 수 없습니다. 게스트 도구는 필요할 때 `make -C VPhoneGuestComponents libvmapplephyrw`로 빌드할 수 있습니다.
+
+Launchpad에서는 중지된 머신 인스펙터의 **일반 > 고급**에서 시작하기 전에 **물리 메모리 접근** 스위치를 켤 수 있습니다(이번 부팅에만 적용되며 `--enable-feature`를 지원하는 코어 번들이 필요하고 `config.plist`에는 저장되지 않습니다). 스위치를 켠 뒤에도 `vmapplephyrw`는 직접 빌드해 게스트로 복사해서 실행해야 합니다.
 
 iPhone, iPad, Apple Watch 게스트를 기기 본체와 함께 보려면 **기기 > 디스플레이 > 기기 프레임 표시**를 선택하세요. 실제 기기처럼 본체의 둥근 모서리가 화면의 네 귀퉁이를 잘라 냅니다. 구형 iPhone의 무음 스위치를 제외한 본체의 버튼을 사용할 수 있으며, 실제 버튼을 누르고 있는 만큼 마우스로 누르고 있으면 됩니다. 본체를 드래그하면 창이 이동합니다.
 

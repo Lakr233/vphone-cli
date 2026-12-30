@@ -105,7 +105,7 @@ extension FormHeightRun {
             form.choose("iPhone17,3")
             await form.loadPatchCatalog()
             let view = VPhoneLaunchpadNewMachineAdvancedView(page: page, form: form)
-            await self.form("advanced-\(title)", size: NSSize(width: 520, height: page == .patches ? 580 : 420), { Self.controller(view) }) { stage in
+            await self.form("advanced-\(title)", size: NSSize(width: 520, height: 420), { Self.controller(view) }) { stage in
                 await stage.check("standard", dark: page == .patches)
                 form.network = "none"
                 form.diskSizeGB = 512

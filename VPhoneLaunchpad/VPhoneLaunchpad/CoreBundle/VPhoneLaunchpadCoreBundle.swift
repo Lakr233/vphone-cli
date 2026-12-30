@@ -309,18 +309,24 @@ final class VPhoneLaunchpadCoreBundle {
     private var checkedThisSession: Set<String> = []
     private var checks: [String: Task<Void, Never>] = [:]
     /// Cached per-version probe of whether `vphone-cli vm launch --help`
-    /// advertises `--enable-feature`.
+    /// advertises `--enable-feature`. Only zero-exit probes are cached.
     private(set) var launchFeatureSupport: [String: Bool] = [:]
     private var launchFeatureProbes: [String: Task<Bool, Never>] = [:]
+    /// Versions whose automatic background probe exited non-zero or failed to
+    /// spawn, preventing repeated retries from UI observers until `verify` runs.
+    @ObservationIgnored private var launchFeatureProbeFailed: Set<String> = []
 
     /// Whether `version`'s `vphone-cli vm launch` supports `--enable-feature`,
-    /// or nil until probed.
+    /// or nil until a zero-exit probe succeeds.
     func supportsLaunchFeature(_ version: String) -> Bool? {
         launchFeatureSupport[version]
     }
 
-    /// Probes `vphone-cli vm launch --help` once per installed version to check
-    /// whether it supports `--enable-feature`.
+    /// Probes `vphone-cli vm launch --help` for `version` to check whether it
+    /// advertises `--enable-feature`. Only a zero-exit probe is cached; a
+    /// spawn error or non-zero exit (for example, before execution policy is
+    /// registered) returns `false` without caching so a later retry after
+    /// `verify` can succeed.
     @discardableResult
     func probeLaunchFeatureSupport(_ version: String) async -> Bool {
         if let cached = launchFeatureSupport[version] {
@@ -334,8 +340,12 @@ final class VPhoneLaunchpadCoreBundle {
         }
         let task = Task {
             let result = try? await commandLine.run(["vm", "launch", "--help"], recordInHistory: false)
-            let supported = result?.succeeded == true
-                && result?.lines.contains(where: { $0.contains("--enable-feature") }) == true
+            guard let result, result.succeeded else {
+                launchFeatureProbeFailed.insert(version)
+                return false
+            }
+            let supported = result.lines.contains(where: { $0.contains("--enable-feature") })
+            launchFeatureProbeFailed.remove(version)
             launchFeatureSupport[version] = supported
             return supported
         }
@@ -343,6 +353,18 @@ final class VPhoneLaunchpadCoreBundle {
         let supported = await task.value
         launchFeatureProbes[version] = nil
         return supported
+    }
+
+    /// Triggers a single background probe from UI observers without looping
+    /// when execution is temporarily refused before `verify`.
+    func probeLaunchFeatureSupportIfNeeded(_ version: String) {
+        guard launchFeatureSupport[version] == nil,
+              launchFeatureProbes[version] == nil,
+              !launchFeatureProbeFailed.contains(version)
+        else {
+            return
+        }
+        Task { await probeLaunchFeatureSupport(version) }
     }
 
     /// True when `version` passed, or was accepted, since Launchpad started,
@@ -498,6 +520,12 @@ final class VPhoneLaunchpadCoreBundle {
                 $0.preflightDetail = error.localizedDescription
             }
         }
+        // Now that execution policy has been registered, retry any previously
+        // failed capability probe once without looping from UI observers.
+        launchFeatureProbeFailed.remove(version)
+        if launchFeatureSupport[version] == nil {
+            await probeLaunchFeatureSupport(version)
+        }
     }
 
     private func update(_ version: String, _ change: (inout Installed) -> Void) {
@@ -588,6 +616,7 @@ final class VPhoneLaunchpadCoreBundle {
             defer { try? handle.close() }
             try await helper.installBundle(version: version, archive: handle, sha256: sha256)
             launchFeatureSupport[version] = nil
+            launchFeatureProbeFailed.remove(version)
             loadInstalled()
         }
         set(.install, .passed)
@@ -749,6 +778,7 @@ final class VPhoneLaunchpadCoreBundle {
         if !installed.contains(where: { $0.version == version }) {
             setAccepted(version, false)
             launchFeatureSupport[version] = nil
+            launchFeatureProbeFailed.remove(version)
         }
     }
 }
@@ -786,10 +816,12 @@ final class VPhoneLaunchpadCoreBundle {
                 return bundle
             }
             launchFeatureSupport = Dictionary(uniqueKeysWithValues: installed.map { ($0.version, true) })
+            launchFeatureProbeFailed = []
         }
 
         func applyPreview(launchFeatureSupport: [String: Bool]) {
             self.launchFeatureSupport = launchFeatureSupport
+            launchFeatureProbeFailed = []
         }
     }
 #endif

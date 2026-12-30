@@ -41,28 +41,31 @@ public struct FirmwarePatchFeature: Sendable, Hashable, Identifiable {
             guard let patch = part.first(where: declared.contains) else { return nil }
             result.insert(patch)
         }
-        let krw: Set<String> = [FirmwareKernelKRWPatchSet.kernelKext, FirmwareKernelKRWPatchSet.guestTools]
-        let isKRW = !result.isDisjoint(with: krw)
+        let nonIOSFamilyPresets: Set<String> = [
+            VPhonePatchPreset.homePodMiniIdentifier,
+            VPhonePatchPreset.homeViewIdentifier,
+            VPhonePatchPreset.tvOSIdentifier,
+            VPhonePatchPreset.tvOS4KIdentifier,
+            VPhonePatchPreset.watchOSIdentifier,
+            VPhonePatchPreset.visionOSIdentifier,
+        ]
+        if !result.isDisjoint(with: FirmwareKernelKRWPatchSet.patches),
+           nonIOSFamilyPresets.contains(preset.identifier)
+        {
+            return nil
+        }
         let refused: [String] = switch preset.identifier {
         case VPhonePatchPreset.homePodMiniIdentifier:
             FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: result)
-                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.homeViewIdentifier:
             FirmwareGuestPatchResolution.unvalidatedHomeViewGuestPatches(enabled: result)
-                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.tvOSIdentifier:
             FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: result)
-                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.tvOS4KIdentifier:
             FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: result, arm64eUserland: true)
-                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.watchOSIdentifier:
-            // The restore image skips trusted darwinOS on a watch, and
-            // libvmapplekrw is offered only for iPhone and iPad presets.
-            (result.contains(FirmwareRestoreImagePatchSet.trustedDarwinOS) ? [FirmwareRestoreImagePatchSet.trustedDarwinOS] : [])
-                + (isKRW ? Array(krw) : [])
-        case VPhonePatchPreset.visionOSIdentifier:
-            isKRW ? Array(krw) : []
+            // The restore image skips trusted darwinOS on a watch.
+            result.contains(FirmwareRestoreImagePatchSet.trustedDarwinOS) ? [FirmwareRestoreImagePatchSet.trustedDarwinOS] : []
         default:
             []
         }
