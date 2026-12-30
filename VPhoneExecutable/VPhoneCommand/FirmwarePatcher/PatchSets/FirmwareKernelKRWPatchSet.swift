@@ -54,6 +54,30 @@ public enum FirmwareKernelKRWPatchSet {
             : "--krw: the template was built without libvmapplekrw"
     }
 
+    /// Why `--krw` cannot be used with `preset`, or nil. When cloning from a
+    /// named template without an explicit `--preset`, the check is deferred so
+    /// ``templateConflict(requested:enabled:)`` judges against the template's
+    /// recorded plan instead; an explicit `--preset` omitting this patch set is
+    /// refused even with `--template` so `--krw` is never silently ignored.
+    public static func presetRefusal(
+        allowedPatches: [String],
+        preset: VPhonePatchPreset,
+        hasTemplate: Bool,
+        hasExplicitPreset: Bool,
+        patchSets: [VPhonePatchSetManifest] = FirmwarePatchSetCatalog.bundled,
+        builtInPresets: [VPhonePatchPreset] = FirmwarePatchSetCatalog.builtInPresets,
+    ) -> String? {
+        guard !(hasTemplate && !hasExplicitPreset) else { return nil }
+        let uncarried = VPhonePatchScope.uncarriedPatchMessages(
+            ids: allowedPatches,
+            in: patchSets,
+            preset: preset,
+            presets: builtInPresets,
+        )
+        guard !uncarried.isEmpty else { return nil }
+        return "--krw: " + uncarried.joined(separator: "\n")
+    }
+
     /// Bundle identifier of the libvmapplekrw kext inside the kernel collection.
     public static let kextBundleIdentifier = VMAppleKRWAnchorStamper.bundleIdentifier
 

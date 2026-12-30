@@ -267,14 +267,13 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         }
         let patchPreset = try resolvedPreset()
         // A preset file may leave the patch set out, and then nothing is linked.
-        let uncarried = VPhonePatchScope.uncarriedPatchMessages(
-            ids: allowedPatches,
-            in: FirmwarePatchSetCatalog.bundled,
+        if let refusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: allowedPatches,
             preset: patchPreset.preset,
-            presets: FirmwarePatchSetCatalog.builtInPresets,
-        )
-        guard template != nil || uncarried.isEmpty else {
-            throw ValidationError("--krw: " + uncarried.joined(separator: "\n"))
+            hasTemplate: template != nil,
+            hasExplicitPreset: preset != nil,
+        ) {
+            throw ValidationError(refusal)
         }
         return try (
             patchPreset,

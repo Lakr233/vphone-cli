@@ -1353,6 +1353,56 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
+    func `explicit preset without libvmapplekrw patch set is refused with --krw even when cloning from a template`() {
+        let patches = FirmwareKernelKRWPatchSet.patches
+        var without = FirmwarePatchSetCatalog.standardPreset
+        without.identifier = "custom-no-krw"
+        without.patchSets.removeAll { $0 == .bundled(FirmwareKernelKRWPatchSet.identifier) }
+
+        // Explicit --preset omitting the KRW set + matching --template + --krw must be refused,
+        // otherwise requested() returns [] and --krw would be silently ignored.
+        let withTemplateRefusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        )
+        #expect(withTemplateRefusal?.hasPrefix("--krw: ") == true)
+        #expect(withTemplateRefusal?.contains(FirmwareKernelKRWPatchSet.kernelKext) == true)
+
+        // Without --template, still refused.
+        let withoutTemplateRefusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: false,
+            hasExplicitPreset: true,
+        )
+        #expect(withoutTemplateRefusal == withTemplateRefusal)
+
+        // Without an explicit --preset, --template defers to templateConflict against the template's plan.
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: false,
+        ) == nil)
+
+        // Without --krw, or with a preset carrying the KRW set, no refusal.
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: [],
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        ) == nil)
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        ) == nil)
+    }
+
+    @Test
     func `Standard comes first in a picker`() {
         #expect(FirmwarePatchSetCatalog.builtInPresets.first?.isStandard == true)
     }
