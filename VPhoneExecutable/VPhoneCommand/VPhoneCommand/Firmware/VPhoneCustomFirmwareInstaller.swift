@@ -269,7 +269,10 @@ struct VPhoneCustomFirmwareInstaller {
                 throw Self.restoreImageRefusal(mode)
             }
             print("[cfw] The restore installed this VM's customised system; nothing to install.")
-            recordGuestReceipt(live: [], notApplicable: [], in: bundleDirectory, owner: invokingUser.map { ($0.uid, $0.gid) })
+            let restoreImageGuestLive: Set<String> = rawPlan?.isEnabled(FirmwareKernelKRWPatchSet.guestTools) == true
+                ? [FirmwareKernelKRWPatchSet.guestTools]
+                : []
+            recordGuestReceipt(live: restoreImageGuestLive, notApplicable: [], in: bundleDirectory, owner: invokingUser.map { ($0.uid, $0.gid) })
             return
         }
         let device = configuredGuestDevice(in: bundleDirectory)
@@ -1232,10 +1235,13 @@ struct VPhoneCustomFirmwareInstaller {
             )
             let iOSBase = recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init)
             let cloudOS = recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init)
+            let resolvedKernelPlan = try pipeline.resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
+            let wantsVMAppleKRW = resolvedKernelPlan?.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) == true
+            let extraKexts = wantsVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             let unpatched: URL?
             do {
-                unpatched = try unpatchedKernelcache(isMix: isMix, in: bundleDirectory, work: work)
-            } catch where isMix && !(error is KernelCacheMixer.Stopped) {
+                unpatched = try unpatchedKernelcache(isMix: isMix, extraKexts: extraKexts, in: bundleDirectory, work: work)
+            } catch where (isMix || wantsVMAppleKRW) && !(error is KernelCacheMixer.Stopped) {
                 // The tree holds the kernel of the last `fw patch`. It stands in
                 // while the owner has not switched a kernel patch since.
                 if let recordedPlan, try pipeline.kernelPatchesSwitched(since: recordedPlan).isEmpty,
@@ -1287,6 +1293,7 @@ struct VPhoneCustomFirmwareInstaller {
     /// does not hold what that takes.
     private func unpatchedKernelcache(
         isMix: Bool,
+        extraKexts: [URL] = [],
         in bundleDirectory: VPhoneConfinedDirectory,
         work: WorkDirectory,
     ) throws -> URL? {
@@ -1294,7 +1301,14 @@ struct VPhoneCustomFirmwareInstaller {
         guard isMix else {
             let name = "kernelcache.research.vphone600"
             guard let originals = FirmwarePipeline.keptOriginals(with: name, in: bundleDirectory) else { return nil }
-            try originals.copyFile(from: name, to: "kernelcache.im4p", in: work.directory)
+            if extraKexts.isEmpty {
+                try originals.copyFile(from: name, to: "kernelcache.im4p", in: work.directory)
+                return copy
+            }
+            let shipped = try originals.readData(name)
+            let shippedURL = try URL(fileURLWithPath: originals.path).appendingPathComponent(name)
+            let mixer = try KernelCacheMixer(recipes: .locate())
+            try mixer.injectKextsKept(into: shipped, kernelcache: shippedURL, extraKexts: extraKexts).write(to: copy)
             return copy
         }
         guard let input = try FirmwarePipeline.keptResearchBoardKernelcache(
@@ -1305,7 +1319,7 @@ struct VPhoneCustomFirmwareInstaller {
             print("  [!] \(VPhoneBundleOperations.firmwareOriginalsDirectoryName) has no \(missing), which this VM's kernelcache is built with")
             return nil
         }
-        try mixer.mixKept(input).write(to: copy)
+        try mixer.mixKept(input, extraKexts: extraKexts).write(to: copy)
         return copy
     }
 
@@ -3928,6 +3942,41 @@ struct VPhoneCustomFirmwareInstaller {
             } else if priorGuest.contains("system-debugserver-cfw-install") {
                 print("  [!] system-debugserver-cfw-install: off now but no backup to revert (not revertible)")
                 live.insert("system-debugserver-cfw-install")
+            }
+        }
+
+        let vmAppleKRWTools = FirmwareKernelKRWPatchSet.guestTools
+        let vmAppleKRWCLIPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
+        let vmAppleKRWLibDir = "usr/lib/libkrw"
+        let vmAppleKRWLibPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
+        isolate([vmAppleKRWTools]) {
+            if on(vmAppleKRWTools) {
+                let cli = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.cliResourceName)
+                let lib = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.libkrwResourceName)
+                try system.replaceFile(vmAppleKRWCLIPath, fromFileAt: cli, mode: 0o755, owner: Self.guestOwner)
+                _ = try system.directory(vmAppleKRWLibDir, create: true, mode: 0o755)
+                try system.replaceFile(vmAppleKRWLibPath, fromFileAt: lib, mode: 0o755, owner: Self.guestOwner)
+                live.insert(vmAppleKRWTools)
+                print("  [+] \(vmAppleKRWTools): installed /\(vmAppleKRWCLIPath) and /\(vmAppleKRWLibPath)")
+            } else {
+                var removed = false
+                if try system.exists(vmAppleKRWCLIPath) {
+                    try system.removeItem(vmAppleKRWCLIPath)
+                    removed = true
+                }
+                if try system.exists(vmAppleKRWLibPath) {
+                    try system.removeItem(vmAppleKRWLibPath)
+                    removed = true
+                }
+                if try system.exists(vmAppleKRWLibDir),
+                   let entries = try? system.directory(vmAppleKRWLibDir).entries(),
+                   entries.isEmpty
+                {
+                    try? system.removeItem(vmAppleKRWLibDir)
+                }
+                if removed {
+                    print("  [+] \(vmAppleKRWTools): removed /\(vmAppleKRWCLIPath) and /\(vmAppleKRWLibPath)")
+                }
             }
         }
 

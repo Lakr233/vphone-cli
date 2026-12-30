@@ -250,6 +250,15 @@ VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
 ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(PRODUCTTYPE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(MEMORY_WARNING) $(CELLULAR) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(HOMEVIEW) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
+ifneq ($(wildcard libvmapplekrw/Makefile),)
+VMAPPLEKRW_BUILD := $(OUT)/libvmapplekrw-build
+VMAPPLEKRW_STAGE := $(STAGE)/libvmapplekrw
+VMAPPLEKRW_KEXT := $(VMAPPLEKRW_STAGE)/libvmapplekrw.kext
+VMAPPLEKRW_CLI := $(VMAPPLEKRW_STAGE)/vmapplekrw
+VMAPPLEKRW_LIBKRW := $(VMAPPLEKRW_STAGE)/libkrw-vmapplekrw.dylib
+VMAPPLEKRW_ARTIFACTS := $(VMAPPLEKRW_KEXT) $(VMAPPLEKRW_CLI) $(VMAPPLEKRW_LIBKRW) $(VMAPPLEKRW_STAGE)/LICENSE $(VMAPPLEKRW_STAGE)/README.md
+ARTIFACTS += $(VMAPPLEKRW_ARTIFACTS)
+endif
 PLISTS := $(STAGE)/camfix/libcamfix.plist $(STAGE)/vcamcaptured/libvcamcaptured.plist \
 	$(STAGE)/misfix/libmisfix.plist
 GPU_PROVENANCE := $(STAGE)/gpu/README.md
@@ -1132,6 +1141,25 @@ $(IOS16DESKTOP): IOS16Desktop/libvphoneios16desktop.m ../VPhoneDaemon/Native/Inc
 	@mkdir -p $(STAGE)/ios16desktop
 	$(CLANG) $(COMMON_FLAGS) -I../VPhoneDaemon/Native/Include -dynamiclib -install_name /usr/lib/libvphoneios16desktop.dylib -o $@ $< -framework Foundation -lobjc -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
+
+ifneq ($(wildcard libvmapplekrw/Makefile),)
+VMAPPLEKRW_INPUTS := $(sort $(shell find libvmapplekrw -type f))
+
+$(VMAPPLEKRW_STAGE)/.built: $(VMAPPLEKRW_INPUTS)
+	@mkdir -p $(VMAPPLEKRW_BUILD) $(VMAPPLEKRW_STAGE)
+	$(MAKE) -C libvmapplekrw BUILD_DIR="$(abspath $(VMAPPLEKRW_BUILD))" kext guest
+	@rm -rf $(VMAPPLEKRW_KEXT)
+	@cp -R "$(VMAPPLEKRW_BUILD)/libvmapplekrw.kext" "$(VMAPPLEKRW_KEXT)"
+	@codesign --force --sign - "$(VMAPPLEKRW_KEXT)"
+	@cp "$(VMAPPLEKRW_BUILD)/guest/vmapplekrw" "$(VMAPPLEKRW_CLI)"
+	@cp "$(VMAPPLEKRW_BUILD)/guest/libkrw-vmapplekrw.dylib" "$(VMAPPLEKRW_LIBKRW)"
+	@cp libvmapplekrw/LICENSE "$(VMAPPLEKRW_STAGE)/LICENSE"
+	@cp libvmapplekrw/README.md "$(VMAPPLEKRW_STAGE)/README.md"
+	@touch $@
+
+$(VMAPPLEKRW_ARTIFACTS): $(VMAPPLEKRW_STAGE)/.built
+	@:
+endif
 
 .PHONY: test-ios16-lab-policy
 test-ios16-lab-policy:

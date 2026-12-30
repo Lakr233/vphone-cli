@@ -199,6 +199,27 @@ if /usr/bin/grep -q 'AVPSEPBooter-' "$resources/OpenSEP/OpenSEP.bin"; then
     print -u2 "Contents/Resources/OpenSEP/OpenSEP.bin is Apple's AVPSEPBooter, not OpenSEP"
     exit 1
 fi
+# Opt-in VMAppleKRW kext bundle and guest tools when VPhoneGuestComponents/libvmapplekrw is present.
+if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
+    for name in LICENSE README.md; do
+        [[ -s "$resources/libvmapplekrw/$name" ]] || { print -u2 "Missing Contents/Resources/libvmapplekrw/$name"; exit 1; }
+    done
+    vmapplekrw_kext="$resources/libvmapplekrw/libvmapplekrw.kext"
+    [[ -f "$vmapplekrw_kext/Contents/MacOS/libvmapplekrw" ]] || {
+        print -u2 "Missing Contents/Resources/libvmapplekrw/libvmapplekrw.kext/Contents/MacOS/libvmapplekrw"
+        exit 1
+    }
+    /usr/bin/file "$vmapplekrw_kext/Contents/MacOS/libvmapplekrw" | /usr/bin/grep 'Mach-O' >/dev/null || {
+        print -u2 "VMAppleKRW kext binary is not a Mach-O"
+        exit 1
+    }
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$vmapplekrw_kext/Contents/Info.plist" 2>/dev/null)" == "dev.owngoal.libvmapplekrw" ]] || {
+        print -u2 "libvmapplekrw.kext Info.plist does not declare CFBundleIdentifier dev.owngoal.libvmapplekrw"
+        exit 1
+    }
+    require_signed_macho "$guest/vmapplekrw"
+    require_signed_macho "$guest/libkrw-vmapplekrw.dylib"
+fi
 
 for name in vphoned vphoned-tvos vphoned-watchos libvphonetvsetupfocus.dylib libvphonehomeview.dylib libswiftCompatibilitySpan.dylib launchdhook-vphone.dylib SystemHook-vphone.dylib libcamfix.dylib \
     libvcamcaptured.dylib libmisfix.dylib libhapticsfix.dylib libvphonevideodecode.dylib libbatteryhealthfix.dylib libdevicehubfix.dylib libdevicename.dylib \
@@ -300,6 +321,13 @@ while IFS= read -r file; do
             ;;
         "$guest/"*)
             [[ "$platform" == IOS ]] || { print -u2 "Non-iOS binary in guest-resources: ${file#$bundle/}"; exit 1; }
+            ;;
+        "$resources/libvmapplekrw/libvmapplekrw.kext/Contents/MacOS/libvmapplekrw")
+            # Standalone arm64e kernel extension linked into the guest kernelcache when opted in.
+            /usr/bin/file "$file" | /usr/bin/grep -q 'arm64e' || {
+                print -u2 "VMAppleKRW kext binary is not arm64e: ${file#$bundle/}"
+                exit 1
+            }
             ;;
         *)
             print -u2 "Mach-O outside Contents/MacOS, Contents/Frameworks, VPhoneLocation.app and guest-resources: ${file#$bundle/}"

@@ -181,6 +181,16 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 # its _CodeSignature still matches.
 /bin/cp -R "$guest_products/virtiosound/VPhoneVirtIOSound.driver" "$guest/VPhoneVirtIOSound.driver"
 
+# Opt-in VMAppleKRW kext and guest tools, built from VPhoneGuestComponents/libvmapplekrw.
+if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
+    /bin/mkdir -p "$resources/libvmapplekrw"
+    /bin/rm -rf "$resources/libvmapplekrw/libvmapplekrw.kext"
+    /bin/cp -R "$guest_products/libvmapplekrw/libvmapplekrw.kext" "$resources/libvmapplekrw/libvmapplekrw.kext"
+    /bin/cp "$guest_products/libvmapplekrw/LICENSE" "$guest_products/libvmapplekrw/README.md" "$resources/libvmapplekrw/"
+    /bin/cp "$guest_products/libvmapplekrw/vmapplekrw" "$guest/vmapplekrw"
+    /bin/cp "$guest_products/libvmapplekrw/libkrw-vmapplekrw.dylib" "$guest/libkrw-vmapplekrw.dylib"
+fi
+
 # The commit this bundle was built from, shown in vphone-hv's app menu next to
 # CFBundleShortVersionString and CFBundleVersion. A tree with uncommitted
 # tracked changes is marked dirty. Outside a git checkout the key is removed,

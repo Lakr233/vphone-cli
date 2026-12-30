@@ -343,6 +343,10 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
                 print("- Re-signing debugserver for in-guest attach…")
                 try patchDebugserver(targetMount: targetMount)
             }
+            if gate.isEnabled(FirmwareKernelKRWPatchSet.guestTools) {
+                print("- Adding VMAppleKRW guest tools…")
+                try addVMAppleKRWTools(targetMount: targetMount)
+            }
             if gate.isEnabled(FirmwareRestoreImagePatchSet.launchdJetsam) {
                 print("- Patching launchd's jetsam panic guard…")
                 try patchLaunchdJetsam(targetMount: targetMount)

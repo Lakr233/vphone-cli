@@ -132,6 +132,20 @@ public struct VPhoneResources: Sendable {
         guestResources.appendingPathComponent("libAppleParavirtCompilerPluginIOGPUFamily.dylib")
     }
 
+    /// Bundled VMAppleKRW kernel extension (`Contents/Resources/libvmapplekrw/libvmapplekrw.kext`),
+    /// with a source-tree fallback for local Xcode builds.
+    public var vmAppleKRWKext: URL {
+        let bundled = base.appendingPathComponent("libvmapplekrw/libvmapplekrw.kext")
+        if FileManager.default.fileExists(atPath: bundled.path) {
+            return bundled
+        }
+        let staged = base.appendingPathComponent(".build/guest-components/stage/libvmapplekrw/libvmapplekrw.kext")
+        if FileManager.default.fileExists(atPath: staged.path) {
+            return staged
+        }
+        return base.appendingPathComponent("VPhoneExecutable/VPhoneVirtualization/Resources/libvmapplekrw/libvmapplekrw.kext")
+    }
+
     // MARK: - Cache dirs
 
     /// The per-user data root: `$VPHONE_ROOT` when set, else `~/.vphone`. The

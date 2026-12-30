@@ -93,12 +93,12 @@ public final class FirmwarePipeline {
         /// in-place behaviour and opt out here.
         var restorable: Bool = true
 
-        /// A container standing in for the shipped file, and the record of the
+        /// A container standing in for the shipped file, and the records of the
         /// swap: the patchers run over its payload and are saved into it. The
         /// research board's kernelcache is replaced by its mix this way
         /// (KernelCacheMixer), whose container carries kmutil's layout
         /// properties rather than the shipped kernel's.
-        var replacement: (() throws -> (container: Data, record: PatchRecord))? = nil
+        var replacement: (() throws -> (container: Data, records: [PatchRecord]))? = nil
 
         /// The same descriptor with more patchers appended after the existing ones.
         func appending(_ factories: [(Data, Bool) throws -> any Patcher]) -> ComponentDescriptor {
@@ -372,12 +372,16 @@ public final class FirmwarePipeline {
         guard let kernel = components.first(where: { $0.name == "kernelcache" }) else {
             throw PatcherError.invalidFormat("this build has no kernelcache component to patch")
         }
+        let payload = try loader.load(from: url)
+        if (try? VMAppleKRWAnchorStamper.readAnchor(in: payload)) != nil {
+            outcomes.inPlace.insert(FirmwareKernelKRWPatchSet.kernelKext)
+        }
         guard !kernel.patcherFactories.isEmpty else {
-            // The preset turns every kernel patch off: the pristine kernelcache
-            // is already the wanted one.
+            // The preset turns every kernel patcher off: judge any kernel-level
+            // replacement patches (such as VMAppleKRW) against the bytes already in `url`.
+            try judgePatches(of: [.kernelcache], records: [], plan: plan)
             return false
         }
-        let payload = try loader.load(from: url)
         let (patched, records) = try patchData(
             payload,
             componentName: "kernelcache",
@@ -603,11 +607,11 @@ public final class FirmwarePipeline {
             var rawData = try loader.load(from: sourceURL)
             // The stand-in goes where the shipped file was, so `save` below
             // repackages into its container.
-            var replacementRecord: PatchRecord?
+            var replacementRecords: [PatchRecord]?
             if let replacement = component.replacement {
-                let (container, record): (Data, PatchRecord)
+                let (container, records): (Data, [PatchRecord])
                 do {
-                    (container, record) = try replacement()
+                    (container, records) = try replacement()
                 } catch {
                     // Nothing is written yet. An original aside says the file is patched.
                     if stashedNow { discardStash(for: fileURL) }
@@ -615,8 +619,8 @@ public final class FirmwarePipeline {
                 }
                 try container.write(to: fileURL)
                 rawData = try loader.load(from: fileURL)
-                replacementRecord = record
-                log("  replaced by the stand-in for \(record.patchID)")
+                replacementRecords = records
+                log("  replaced by the stand-in for \(records.map(\.patchID).joined(separator: ", "))")
             }
             log("  format: \(rawData.count) bytes")
 
@@ -631,7 +635,7 @@ public final class FirmwarePipeline {
                 )
                 // Not one site in a file this run took as unpatched. A stand-in
                 // was never that file, and may be the only patch there is.
-                if stashedNow, replacementRecord == nil, componentRecords.isEmpty, let plan,
+                if stashedNow, replacementRecords == nil, componentRecords.isEmpty, let plan,
                    let target = Self.firmwareComponent(named: component.name),
                    !unexplained(in: [target], records: allRecords, plan: plan).isEmpty
                 {
@@ -641,7 +645,7 @@ public final class FirmwarePipeline {
                 // A copy made this run is the one thing here that was never proved
                 // pristine, so it does not get to become the next run's baseline.
                 guard stashedNow else { throw error }
-                if replacementRecord != nil {
+                if replacementRecords != nil {
                     // The patchers read the stand-in, which is no original either.
                     try restorePristine(to: fileURL)
                     discardStash(for: fileURL)
@@ -651,13 +655,13 @@ public final class FirmwarePipeline {
                 throw staleFirmwareError(component: component.name, underlying: error)
             }
 
-            if let replacementRecord {
+            if let replacementRecords {
                 // Already in place; the patchers' result, if any, is saved into it.
                 if !componentRecords.isEmpty {
                     try loader.save(currentData, to: fileURL)
                 }
                 log("  [+] saved")
-                allRecords.append(replacementRecord)
+                allRecords.append(contentsOf: replacementRecords)
                 allRecords.append(contentsOf: componentRecords)
                 continue
             }

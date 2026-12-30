@@ -167,6 +167,43 @@ public struct KernelCacheRecipes: Sendable {
         return donor
     }
 
+    /// Every native kernel recipe across `donors/` and `kernels/`.
+    public func nativeKernels() throws -> [KernelCacheDonor] {
+        var urls: [URL] = []
+        for subdirectory in ["donors", "kernels"] {
+            let directory = root.appending(path: subdirectory)
+            if FileManager.default.fileExists(atPath: directory.path) {
+                urls += try manifests(in: subdirectory)
+            }
+        }
+        return try urls.map { url in
+            var entry = try JSONDecoder().decode(KernelCacheDonor.self, from: Data(contentsOf: url))
+            entry.directory = url.deletingLastPathComponent()
+            return entry
+        }
+    }
+
+    /// The kernelcache a guest with vphone600 components boots. The release one
+    /// the donors are made of only runs during a restore, and has other bytes
+    /// and addresses although the kernel in it is the same.
+    static let nativeFileName = "kernelcache.research.vphone600"
+
+    /// The recipes an extra kext can be linked with: those of a kernelcache a
+    /// guest boots.
+    public func injectableKernels() throws -> [KernelCacheDonor] {
+        try nativeKernels().filter { $0.kernel.file == Self.nativeFileName }
+    }
+
+    /// Match a native `vphone600` kernelcache (IM4P container or decompressed payload)
+    /// against the ``injectableKernels()`` by SHA-256.
+    public func nativeKernel(forKernelcache data: Data, decompressed: Data? = nil) throws -> KernelCacheDonor? {
+        let sha = Self.sha256(data)
+        let decompressedSHA = decompressed.map(Self.sha256)
+        return try injectableKernels().first { entry in
+            entry.kernel.matches(sha: sha) || (decompressedSHA.map { entry.kernel.matches(sha: $0) } ?? false)
+        }
+    }
+
     /// The recipe for a kernelcache, given as its IM4P or decompressed bytes,
     /// and the guest family (`VPhoneGuestDevice.Family` raw value) it boots.
     public func base(forKernelcache data: Data, guest: String) throws -> KernelCacheBase? {

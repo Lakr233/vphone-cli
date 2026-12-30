@@ -116,7 +116,7 @@ struct FirmwarePatchMissTests {
                     RecordingPatcher(component: name, written: index == 0 ? written : writtenLater, outcomes: outcomes, late: late)
                 }],
                 replacement: standIn.map { patch in
-                    { (Data([9, 9]), Self.record(patch, of: name)) }
+                    { (Data([9, 9]), [Self.record(patch, of: name)]) }
                 },
             )
         }

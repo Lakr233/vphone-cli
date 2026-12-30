@@ -267,7 +267,53 @@ struct KernelCacheMixerTests {
         let keys = try bases.map { try mixer.cacheKey(base: $0, donors: $0.donors.map { try Self.recipes.donor(id: $0) }) }
         #expect(Set(keys).count == bases.count)
         let first = try #require(bases.first)
-        #expect(try mixer.cacheKey(base: first, donors: first.donors.map { try Self.recipes.donor(id: $0) }) == keys.first)
+        let firstDonors = try first.donors.map { try Self.recipes.donor(id: $0) }
+        #expect(try mixer.cacheKey(base: first, donors: firstDonors) == keys.first)
+        // Passing an empty extraKexts array yields the exact same cache key.
+        #expect(try mixer.cacheKey(base: first, donors: firstDonors, extraKexts: []) == keys.first)
+    }
+
+    @Test("Extra kexts perturb the mix cache key by bundle identifier, Info.plist, and Mach-O bytes")
+    func extraKextCacheKeyAndNativeRecipes() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeKext(name: String, id: String, execBytes: Data) throws -> URL {
+            let kext = root.appending(path: "\(name).kext")
+            let macos = kext.appending(path: "Contents/MacOS")
+            try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": name]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: kext.appending(path: "Contents/Info.plist"))
+            try execBytes.write(to: macos.appending(path: name))
+            return kext
+        }
+
+        let kextA = try makeKext(name: "VMAppleKRW", id: VMAppleKRWAnchorStamper.bundleIdentifier, execBytes: Data("v1".utf8))
+        let parsedA = try KernelCacheMixer.parseExtraKexts([kextA])
+
+        let base = try #require(try Self.recipes.bases().first)
+        let donors = try base.donors.map { try Self.recipes.donor(id: $0) }
+        let mixer = KernelCacheMixer(recipes: Self.recipes, verbose: false)
+
+        let plainKey = try mixer.cacheKey(base: base, donors: donors)
+        let keyA = try mixer.cacheKey(base: base, donors: donors, extraKexts: parsedA)
+        #expect(keyA != plainKey)
+
+        // Mutating the Mach-O executable invalidates the cache key.
+        try Data("v2".utf8).write(to: kextA.appending(path: "Contents/MacOS/VMAppleKRW"))
+        let parsedB = try KernelCacheMixer.parseExtraKexts([kextA])
+        let keyB = try mixer.cacheKey(base: base, donors: donors, extraKexts: parsedB)
+        #expect(keyB != keyA)
+
+        // Native vphone600 recipes are discovered across both donors/ and kernels/.
+        let nativeIDs = Set(try Self.recipes.nativeKernels().map(\.id))
+        #expect(nativeIDs.contains("vphone600_26.1_23B78"))
+        #expect(nativeIDs.contains("vphone600_26.2_23C55"))
+        #expect(nativeIDs.contains("vphone600_26.3_23D129"))
+        #expect(nativeIDs.contains("vphone600_26.4_23E5207q"))
+        // A guest boots the research kernelcache, not the release one the donors are made of.
+        #expect(try Self.recipes.injectableKernels().map(\.id) == ["vphone600_26.4_23E5207q_research"])
     }
 
     @Test("The volume path takes the length of the build root the base records")

@@ -17,7 +17,7 @@ struct KernelCacheKeptMixTests {
 
     /// A kernel collection with the kernel's LC_UUID, `entries` as fileset
     /// entries and `named` in its prelink info.
-    private static func collection(kernel uuid: [UInt8], entries: [String], named: [String]) -> Data {
+    private static func collection(kernel uuid: [UInt8], entries: [String], named: [String], info: Data? = nil) -> Data {
         func header(type: UInt32, commands: [[UInt8]]) -> [UInt8] {
             var bytes: [UInt8] = []
             for word in [0xFEED_FACF, 0x0100_000C, 0xC000_0002, type, UInt32(commands.count), UInt32(commands.joined().count), 0, 0] {
@@ -32,7 +32,7 @@ struct KernelCacheKeptMixTests {
         id.appendLE(UInt32(0x1B))
         id.appendLE(UInt32(24))
         let kernelImage = header(type: 2, commands: [id + uuid])
-        let info = Array(named.map { "<string>\($0)</string>" }.joined().utf8)
+        let info = info.map(Array.init) ?? Array(named.map { "<string>\($0)</string>" }.joined().utf8)
         let kernelOffset = 0x1000
         let infoOffset = 0x2000
         let filesetEntries = (["com.apple.kernel"] + entries).map { name in
@@ -125,6 +125,55 @@ struct KernelCacheKeptMixTests {
         try withMixer { _, mixer, input in
             try mixer.storeMix(contents, at: mixer.locations(for: input).paths.mixed)
             #expect(try mixer.state(for: input) == .missing, "\(what)")
+        }
+    }
+
+    /// What root asks before `fw patch` needs a vphone600 kernelcache with an
+    /// extra kext: it takes one from the cache and never links.
+    @Test func `a native kernelcache with an extra kext is ready once it is cached`() throws {
+        try withMixer { vm, mixer, _ in
+            func native(_ kexts: [String]) throws -> Data {
+                let info = try PropertyListSerialization.data(
+                    fromPropertyList: ["_PrelinkInfoDictionary": kexts.map { ["CFBundleIdentifier": $0] }], format: .xml, options: 0,
+                )
+                return Self.collection(kernel: Self.kernel, entries: [], named: [], info: info)
+            }
+            let shipped = try native(["com.example.native"])
+            let kext = vm.appendingPathComponent("Extra.kext")
+            try FileManager.default.createDirectory(at: kext, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.example.extra"], format: .xml, options: 0)
+                .write(to: kext.appendingPathComponent("Info.plist"))
+            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == nil, "no recipe")
+
+            let recipe = vm.deletingLastPathComponent().appendingPathComponent("recipes/kernels/native")
+            try FileManager.default.createDirectory(at: recipe, withIntermediateDirectories: true)
+            let sha = KernelCacheRecipes.sha256(shipped)
+            try Data("""
+            {"id": "native", "kernel": {"file": "kernelcache.research.vphone600", "sha256": "\(sha)", "decompressedSHA256": "\(sha)", "kdk": "KDK_1_N.kdk"}}
+            """.utf8).write(to: recipe.appendingPathComponent("manifest.json"))
+            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .missing)
+
+            let entry = try #require(try mixer.recipes.nativeKernel(forKernelcache: shipped))
+            let key = try mixer.nativeInjectCacheKey(recipe: entry, extraKexts: KernelCacheMixer.parseExtraKexts([kext]))
+            let cached = mixer.cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
+            try mixer.storeMix(shipped, at: cached)
+            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .missing, "the cached file lacks the extra kext")
+            let injected = try native(["com.example.native", "com.example.extra"])
+            try mixer.storeMix(injected, at: cached)
+            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .mixed)
+            #expect(try mixer.injectKexts(into: shipped, extraKexts: [kext]) == injected)
+        }
+    }
+
+    @Test func `a patched vphone600 kernelcache is read as shipped`() throws {
+        try withMixer { vm, _, input in
+            let name = "kernelcache.research.vphone600"
+            let pipeline = FirmwarePipeline(vmDirectory: vm, variant: .jb, verbose: false)
+            try Self.shipped.write(to: input.restoreTree.appendingPathComponent(name))
+            #expect(try pipeline.nativeKernelcache() == Self.shipped)
+            _ = try pipeline.pristineInput(for: input.restoreTree.appendingPathComponent(name))
+            try Data("patched".utf8).write(to: input.restoreTree.appendingPathComponent(name))
+            #expect(try pipeline.nativeKernelcache() == Self.shipped)
         }
     }
 

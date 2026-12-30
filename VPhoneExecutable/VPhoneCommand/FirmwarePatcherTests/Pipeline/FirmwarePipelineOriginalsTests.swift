@@ -226,14 +226,14 @@ struct FirmwarePipelineOriginalsTests {
         defer { vm.remove() }
         var descriptor = vm.descriptor()
         descriptor.replacement = {
-            (Data([0xAA, 0x33]), PatchRecord(
+            (Data([0xAA, 0x33]), [PatchRecord(
                 patchID: "test-stand-in",
                 component: "iBSS",
                 fileOffset: 0,
                 originalBytes: Data([0x00]),
                 patchedBytes: Data([0xAA]),
                 description: "",
-            ))
+            )])
         }
 
         let error = #expect(throws: PatcherError.self) {

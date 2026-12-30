@@ -334,13 +334,20 @@ extension FirmwarePipeline {
         //    On a cloudOS without vphone600 components the research board's
         //    kernelcache has no iPhone virtualisation kexts: its release kernel
         //    is rebuilt with them first (KernelCacheMixer), and the patchers
-        //    run over that.
+        //    run over that. When opt-in `kernel-exp-vmapplekrw_kext` is enabled,
+        //    `libvmapplekrw.kext` is linked into the mix (or injected into a native
+        //    vphone600 kernelcache) and its anchor stamped before the patchers run.
         let kernelMixPatch = FirmwareResearchBoardPatchSet.kernelMix
         let mixesKernel = includesSet(FirmwareResearchBoardPatchSet.identifier)
             && isEnabled(kernelMixPatch, fallback: true)
             && !notApplicablePatches.contains(kernelMixPatch)
+        let vmAppleKRWPatch = FirmwareKernelKRWPatchSet.kernelKext
+        let includeVMAppleKRW = includesSet(FirmwareKernelKRWPatchSet.identifier)
+            && isEnabled(vmAppleKRWPatch, fallback: false)
+            && !notApplicablePatches.contains(vmAppleKRWPatch)
         let restoreKernelPath = try? Self.manifestComponentPath("RestoreKernelCache", in: restoreDir)
-        let kernelMix: (() throws -> (container: Data, record: PatchRecord))? = mixesKernel ? { [self] in
+        let kernelCachePath = (try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
+        let kernelMix: (() throws -> (container: Data, records: [PatchRecord]))? = mixesKernel ? { [self] in
             guard let restoreKernelPath else {
                 throw PatcherError.fileNotFound("RestoreKernelCache in the restore tree's BuildManifest.plist")
             }
@@ -350,21 +357,58 @@ extension FirmwarePipeline {
             let input = KernelCacheMixer.Input(kernelcache: shipped, guest: guestDevice.family.rawValue, restoreTree: restoreDir)
             let base = try mixer.base(for: input)
             try stashGuestDonors(for: input, mixer: mixer)
-            let record = PatchRecord(
-                patchID: kernelMixPatch,
-                component: "kernelcache",
-                fileOffset: 0,
-                virtualAddress: nil,
-                originalBytes: Data(),
-                patchedBytes: Data(),
-                description: "the \(base.id) research board kernelcache, rebuilt with the kexts of \(base.donors.joined(separator: " and "))",
-            )
-            return try (mixer.mix(input), record)
+            let extraKexts = includeVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
+            var records = [
+                PatchRecord(
+                    patchID: kernelMixPatch,
+                    component: "kernelcache",
+                    fileOffset: 0,
+                    virtualAddress: nil,
+                    originalBytes: Data(),
+                    patchedBytes: Data(),
+                    description: "the \(base.id) research board kernelcache, rebuilt with the kexts of \(base.donors.joined(separator: " and "))",
+                ),
+            ]
+            if includeVMAppleKRW {
+                records.append(PatchRecord(
+                    patchID: vmAppleKRWPatch,
+                    component: "kernelcache",
+                    fileOffset: 0,
+                    virtualAddress: nil,
+                    originalBytes: Data(),
+                    patchedBytes: Data(),
+                    description: "linked \(FirmwareKernelKRWPatchSet.kextBundleIdentifier) into the \(base.id) kernelcache mix and stamped its anchor",
+                ))
+            }
+            return try (mixer.mix(input, extraKexts: extraKexts), records)
         } : nil
+        let kernelReplacement: (() throws -> (container: Data, records: [PatchRecord]))?
+        if let kernelMix {
+            kernelReplacement = kernelMix
+        } else if includeVMAppleKRW {
+            kernelReplacement = { [self] in
+                let shipped = try Data(contentsOf: pristineInput(for: restoreDir.appending(path: kernelCachePath)).url)
+                let vmAppleKRWKext = try KernelCacheMixer.resolveVMAppleKRWKext()
+                let mixer = try KernelCacheMixer(recipes: .locate(), verbose: verbose)
+                let container = try mixer.injectKexts(into: shipped, extraKexts: [vmAppleKRWKext])
+                let record = PatchRecord(
+                    patchID: vmAppleKRWPatch,
+                    component: "kernelcache",
+                    fileOffset: 0,
+                    virtualAddress: nil,
+                    originalBytes: Data(),
+                    patchedBytes: Data(),
+                    description: "linked \(FirmwareKernelKRWPatchSet.kextBundleIdentifier) into the native vphone600 kernelcache and stamped its anchor",
+                )
+                return (container, [record])
+            }
+        } else {
+            kernelReplacement = nil
+        }
         components.append(ComponentDescriptor(
             name: "kernelcache",
             inRestoreDir: true,
-            searchPatterns: [(try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"],
+            searchPatterns: [kernelCachePath],
             patcherFactories: {
                 switch variant {
                 case .regular:
@@ -404,7 +448,7 @@ extension FirmwarePipeline {
                     )
                 }
             }(),
-            replacement: kernelMix,
+            replacement: kernelReplacement,
         ))
 
         // 7a. The kernel restore boots. On a cloudOS without vphone600 components

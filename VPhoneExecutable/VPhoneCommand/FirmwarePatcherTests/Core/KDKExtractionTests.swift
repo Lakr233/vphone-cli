@@ -24,6 +24,18 @@ struct KDKExtractionTests {
         #expect(codeless.executable == nil)
     }
 
+    @Test(arguments: [
+        ("Plugin", "Plugin_research", "Plugin"),
+        ("Plugin", "Contents/MacOS/Plugin_research", "Contents/MacOS/Plugin"),
+        ("Plugin", "Contents/MacOS/PluginOther", "Contents/MacOS/PluginOther"),
+    ])
+    func `a kext variant takes the name its bundle is read by`(name: String, linked: String, expected: String) throws {
+        let paths = try KDKExtraction.bundleLayout(URL(fileURLWithPath: "/tmp/KDK/Extensions"), identifier: "com.test.plugin", info: [
+            "CFBundleExecutable": name, "_PrelinkBundlePath": "/System/Library/Extensions/Plugin.kext", "_PrelinkExecutableRelativePath": linked,
+        ])
+        #expect(paths.executable?.path == "/tmp/KDK/Extensions/Plugin.kext/" + expected)
+    }
+
     @Test func `pseudo executable retains UUID and symbols`() throws {
         let uuid = Array(UInt8(0) ..< 16)
         let data = KDKExtraction.pseudoMachO(uuid: uuid, symbols: ["_z", "_a"])
