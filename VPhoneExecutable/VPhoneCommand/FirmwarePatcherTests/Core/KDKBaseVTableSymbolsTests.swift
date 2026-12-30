@@ -133,7 +133,9 @@ struct KDKBaseVTableSymbolsTests {
     }
 
     /// Build a minimal synthetic kext Mach-O whose `LC_SYMTAB` declares `undefinedSymbols`.
-    private static func syntheticKextMachO(undefinedSymbols: [String]) -> Data {
+    /// `vtableBinds` are vtable slots bound to one of them, by its index, with the
+    /// discriminator the slot is signed with.
+    private static func syntheticKextMachO(undefinedSymbols: [String], vtableBinds: [(Int, UInt16)] = []) -> Data {
         var strings: [UInt8] = [0]
         var nlist: [UInt8] = []
         for sym in undefinedSymbols {
@@ -156,12 +158,55 @@ struct KDKBaseVTableSymbolsTests {
         symtab.appendLE(UInt32(strOff))
         symtab.appendLE(UInt32(strings.count))
 
+        var loads = symtab, commandCount: UInt32 = 1
+        var tail: [UInt8] = []
+        if !vtableBinds.isEmpty {
+            // One segment with the slots, then the chained fixups that bind them.
+            let slotsOff = (strOff + strings.count + 7) & ~7
+            for (index, bind) in vtableBinds.enumerated() {
+                let next: UInt64 = index + 1 < vtableBinds.count ? 2 : 0
+                tail.appendLE(UInt64(bind.0) | UInt64(bind.1) << 32 | 1 << 48 | next << 51 | 3 << 62)
+            }
+            let fixupsOff = slotsOff + tail.count
+            var fixups: [UInt8] = []
+            let startsOff = 28, importsOff = startsOff + 8 + 24
+            for word in [0, startsOff, importsOff, importsOff + 4 * undefinedSymbols.count, undefinedSymbols.count, 1, 0, 1, 8] {
+                fixups.appendLE(UInt32(word))
+            }
+            fixups.appendLE(UInt32(24))
+            fixups.appendLE(UInt16(0x4000))
+            fixups.appendLE(UInt16(7))
+            fixups.appendLE(UInt64(slotsOff))
+            fixups.appendLE(UInt32(0))
+            fixups.appendLE(UInt16(1))
+            fixups.appendLE(UInt16(0))
+            var nameOffset = 1
+            for sym in undefinedSymbols {
+                fixups.appendLE(UInt32(nameOffset) << 9)
+                nameOffset += sym.utf8.count + 1
+            }
+            fixups += strings
+            KDKMachO.write(
+                .init(
+                    command: KDKMachO.lcSegment64, commandSize: 72, name: "__DATA_CONST", address: UInt64(slotsOff),
+                    memorySize: UInt64(tail.count), fileOffset: UInt64(slotsOff), fileSize: UInt64(tail.count),
+                    maxProtection: 3, initialProtection: 3, sectionCount: 0, flags: 0, sections: [],
+                ),
+                to: &loads,
+            )
+            for word in [KDKMachO.lcDyldChainedFixups, 16, UInt32(fixupsOff), UInt32(fixups.count)] {
+                loads.appendLE(word)
+            }
+            commandCount = 3
+            tail = [UInt8](repeating: 0, count: slotsOff - strOff - strings.count) + tail + fixups
+        }
+
         let hdr = KDKMachO.Header(
             magic: KDKMachO.magic64, cpuType: 0x0100_000C, cpuSubtype: 2, fileType: 0xB,
-            commandCount: 1, commandsSize: UInt32(symtab.count), flags: 0, reserved: 0,
-        ).bytes + symtab
+            commandCount: commandCount, commandsSize: UInt32(loads.count), flags: 0, reserved: 0,
+        ).bytes + loads
 
-        var bytes = [UInt8](repeating: 0, count: strOff + strings.count)
+        var bytes = [UInt8](repeating: 0, count: strOff + strings.count) + tail
         bytes.replaceSubrange(0 ..< hdr.count, with: hdr)
         bytes.replaceSubrange(symOff ..< symOff + nlist.count, with: nlist)
         bytes.replaceSubrange(strOff ..< strOff + strings.count, with: strings)
@@ -208,6 +253,42 @@ struct KDKBaseVTableSymbolsTests {
         #expect(augmented[Self.kcBase + metaRetainTarget] == [metaRetain])
         // Pre-existing known entries stay untouched.
         #expect(augmented[Self.kcBase + startTarget] == [alreadyKnown])
+    }
+
+    @Test("a virtual method the map has at another function moves to where the vtable has it")
+    func correctsWrongNames() throws {
+        let attach = "__ZN15IORegistryEntry14attachToParentEPS_PK15IORegistryPlane"
+        let start = "__ZN9IOService5startEPS_"
+        let attachDiversity = KDKBaseVTableSymbols.vtableDiscriminator(forMachOSymbol: attach)
+        let collection = try KDKKernelCollection(Self.syntheticKernelCollection(
+            vtableSlots: [
+                (0x4010, Self.authKernelPointer(targetOffset: 0x2300, diversity: 0x1111)),
+                (0x4018, Self.authKernelPointer(targetOffset: 0x2100, diversity: attachDiversity)),
+            ],
+            kpiSymbols: [attach, start],
+        ))
+        let known: [UInt64: [String]] = [
+            Self.kcBase + 0x4000: ["__ZTV15IORegistryEntry"],
+            // A placeholder inside the vtable does not end it.
+            Self.kcBase + 0x4018: ["_kc.com.apple.kernel.DATA_CONST.const.d18"],
+            Self.kcBase + 0x2200: [attach],
+            Self.kcBase + 0x2240: ["_other", attach],
+            Self.kcBase + 0x2300: [start],
+        ]
+        let kext = Self.syntheticKextMachO(undefinedSymbols: [attach, start], vtableBinds: [(0, attachDiversity)])
+
+        let (augmented, moved) = try KDKBaseVTableSymbols.augmentKnown(known, in: collection, extraKextMachOs: [kext])
+        #expect(moved.map(\.name) == [attach])
+        #expect(augmented[Self.kcBase + 0x2100] == [attach])
+        #expect(augmented[Self.kcBase + 0x2200] == nil)
+        #expect(augmented[Self.kcBase + 0x2240] == ["_other"])
+        #expect(augmented[Self.kcBase + 0x2300] == [start])
+
+        // Without the kext's own slot for it, a name the map has is left alone.
+        let caller = Self.syntheticKextMachO(undefinedSymbols: [attach, start])
+        let (same, none) = try KDKBaseVTableSymbols.augmentKnown(known, in: collection, extraKextMachOs: [caller])
+        #expect(none.isEmpty)
+        #expect(same == known)
     }
 
     @Test("throws on ambiguous duplicate discriminator targeting two distinct implementations in one vtable")

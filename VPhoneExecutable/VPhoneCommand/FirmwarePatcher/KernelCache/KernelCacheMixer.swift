@@ -544,6 +544,7 @@ public final class KernelCacheMixer {
             material += try Data(contentsOf: symbols)
         }
         material += Data("\(Self.revision)|\(KDKExtraction.revision)".utf8)
+        material += Data("|vtables:\(KDKBaseVTableSymbols.revision)".utf8)
         for extra in extraKexts.sorted(by: { $0.bundleIdentifier < $1.bundleIdentifier }) {
             material += Data("|extra:\(extra.bundleIdentifier):\(extra.infoPlistSHA256):\(extra.executableSHA256)".utf8)
         }
@@ -840,8 +841,8 @@ public final class KernelCacheMixer {
                 )
                 known = augmented.known
                 if !augmented.added.isEmpty {
-                    log("  [kc] resolved \(augmented.added.count) base-class vtable symbol(s) for extra kexts")
-                    messages.append("Resolved \(augmented.added.count) base-class vtable symbols: \(augmented.added.map(\.name).joined(separator: ", "))")
+                    log("  [kc] resolved or corrected \(augmented.added.count) base-class vtable symbol(s) for extra kexts")
+                    messages.append("Resolved or corrected \(augmented.added.count) base-class vtable symbols: \(augmented.added.map(\.name).joined(separator: ", "))")
                 }
             }
         }
@@ -977,6 +978,7 @@ public final class KernelCacheMixer {
             material += Data("|\(overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))".utf8)
         }
         if !extraKexts.isEmpty {
+            material += Data("|vtables:\(KDKBaseVTableSymbols.revision)".utf8)
             for extra in extraKexts.sorted(by: { $0.bundleIdentifier < $1.bundleIdentifier }) {
                 material += Data("|extra:\(extra.bundleIdentifier):\(extra.infoPlistSHA256):\(extra.executableSHA256)".utf8)
             }

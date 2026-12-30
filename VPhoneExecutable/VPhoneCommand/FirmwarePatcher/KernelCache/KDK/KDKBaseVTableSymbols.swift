@@ -18,12 +18,22 @@
 // SipHash-2-4) locates the target implementation in `com.apple.kernel`'s
 // `__TEXT_EXEC` with zero hardcoded offsets.
 //
+// The same slots also correct names the map has at a wrong address. BinDiff gave
+// many small virtual methods (`IORegistryEntry::attachToParent`,
+// `IOService::getResources`, ...) the address of a similar function. A shipped
+// kext is linked again by address and never notices, but an extra kext binds by
+// name, and its vtables would call the wrong functions.
+//
 // Only invoked when `extraKexts` is non-empty, leaving default mixes byte-identical.
 
 import Foundation
 import VPhonePatchKit
 
 enum KDKBaseVTableSymbols {
+    /// Part of the cache key of every mix with an extra kext: raise it when the
+    /// names an extra kext is linked against change.
+    static let revision = 2
+
     /// Known Libkern / IOKit base-class inheritance chains (most-derived -> root),
     /// used as a fallback when an undefined symbol has no auth-bind entry in the
     /// extra kext's chained fixups.
@@ -126,7 +136,7 @@ enum KDKBaseVTableSymbols {
         at vtableAddress: UInt64,
         in collection: KDKKernelCollection,
         kernel: KDKImage,
-        knownAddresses: Set<UInt64>,
+        vtableAddresses: Set<UInt64>,
     ) throws -> [VTableSlot] {
         let codeSegments = kernel.segments.filter {
             $0.name == "__TEXT_EXEC" || $0.name == "__TEXT_BOOT_EXEC"
@@ -138,8 +148,9 @@ enum KDKBaseVTableSymbols {
         var slots: [VTableSlot] = []
         var cursor = vtableAddress &+ 16
         while cursor + 8 <= endAddress {
-            // Stop if another known symbol begins here (next vtable or global).
-            if cursor > vtableAddress &+ 16, knownAddresses.contains(cursor) {
+            // Stop at the next vtable. Other names do not end this one: the map has
+            // placeholders for addresses inside a vtable.
+            if vtableAddresses.contains(cursor) {
                 break
             }
             let offset = try Int(collection.offset(of: cursor))
@@ -317,9 +328,11 @@ enum KDKBaseVTableSymbols {
 
     /// Augment `known` (`address -> [symbolName]`) with missing KPI C++ virtual
     /// method symbols imported by `extraKextMachOs`, resolved by matching 16-bit
-    /// arm64e PAC vtable discriminators inside `com.apple.kernel`'s vtables.
+    /// arm64e PAC vtable discriminators inside `com.apple.kernel`'s vtables, and
+    /// move a virtual method `known` has elsewhere to where the vtable says.
     ///
-    /// Existing entries in `known` are never modified or removed.
+    /// A name is moved only on the discriminator the extra kext's own vtable
+    /// signs it with; all other entries stay as they are.
     static func augmentKnown(
         _ known: [UInt64: [String]],
         in collection: KDKKernelCollection,
@@ -343,38 +356,39 @@ enum KDKBaseVTableSymbols {
             }
         }
 
-        // Index already-known names and kernel addresses.
-        var knownByName: [String: UInt64] = [:]
-        var knownAddresses = Set<UInt64>()
-        knownAddresses.reserveCapacity(known.count)
+        // Index already-known names and vtables. A name at several addresses is
+        // defined at the lowest one (`synthesizeSymbols`).
+        var knownByName: [String: Set<UInt64>] = [:]
+        var vtableAddresses = Set<UInt64>()
         for (address, names) in known {
-            knownAddresses.insert(address)
             for name in names where !name.isEmpty {
-                if knownByName[name] == nil {
-                    knownByName[name] = address
+                knownByName[name, default: []].insert(address)
+                if name.hasPrefix("__ZTV") {
+                    vtableAddresses.insert(address)
                 }
             }
         }
 
         // Gather all undefined symbols (and exact auth-bind discriminators) from extra kexts.
-        var missingSymbols = Set<String>()
+        var symbols = Set<String>()
         var exactDiversities: [String: UInt16] = [:]
         for machO in extraKextMachOs {
             let imported = try importedSymbols(in: machO)
-            for sym in imported.undefined where knownByName[sym] == nil && kpiSymbols.contains(sym) {
-                missingSymbols.insert(sym)
-            }
-            for (sym, div) in imported.authBindDiversity where exactDiversities[sym] == nil {
+            // A GOT entry is signed with 0, a vtable slot never is.
+            for (sym, div) in imported.authBindDiversity where div != 0 && exactDiversities[sym] == nil {
                 exactDiversities[sym] = div
             }
+            for sym in imported.undefined where kpiSymbols.contains(sym) && (knownByName[sym] == nil || exactDiversities[sym] != nil) {
+                symbols.insert(sym)
+            }
         }
-        guard !missingSymbols.isEmpty else { return (known, []) }
+        guard !symbols.isEmpty else { return (known, []) }
 
         // Cache decoded vtable slots by vtable symbol name.
         var vtableCache: [String: [VTableSlot]] = [:]
         func slots(forVTable vtableName: String) throws -> [VTableSlot] {
             if let cached = vtableCache[vtableName] { return cached }
-            guard let vtableAddr = knownByName[vtableName] else {
+            guard let vtableAddr = knownByName[vtableName]?.min() else {
                 vtableCache[vtableName] = []
                 return []
             }
@@ -382,7 +396,7 @@ enum KDKBaseVTableSymbols {
                 at: vtableAddr,
                 in: collection,
                 kernel: kernel,
-                knownAddresses: knownAddresses,
+                vtableAddresses: vtableAddresses,
             )
             vtableCache[vtableName] = decoded
             return decoded
@@ -391,7 +405,7 @@ enum KDKBaseVTableSymbols {
         var updated = known
         var added: [(name: String, address: UInt64)] = []
 
-        for symbol in missingSymbols.sorted() {
+        for symbol in symbols.sorted() {
             guard let parsed = parseMemberSymbol(symbol) else { continue }
             let vtableName = parsed.vtableSymbol
             let tableSlots = try slots(forVTable: vtableName)
@@ -413,16 +427,26 @@ enum KDKBaseVTableSymbols {
             }
 
             guard !matchedTargets.isEmpty else { continue }
+            let current = knownByName[symbol] ?? []
+            // Two slots with one discriminator: the map's own answer stands if
+            // it is one of them.
+            if let address = current.min(), matchedTargets.contains(address) { continue }
             guard matchedTargets.count == 1, let target = matchedTargets.first else {
                 throw PatcherError.invalidFormat(
                     "ambiguous vtable PAC discriminator for \(symbol) in \(vtableName): matched \(matchedTargets.count) distinct targets",
                 )
             }
 
+            for address in current where address != target {
+                updated[address]?.removeAll { $0 == symbol }
+                if updated[address]?.isEmpty == true {
+                    updated[address] = nil
+                }
+            }
             if !(updated[target]?.contains(symbol) ?? false) {
                 updated[target, default: []].append(symbol)
-                added.append((name: symbol, address: target))
             }
+            added.append((name: symbol, address: target))
         }
 
         return (updated, added)
