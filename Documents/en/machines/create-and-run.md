@@ -38,6 +38,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 | `--no-template` | Build the VM on its own instead of cloning it from a template. |
 | `--skip-first-boot` | Leave out the final boot, for a caller that boots the VM itself. |
 | `--bootstrap roothide` | Install a package environment during the first boot. See [Package Environment](package-environment.md). |
+| `--krw` | Let programs in the guest read and write kernel memory, for research. iPhone and iPad only. See [Kernel reads and writes](#kernel-reads-and-writes). |
 | `--keep-artifacts` | Keep the large prepared restore tree. Leave it out when disk space matters. |
 
 `--cpu`, `--memory`, `--network` and `--unlock-at-startup` set the same `vm config` settings on the new VM.
@@ -51,6 +52,33 @@ By default the pipeline builds a [template](../storage/templates.md) and clones 
 The firmware workflow has one mode. It patches the boot chain and guest system, installs vphoned, and leaves the user environment empty: it does not install Sileo, apt, TrollStore, an SSH server or a VNC server. A patch preset selects which patches apply; `vphone-cli fw set-patches` with `--block` or `--allow` turns single patches off or on.
 
 Before patching, creation prepares the firmware: a temporary cloudOS restore supplies the GPU driver, and a cloudOS without vphone600 components needs a rebuilt kernelcache. See [Firmware Preparation](../firmware/firmware-preparation.md). To create several machines from one list, see [Many Machines](../storage/many-machines.md).
+
+### Kernel reads and writes
+
+`vm create --krw` is for security research. It links [libvmapplekrw](https://github.com/owngoal-dev/libvmapplekrw) into the guest's kernel, and installs its command and a plugin for libkrw:
+
+```sh
+vmapplekrw info                    # where the kernel is, and its slide
+vmapplekrw kr64 <address>          # read 64 bits
+vmapplekrw kw64 <address> <value>  # write 64 bits
+```
+
+It stands for a kernel an attacker already controls, and turns off none of the kernel's protections. A write to a protected page panics the guest, as it would on a phone, and so does an address that is not mapped.
+
+- It works with the `standard`, `experimental` and `minimal` presets and every cloudOS that `fw catalog` offers for an iPhone or iPad.
+- The kernel has to be linked with the tools Apple used for it. The first time, that downloads about 1 GB unless your Mac has them.
+- A VM with `--krw` is never cloned from a template made without it, nor the reverse.
+- Other programs in the guest can use it too. Keep nothing private on such a VM.
+
+To add it to a VM you already have, stop the VM and run:
+
+```sh
+vphone-cli fw set-patches myphone --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools
+vphone-cli cfw update-kernel myphone
+vphone-cli cfw update-environment myphone
+```
+
+`fw set-patches` replaces the VM's earlier `--allow` and `--block` choices, so repeat those you want to keep. A VM with the `minimal` preset cannot be changed this way; create a new one.
 
 ## Start and stop
 

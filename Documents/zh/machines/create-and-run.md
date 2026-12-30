@@ -38,6 +38,7 @@ vphone-cli vm create myphone \
 | `--no-template` | 单独构建虚拟机，不从模板克隆。 |
 | `--skip-first-boot` | 跳过最后的启动，适用于由调用方自行启动虚拟机的情况。 |
 | `--bootstrap roothide` | 在首次启动时安装软件包环境。见[软件包环境](package-environment.md)。 |
+| `--krw` | 让客户机中的程序读写内核内存，供研究使用。仅支持 iPhone 和 iPad。见[内核读写](#内核读写)。 |
 | `--keep-artifacts` | 保留体积很大的已准备恢复目录。磁盘空间紧张时不要加。 |
 
 `--cpu`、`--memory`、`--network` 和 `--unlock-at-startup` 会为新虚拟机设置与 `vm config` 相同的配置项。
@@ -51,6 +52,33 @@ vphone-cli vm create myphone \
 固件流程只有一种模式。它为启动链和客户机系统打补丁，安装 vphoned，用户环境保持为空：不会安装 Sileo、apt、TrollStore、SSH 服务器或 VNC 服务器。补丁预设决定应用哪些补丁；`vphone-cli fw set-patches` 配合 `--block` 或 `--allow` 可以单独关闭或开启某个补丁。
 
 打补丁之前，创建流程会先准备固件：一次临时的 cloudOS 恢复用于提供 GPU 驱动，不含 vphone600 组件的 cloudOS 需要重新构建 kernelcache。见[固件准备](../firmware/firmware-preparation.md)。要从一份列表创建多台虚拟机，请参阅[批量创建虚拟机](../storage/many-machines.md)。
+
+### 内核读写
+
+`vm create --krw` 用于安全研究。它把 [libvmapplekrw](https://github.com/owngoal-dev/libvmapplekrw) 链接进客户机的内核，并安装它的命令和一个 libkrw 插件：
+
+```sh
+vmapplekrw info                    # 内核的位置及其 slide
+vmapplekrw kr64 <address>          # 读取 64 位
+vmapplekrw kw64 <address> <value>  # 写入 64 位
+```
+
+它代表一个已被攻击者控制的内核，不会关闭内核的任何保护。写入受保护的页会让客户机发生内核崩溃，与真机一致；访问未映射的地址也是如此。
+
+- 可与 `standard`、`experimental` 和 `minimal` 预设一起使用，并支持 `fw catalog` 为 iPhone 或 iPad 提供的每个 cloudOS。
+- 内核必须用 Apple 当初所用的工具重新链接。如果 Mac 上没有这些工具，首次使用时会下载约 1 GB。
+- 带 `--krw` 的虚拟机不会从未启用它的模板克隆，反之亦然。
+- 客户机中的其他程序也能使用它。不要在这样的虚拟机中存放私人数据。
+
+要把它加到已有的虚拟机，请先停止虚拟机，然后运行：
+
+```sh
+vphone-cli fw set-patches myphone --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools
+vphone-cli cfw update-kernel myphone
+vphone-cli cfw update-environment myphone
+```
+
+`fw set-patches` 会替换该虚拟机之前的 `--allow` 和 `--block` 选择，因此请重复写上要保留的项。使用 `minimal` 预设的虚拟机无法这样修改，请新建一台。
 
 ## 启动与停止
 
