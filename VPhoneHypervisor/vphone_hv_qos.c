@@ -226,7 +226,6 @@ static bool g_idle_waiting;
 static uint64_t g_idle_after;
 static int g_preview_wake_fd = -1;
 static uint64_t g_preview_ns;
-static const uint64_t kInteractiveWindow = 380ULL * 1000000ULL;
 static const uint64_t kMaxReplyWait = 5800ULL * 1000000ULL;
 
 bool vphone_hv_qos_tracks_vphoned(void) {
@@ -261,8 +260,21 @@ void vphone_hv_qos_unregister_vcpu(vphone_hv_qos_activity_t *entry) {
     pthread_mutex_unlock(&g_activity_lock);
 }
 
+/* A short metadata poll should not leave a dense pool of animated guests
+ * running unrestricted. Only a restored single-vCPU guest with a <6% idle
+ * target uses the shorter RPC window; preview bursts keep their full timer. */
+static bool dense_locked(void) {
+    return g_preview_wake_fd >= 0 && g_participants && !g_participants->next && g_participants->dense;
+}
+
+static uint64_t request_window_locked(void) {
+    return (dense_locked() ? 25ULL : 380ULL) * 1000000ULL;
+}
+
 static void defer_idle_locked(void) {
-    g_idle_after = g_interactive_until + 1700000000ULL;
+    /* The first reply can acknowledge an input before the app draws it.
+     * Keep the vCPU runnable briefly after dropping its QoS override. */
+    g_idle_after = g_interactive_until + (dense_locked() ? 250ULL : 1700ULL) * 1000000ULL;
     if (g_idle_waiting) pthread_cond_signal(&g_idle_cv);
 }
 
@@ -273,10 +285,10 @@ static void extend_locked(uint64_t now, uint64_t duration_ns) {
     for (vphone_hv_qos_activity_t *e = g_participants; e; e = e->next) set_interactive(e, true);
 }
 
-static uint64_t boost_for(uint64_t duration_ns) {
+static uint64_t boost_request(void) {
     pthread_mutex_lock(&g_activity_lock);
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    extend_locked(now, duration_ns);
+    extend_locked(now, request_window_locked());
     pthread_mutex_unlock(&g_activity_lock);
     return now;
 }
@@ -293,24 +305,30 @@ static uint64_t policy_ns(const char *name, unsigned max_ms) {
 }
 
 bool vphone_hv_qos_init_idle(vphone_hv_idle_budget_t *budget) {
-    unsigned percent = policy_value("VPHONE_HV_VPHONED_IDLE_CPU_PERCENT", 50);
-    if (percent < 6 || !policy_value("VPHONE_HV_VPHONED_PREVIEW_MS", 5000)) return false;
+    const char *name = "VPHONE_HV_VPHONED_IDLE_CPU_PERCENT";
+    const char *value = getenv(name);
+    /* Dense animation pools can use half-percent steps below 6%. */
+    unsigned rate = value && value[0] >= '2' && value[0] <= '5' && !strcmp(value + 1, ".5")
+        ? (unsigned)(value[0] - '0') * 10U + 5U : policy_value(name, 50) * 10U;
+    if (rate < 20 || !policy_value("VPHONE_HV_VPHONED_PREVIEW_MS", 5000)) return false;
     *budget = (vphone_hv_idle_budget_t){
-        .percent = percent,
+        .permille = rate,
         .next_sample = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 6000000000ULL,
     };
     return true;
 }
 
-/* Both clocks count nanoseconds. Only meter sustained demand above 5% of
- * one CPU. A quiet VM can run short bursts without being put to sleep.
- * Keep at most 1 ms of unused CPU time and 24 ms of wall-time debt. */
+/* Both clocks count nanoseconds. Ignore isolated CPU bursts. Use a lower
+ * threshold for small targets so a paced vCPU does not keep falling below
+ * the gate, running unrestricted and then hitting the gate again.
+ * Keep at most 1 ms of unused CPU time and two maximum waits of debt. */
 uint64_t vphone_hv_qos_idle_delay(vphone_hv_idle_budget_t *b, uint64_t now, uint64_t cpu) {
-    if (!b->percent || now < b->next_sample) return 0;
+    if (!b->permille || now < b->next_sample) return 0;
     uint64_t elapsed = now - b->window_start;
     if (!b->window_start || elapsed >= 1000000000ULL) {
+        unsigned threshold = b->permille < 60 ? b->permille / 10 - 1 : 5;
         b->sustained = b->window_start && elapsed < 2200000000ULL &&
-            cpu > b->window_cpu && cpu - b->window_cpu >= elapsed / 20;
+            cpu > b->window_cpu && cpu - b->window_cpu >= elapsed * threshold / 100;
         b->window_start = now;
         b->window_cpu = cpu;
     }
@@ -325,14 +343,14 @@ uint64_t vphone_hv_qos_idle_delay(vphone_hv_idle_budget_t *b, uint64_t now, uint
     if (!b->last_sample || wall_delta > 500000000ULL || cpu_delta > 1000000000ULL) {
         b->debt_ns = 0;
     } else {
-        b->debt_ns += (int64_t)cpu_delta - (int64_t)(wall_delta * b->percent / 100);
-        int64_t limit = (int64_t)b->percent * 240000;
+        b->debt_ns += (int64_t)cpu_delta - (int64_t)(wall_delta * b->permille / 1000);
+        int64_t limit = (int64_t)b->permille * 24000;
         if (b->debt_ns > limit) b->debt_ns = limit;
         if (b->debt_ns < -1000000) b->debt_ns = -1000000;
     }
     b->last_sample = now;
     b->last_cpu = cpu;
-    int64_t delay = b->debt_ns * 100 / b->percent;
+    int64_t delay = b->debt_ns * 1000 / b->permille;
     if (delay < 4000000) return 0;
     return delay < 12000000 ? (uint64_t)delay : 12000000ULL;
 }
@@ -341,12 +359,20 @@ uint64_t vphone_hv_qos_idle_delay(vphone_hv_idle_budget_t *b, uint64_t now, uint
  * speed. Recheck later, without trying to collect skipped CPU time. */
 bool vphone_hv_qos_idle_motion(vphone_hv_idle_budget_t *b, uint64_t now, uint64_t frame) {
     if (now < b->next_sample) return false;
+    /* A restored frame count alone is not evidence of animation. On a
+     * small target wait for progress before starting the longer timeout. */
+    bool dense = b->permille < 60;
+    if (dense && !b->frame_check) {
+        b->frame_count = frame;
+        b->frame_check = b->next_sample = now + 75000000ULL;
+        return false;
+    }
     if (now < b->frame_check) return true;
     b->frame_check = now + 22000000ULL;
     if (frame != b->frame_count) {
         b->frame_count = frame;
         b->frame_time = now;
-    } else if (now - b->frame_time >= 250000000ULL) {
+    } else if ((dense && !b->frame_time) || now - b->frame_time >= (dense ? 3800000000ULL : 250000000ULL)) {
         b->next_sample = now + 800000000ULL;
         b->last_sample = 0;
         b->debt_ns = 0;
@@ -407,7 +433,7 @@ void vphone_hv_qos_note_preview(void) {
 
 uint64_t vphone_hv_qos_note_request(uint32_t guest_port) {
     if (guest_port != 1339U) return 0;
-    return boost_for(kInteractiveWindow) + kMaxReplyWait;
+    return boost_request() + kMaxReplyWait;
 }
 
 /* Limit an existing poll timeout (negative means infinite). Reuse the
@@ -424,7 +450,7 @@ int vphone_hv_qos_poll_timeout(int timeout_ms, uint64_t reply_deadline, bool sto
         /* Slow launches and AX queries can outlive the first window. Recheck
          * pending replies at each expiry, with a hard limit for silent peers. */
         if (!stopping && now >= g_interactive_until && now < reply_deadline) {
-            g_interactive_until = now + kInteractiveWindow;
+            g_interactive_until = now + request_window_locked();
             if (g_interactive_until > reply_deadline) g_interactive_until = reply_deadline;
             defer_idle_locked();
         }

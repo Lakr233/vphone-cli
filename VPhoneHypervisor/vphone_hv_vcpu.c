@@ -1860,10 +1860,13 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         }
         pthread_mutex_unlock(&g_snap_bar_lock);
     }
-    if (track_requests) vphone_hv_qos_register_vcpu(&activity);
     vphone_hv_idle_budget_t idle;
     const bool pace_idle = restored && track_requests && vphone_hv_g_smp_cpus == 1U &&
         vphone_hv_qos_init_idle(&idle);
+    if (track_requests) {
+        activity.dense = pace_idle && idle.permille < 60;
+        vphone_hv_qos_register_vcpu(&activity);
+    }
     vphone_hv_g_ap_vcpus[cpu_id] = vcpu;
     atomic_store_explicit(&g_ap_parked[cpu_id], 0, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_ap_in_gxf[cpu_id], vphone_hv_t_cpu->gxf.guarded ? 1 : 0, memory_order_release);
@@ -1873,8 +1876,10 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     if (g_wfi_deep_waiters > 0U) pthread_cond_broadcast(&g_wfi_cv);
     pthread_mutex_unlock(&g_wfi_lock);
 
+    /* At low budgets a burst of 32 exits can overshoot an entire period. */
+    const unsigned sample_mask = activity.dense ? 7U : 31U;
     for (uint64_t step = 0; !atomic_load(&vphone_hv_g_wd_fired) && !atomic_load(&vphone_hv_g_clean_exit); step++) {
-        if (pace_idle && (step & 31U) == 0 && !vphone_hv_t_cpu->stepping && !atomic_load(&g_pause_requested)) {
+        if (pace_idle && (step & sample_mask) == 0 && !vphone_hv_t_cpu->stepping && !atomic_load(&g_pause_requested)) {
             vphone_hv_qos_pace_idle(&idle,
                 vphone_hv_g_pg ? vphone_pg_frame_count(vphone_hv_g_pg) : 0);
         }
