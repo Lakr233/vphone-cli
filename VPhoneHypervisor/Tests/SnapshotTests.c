@@ -1462,6 +1462,106 @@ static void test_nopac_vbar_falls_back_to_kc_rx(void) {
     printf("[PASS] test_nopac_vbar_falls_back_to_kc_rx\n");
 }
 
+static void test_nopac_vbar_prefers_full_cssc_in_kc_rx_over_bare_sptm_rx(void) {
+    vphone_hv_reset_globals();
+    vphone_hv_g_has_dbg45 = true;
+    vphone_hv_g_has_amair = true;
+    vphone_hv_g_has_afsr1 = true;
+    vphone_hv_g_has_scxtnum0 = true;
+    vphone_hv_g_has_scxtnum1 = true;
+
+    const size_t dram_sz = 0x80000U;
+    uint8_t *ram = calloc(1U, dram_sz);
+    assert(ram != NULL);
+    vphone_hv_g_ram = ram;
+    vphone_hv_g_dram_base = VPHONE_DRAM_BASE;
+    vphone_hv_g_dram_size = dram_sz;
+
+    /* Model cloudOS 26.1 SPTM-rx (0x38000 bytes, code ending at 0x37370: fits bare 0x800 only,
+     * not 0x800 + CSSC) alongside iOS 18.6.2 BootKC-rx tail geometry (0x1a10 trailing zeros).
+     * 72 SPTM fast-state sites (8 SCTLR leaves + 64 GXF_STATUS reads = 1,568 B with table) must
+     * all fit without reduction because nopac_vbar + CSSC moves to BootKC-rx. */
+    const uint64_t srx_pa = VPHONE_DRAM_BASE + 0x4000ULL;
+    const uint64_t srx_sz = 0x38000ULL;
+    uint8_t *srx = ram + 0x4000U;
+    const uint32_t nop_w = 0xd503201fU;
+    for (size_t o = 0; o < 0x37370U; o += 4U) memcpy(srx + o, &nop_w, 4);
+
+    const uint32_t eret_pair[2] = { 0xa9400400U, 0xd69f03e0U }; /* ldp x0, x1, [x0]; eret */
+    memcpy(srx + 0x100U, eret_pair, sizeof(eret_pair));
+    const uint32_t sctlr_leaf[3] = { 0xd503245fU, 0xd5381000U, 0xd65f03c0U }; /* bti c; mrs x0, sctlr_el1; ret */
+    for (size_t i = 0; i < 8U; i++) {
+        memcpy(srx + 0x200U + i * 16U, sctlr_leaf, sizeof(sctlr_leaf));
+    }
+    const uint32_t gxf_status_rd = 0xd53ef800U; /* mrs x0, gxf_status_el1 */
+    for (size_t i = 0; i < 64U; i++) {
+        memcpy(srx + 0x300U + i * 8U, &gxf_status_rd, 4);
+    }
+
+    const uint64_t krx_pa = VPHONE_DRAM_BASE + 0x40000ULL;
+    const uint64_t krx_sz = 0x10000ULL;
+    const uint64_t kc_rx_va = 0xfffffe0007ab4000ULL;
+    uint8_t *krx = ram + 0x40000U;
+    for (size_t o = 0; o < 0xe5f0U; o += 4U) memcpy(krx + o, &nop_w, 4);
+    const uint32_t krx_eret[2] = { 0xa9408400U, 0xd69f03e0U }; /* ldp x0, x1, [x0, #0x100]; eret */
+    memcpy(krx + 0x100U, krx_eret, sizeof(krx_eret));
+
+    vphone_hv_vmm_ctx_t vctx;
+    vphone_hv_patch_loaded_images(
+        &vctx, VPHONE_DRAM_BASE + dram_sz, 0xfffffe0000000000ULL,
+        ~0ULL, srx_pa, srx_sz, ~0ULL, 0ULL, ~0ULL, 0ULL,
+        krx_pa, krx_sz, ~0ULL, 0ULL, kc_rx_va
+    );
+
+    assert(vctx.nopac_vbar_pa >= krx_pa + 0xe5f0ULL && vctx.nopac_vbar_pa < krx_pa + krx_sz);
+    assert((vctx.nopac_vbar_pa & 0x7ffULL) == 0ULL);
+    assert(vctx.nopac_vbar_va == kc_rx_va + (vctx.nopac_vbar_pa - krx_pa));
+    uint8_t *vbar = krx + (vctx.nopac_vbar_pa - krx_pa);
+    for (uint32_t s = 0; s < 16U; s++) {
+        uint32_t w = 0U;
+        memcpy(&w, vbar + s * 0x80U, 4);
+        assert(w == (0xd4000002U | ((0x5060U + s) << 5)));
+    }
+    assert(vphone_hv_cssc_has_nopac(vbar));
+
+    assert(vctx.tlbi_stub_pa != 0ULL);
+    assert(vctx.sptm_fast_state_pa != 0ULL);
+    for (size_t i = 0; i < 8U; i++) {
+        uint32_t w = 0U;
+        memcpy(&w, srx + 0x200U + i * 16U + 4U, 4);
+        assert((w >> 26) == 0x05U);
+    }
+    for (size_t i = 0; i < 64U; i++) {
+        uint32_t w = 0U;
+        memcpy(&w, srx + 0x300U + i * 8U, 4);
+        assert((w >> 26) == 0x05U);
+    }
+
+    /* Verify krx_tramp loads nopac_vbar_va via PC-relative ADRP + ADD so any 16 KiB-aligned
+     * runtime KASLR slide computes the exact slid VBAR_EL1 value. */
+    uint32_t br_eret = 0U;
+    memcpy(&br_eret, krx + 0x100U, 4);
+    assert((br_eret >> 26) == 0x05U);
+    int64_t rel = ((int64_t)((int32_t)(br_eret << 6) >> 6)) * 4;
+    size_t tramp_off = (size_t)((int64_t)0x100U + rel);
+    uint32_t adrp_w = 0U, add_w = 0U;
+    memcpy(&adrp_w, krx + tramp_off + 7U * 4U, 4);
+    memcpy(&add_w,  krx + tramp_off + 8U * 4U, 4);
+    assert((adrp_w & 0x9f00001fU) == 0x90000001U); /* adrp x1, ... */
+    assert((add_w  & 0xffc003ffU) == 0x91000021U); /* add  x1, x1, #imm12 */
+    uint32_t u21 = (((adrp_w >> 5) & 0x7ffffU) << 2) | ((adrp_w >> 29) & 3U);
+    int64_t imm21 = (int64_t)((int32_t)(u21 << 11) >> 11);
+    uint64_t imm12 = (add_w >> 10) & 0xfffU;
+    const uint64_t slide = 0x1f71a000ULL;
+    uint64_t slid_pc = kc_rx_va + slide + tramp_off + 7U * 4U;
+    uint64_t slid_x1 = (uint64_t)((int64_t)(slid_pc & ~0xfffULL) + (imm21 << 12)) + imm12;
+    assert(slid_x1 == vctx.nopac_vbar_va + slide);
+
+    free(ram);
+    vphone_hv_reset_globals();
+    printf("[PASS] test_nopac_vbar_prefers_full_cssc_in_kc_rx_over_bare_sptm_rx\n");
+}
+
 int main(void) {
     test_write_sparse_ram();
     test_read_fresh_ram();
@@ -1485,6 +1585,7 @@ int main(void) {
     test_afsr1_aspsr_and_sctlr_leaf_caves();
     test_nopac_vbar_reserved_before_sptm_trampolines();
     test_nopac_vbar_falls_back_to_kc_rx();
+    test_nopac_vbar_prefers_full_cssc_in_kc_rx_over_bare_sptm_rx();
     test_external_disk_snapshot_opt_in_and_blkio_flush();
     test_snapshot_quiesced_ram_cb();
     printf("ALL SNAPSHOT TESTS PASSED\n");

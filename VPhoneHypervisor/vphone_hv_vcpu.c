@@ -276,8 +276,12 @@ static void vcpu_capture_regs(vphone_hv_ap_cpu_t *cpu) {
     r.ttbr1_el1 = ttbr1;
     uint64_t nvbar = cpu->gxf.normal_vbar_el1 ? cpu->gxf.normal_vbar_el1
         : atomic_load_explicit(&vphone_hv_g_fast_nopac_normal_vbar, memory_order_acquire);
+    bool on_nopac_vbar = vphone_hv_g_active_vctx && vphone_hv_g_active_vctx->nopac_vbar_pa &&
+        (vbar == vphone_hv_g_active_vctx->nopac_vbar_va ||
+         ((sctlr & 1ULL) && vbar != nvbar &&
+          vphone_hv_va_to_pa(ttbr1, vbar) == vphone_hv_g_active_vctx->nopac_vbar_pa));
     if (cpu->gxf.guarded && cpu->gxf.el1_saved[1]) r.vbar_el1 = cpu->gxf.el1_saved[1];
-    else if ((cpu->gxf.hw_pac_off || (vphone_hv_g_active_vctx && vbar == vphone_hv_g_active_vctx->nopac_vbar_va)) && nvbar) r.vbar_el1 = nvbar;
+    else if ((cpu->gxf.hw_pac_off || on_nopac_vbar) && nvbar) r.vbar_el1 = nvbar;
     else r.vbar_el1 = vbar;
     r.tpidr_el1 = tpidr;
     r.sctlr_el1 = sctlr;

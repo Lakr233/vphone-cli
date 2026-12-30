@@ -462,6 +462,10 @@ static inline uint32_t enc_adr(uint32_t rd, int64_t byte_delta) {
     uint32_t u = (uint32_t)byte_delta;
     return 0x10000000U | ((u & 3U) << 29) | (((u >> 2) & 0x7ffffU) << 5) | (rd & 31U);
 }
+static inline uint32_t enc_adrp(uint32_t rd, int64_t page_delta) {
+    uint32_t u = (uint32_t)page_delta;
+    return 0x90000000U | ((u & 3U) << 29) | (((u >> 2) & 0x7ffffU) << 5) | (rd & 31U);
+}
 static inline uint32_t enc_bcond(uint32_t cond, int64_t rel_insns) {
     return 0x54000000U | (((uint32_t)rel_insns & 0x7ffffU) << 5) | (cond & 0xfU);
 }
@@ -513,13 +517,22 @@ static bool fast_nopac_enabled(void) {
     return !ev || strcmp(ev, "0") != 0;
 }
 
-static void emit_fast_eret_tramp(uint32_t out[21], uint64_t npv_va, uint32_t ldp_insn, bool enable_fast_np) {
+static bool emit_fast_eret_tramp(uint32_t out[21], uint64_t npv_va, uint64_t tramp_va,
+                                 bool pc_rel_npv, uint32_t ldp_insn, bool enable_fast_np) {
+    int64_t page_delta = 0;
+    if (enable_fast_np && npv_va != 0ULL && pc_rel_npv) {
+        uint64_t adrp_pc = tramp_va + 7U * 4U;
+        page_delta = ((int64_t)(npv_va & ~0xfffULL) - (int64_t)(adrp_pc & ~0xfffULL)) >> 12;
+        if (tramp_va == 0ULL || page_delta < -(1LL << 20) || page_delta >= (1LL << 20)) {
+            enable_fast_np = false;
+        }
+    }
     if (!enable_fast_np || npv_va == 0ULL) {
         /* Legacy 6-insn fallback padded with NOPs */
         out[0] = 0xd53002c1U; out[1] = 0xb5000061U; out[2] = ldp_insn;
         out[3] = 0xd69f03e0U; out[4] = ldp_insn;    out[5] = 0xd408ec22U;
         for (int i = 6; i < 21; i++) out[i] = 0xd503201fU;
-        return;
+        return false;
     }
     out[0]  = 0xd53002c1U; /* mrs  x1, dbgwvr2_el1 */
     out[1]  = 0xb4000201U; /* cbz  x1, Lfast_eret (+16 insns) */
@@ -528,10 +541,19 @@ static void emit_fast_eret_tramp(uint32_t out[21], uint64_t npv_va, uint32_t ldp
     out[4]  = 0xd5384001U; /* mrs  x1, spsr_el1 */
     out[5]  = 0x37000181U; /* tbnz w1, #0, Lfast_eret (+12 insns) */
     out[6]  = 0x37100161U; /* tbnz w1, #2, Lfast_eret (+11 insns) */
-    out[7]  = 0xd2800001U | (((uint32_t)((npv_va >>  0) & 0xffffULL)) << 5);
-    out[8]  = 0xf2a00001U | (((uint32_t)((npv_va >> 16) & 0xffffULL)) << 5);
-    out[9]  = 0xf2c00001U | (((uint32_t)((npv_va >> 32) & 0xffffULL)) << 5);
-    out[10] = 0xf2e00001U | (((uint32_t)((npv_va >> 48) & 0xffffULL)) << 5);
+    if (pc_rel_npv) {
+        /* BootKC-rx carries a per-boot 16 KiB-aligned KASLR slide: compute slid nopac_vbar_va
+         * PC-relatively inside BootKC-rx via ADRP + ADD (padded to 4 words to match layout). */
+        out[7]  = enc_adrp(1U, page_delta);
+        out[8]  = enc_add_imm64(1U, 1U, (uint32_t)(npv_va & 0xfffULL));
+        out[9]  = 0xd503201fU; /* nop */
+        out[10] = 0xd503201fU; /* nop */
+    } else {
+        out[7]  = 0xd2800001U | (((uint32_t)((npv_va >>  0) & 0xffffULL)) << 5);
+        out[8]  = 0xf2a00001U | (((uint32_t)((npv_va >> 16) & 0xffffULL)) << 5);
+        out[9]  = 0xf2c00001U | (((uint32_t)((npv_va >> 32) & 0xffffULL)) << 5);
+        out[10] = 0xf2e00001U | (((uint32_t)((npv_va >> 48) & 0xffffULL)) << 5);
+    }
     out[11] = 0xd518c001U; /* msr  vbar_el1, x1 */
     out[12] = 0xd5381001U; /* mrs  x1, sctlr_el1 */
     out[13] = 0x9260f421U; /* bic  x1, x1, #0xc0000000 */
@@ -542,6 +564,7 @@ static void emit_fast_eret_tramp(uint32_t out[21], uint64_t npv_va, uint32_t ldp
     out[18] = 0xd69f03e0U; /* eret */
     out[19] = ldp_insn;    /* Lslow_hvc:  ldp x0, x1, [x0, ...] */
     out[20] = 0xd408ec22U; /* hvc #0x4761 */
+    return true;
 }
 
 static int pure_overwrite_gpr(uint32_t w, uint32_t *out_read_mask) {
@@ -848,42 +871,44 @@ static void patch_images_in_buffers(
     bool can_fast_nopac = fast_nopac_enabled();
 
     /* Reserve No-PAC VBAR BEFORE stramp/krx_tramp/tlbi_stub/fast-state caves so small trailing
-     * trampolines at seg_sz - 0x80 cannot clobber the only 2 KiB-aligned zero slot (e.g. cloudOS
-     * 26.1 SPTM-rx ends at 0x37370 of 0x38000, leaving only 0x37800..0x38000). Fall back to
-     * BootKC-rx when SPTM-rx has < 2 KiB of 2 KiB-aligned zero padding. Fill the reserved range
-     * with NOPs so later zero-cave scans skip it and rewrite_gxf_insns does not touch the raw
-     * CSSC/VBAR instructions populated below. */
+     * trampolines at seg_sz - 0x80 cannot clobber the only 2 KiB-aligned zero slot. Try the full
+     * 0x800 + CSSC slot in SPTM-rx, then in BootKC-rx, before accepting a bare 0x800 slot in
+     * SPTM-rx or BootKC-rx: on cloudOS 26.1 (SPTM-rx 0x38000, code end 0x37370), placing the full
+     * table + CSSC tail in BootKC-rx preserves cssc=1 and leaves SPTM-rx's 0xc90 hole free for all
+     * SPTM fast-state stubs. Fill the reserved range with NOPs so later zero-cave scans skip it
+     * and rewrite_gxf_insns / krx ERET rewrites do not touch the final VBAR/CSSC words. */
     uint8_t *nopac_buf = NULL;
     size_t nopac_room = 0U;
-    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes();
-         has_sptm_rx && sptm_rx_pa != 0ULL && sptm_rx_pa != ~0ULL &&
-         ((sptm_rx_pa | vb | vphone_hv_g_dram_base) & 0x7ffULL) == 0ULL && !nopac_buf;
-         room = 0x800U) {
-        for (size_t o = sptm_rx_sz >= room ? (((size_t)sptm_rx_sz - room) & ~0x7ffULL) : 0; o >= (size_t)sptm_rx_sz / 2 && o > 0; o -= 0x800U) {
-            uint8_t *p = srx + o;
-            bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
-            if (!ok) continue;
-            nopac_buf = p;
-            nopac_room = room;
-            vctx->nopac_vbar_pa = sptm_rx_pa + o;
-            vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
-            break;
+    bool nopac_in_kc_rx = false;
+    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes(); !nopac_buf; room = 0x800U) {
+        if (has_sptm_rx && sptm_rx_pa != 0ULL && sptm_rx_pa != ~0ULL &&
+            ((sptm_rx_pa | vb | vphone_hv_g_dram_base) & 0x7ffULL) == 0ULL) {
+            for (size_t o = sptm_rx_sz >= room ? (((size_t)sptm_rx_sz - room) & ~0x7ffULL) : 0;
+                 o >= (size_t)sptm_rx_sz / 2 && o > 0; o -= 0x800U) {
+                uint8_t *p = srx + o;
+                bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
+                if (!ok) continue;
+                nopac_buf = p;
+                nopac_room = room;
+                vctx->nopac_vbar_pa = sptm_rx_pa + o;
+                vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
+                break;
+            }
         }
-        if (room == 0x800U) break;
-    }
-    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes();
-         !nopac_buf && has_kc_rx && kc_rx_pa != 0ULL && kc_rx_pa != ~0ULL && vctx->kc_rx_va != 0ULL &&
-         ((kc_rx_pa | vctx->kc_rx_va) & 0x7ffULL) == 0ULL;
-         room = 0x800U) {
-        for (size_t o = kc_rx_sz >= room ? (((size_t)kc_rx_sz - room) & ~0x7ffULL) : 0; o >= (size_t)kc_rx_sz / 2 && o > 0; o -= 0x800U) {
-            uint8_t *p = krx + o;
-            bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
-            if (!ok) continue;
-            nopac_buf = p;
-            nopac_room = room;
-            vctx->nopac_vbar_pa = kc_rx_pa + o;
-            vctx->nopac_vbar_va = vctx->kc_rx_va + o;
-            break;
+        if (!nopac_buf && has_kc_rx && kc_rx_pa != 0ULL && kc_rx_pa != ~0ULL && vctx->kc_rx_va != 0ULL &&
+            ((kc_rx_pa | vctx->kc_rx_va) & 0x7ffULL) == 0ULL) {
+            for (size_t o = kc_rx_sz >= room ? (((size_t)kc_rx_sz - room) & ~0x7ffULL) : 0;
+                 o >= (size_t)kc_rx_sz / 2 && o > 0; o -= 0x800U) {
+                uint8_t *p = krx + o;
+                bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
+                if (!ok) continue;
+                nopac_buf = p;
+                nopac_room = room;
+                nopac_in_kc_rx = true;
+                vctx->nopac_vbar_pa = kc_rx_pa + o;
+                vctx->nopac_vbar_va = vctx->kc_rx_va + o;
+                break;
+            }
         }
         if (room == 0x800U) break;
     }
@@ -925,7 +950,7 @@ static void patch_images_in_buffers(
 
     if (stramp_used) {
         uint32_t srx_tramp[21];
-        emit_fast_eret_tramp(srx_tramp, vctx->nopac_vbar_va, 0xa9400400U, false);
+        (void)emit_fast_eret_tramp(srx_tramp, vctx->nopac_vbar_va, 0ULL, false, 0xa9400400U, false);
         memcpy(srx + stramp, srx_tramp, sizeof(srx_tramp));
     }
 
@@ -945,9 +970,13 @@ static void patch_images_in_buffers(
                     uint32_t br = 0x14000000U | ((uint32_t)rel & 0x03ffffffU);
                     if (!tramp_eret_skip) {
                         uint32_t krx_tramp[21];
-                        emit_fast_eret_tramp(krx_tramp, vctx->nopac_vbar_va, 0xa9408400U, can_fast_nopac);
+                        bool used_fast = emit_fast_eret_tramp(
+                            krx_tramp, vctx->nopac_vbar_va,
+                            vctx->kc_rx_va ? (vctx->kc_rx_va + tramp_off) : 0ULL,
+                            nopac_in_kc_rx, 0xa9408400U, can_fast_nopac
+                        );
                         memcpy(krx + tramp_off, krx_tramp, sizeof(krx_tramp));
-                        tramp_eret_skip = tramp_off + (can_fast_nopac && vctx->nopac_vbar_va ? 18U * 4U : 3U * 4U);
+                        tramp_eret_skip = tramp_off + (used_fast ? 18U * 4U : 3U * 4U);
                     }
                     memcpy(krx + p - 4, &br, 4);
                 }
