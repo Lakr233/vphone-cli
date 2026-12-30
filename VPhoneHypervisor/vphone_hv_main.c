@@ -1000,7 +1000,8 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_create failed");
             goto fail;
         }
-        if (vphone_hv_g_pci) {
+        if (vphone_hv_g_pci && !vphone_hv_g_snap_restoring &&
+            (vphone_hv_g_external_ram == NULL || vphone_hv_g_external_ram_entry != MACH_PORT_NULL)) {
             void *shared = vphone_hv_ram_map(NULL, (size_t)vphone_hv_g_dram_size, 0);
             if (shared == MAP_FAILED || !vphone_pci_set_ram_shared(vphone_hv_g_pci, shared))
                 fprintf(stderr, "[PCI] second DRAM mapping failed; disk I/O uses the first\n");
