@@ -846,6 +846,54 @@ static void patch_images_in_buffers(
     };
 
     bool can_fast_nopac = fast_nopac_enabled();
+
+    /* Reserve No-PAC VBAR BEFORE stramp/krx_tramp/tlbi_stub/fast-state caves so small trailing
+     * trampolines at seg_sz - 0x80 cannot clobber the only 2 KiB-aligned zero slot (e.g. cloudOS
+     * 26.1 SPTM-rx ends at 0x37370 of 0x38000, leaving only 0x37800..0x38000). Fall back to
+     * BootKC-rx when SPTM-rx has < 2 KiB of 2 KiB-aligned zero padding. Fill the reserved range
+     * with NOPs so later zero-cave scans skip it and rewrite_gxf_insns does not touch the raw
+     * CSSC/VBAR instructions populated below. */
+    uint8_t *nopac_buf = NULL;
+    size_t nopac_room = 0U;
+    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes();
+         has_sptm_rx && sptm_rx_pa != 0ULL && sptm_rx_pa != ~0ULL &&
+         ((sptm_rx_pa | vb | vphone_hv_g_dram_base) & 0x7ffULL) == 0ULL && !nopac_buf;
+         room = 0x800U) {
+        for (size_t o = sptm_rx_sz >= room ? (((size_t)sptm_rx_sz - room) & ~0x7ffULL) : 0; o >= (size_t)sptm_rx_sz / 2 && o > 0; o -= 0x800U) {
+            uint8_t *p = srx + o;
+            bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
+            if (!ok) continue;
+            nopac_buf = p;
+            nopac_room = room;
+            vctx->nopac_vbar_pa = sptm_rx_pa + o;
+            vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
+            break;
+        }
+        if (room == 0x800U) break;
+    }
+    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes();
+         !nopac_buf && has_kc_rx && kc_rx_pa != 0ULL && kc_rx_pa != ~0ULL && vctx->kc_rx_va != 0ULL &&
+         ((kc_rx_pa | vctx->kc_rx_va) & 0x7ffULL) == 0ULL;
+         room = 0x800U) {
+        for (size_t o = kc_rx_sz >= room ? (((size_t)kc_rx_sz - room) & ~0x7ffULL) : 0; o >= (size_t)kc_rx_sz / 2 && o > 0; o -= 0x800U) {
+            uint8_t *p = krx + o;
+            bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
+            if (!ok) continue;
+            nopac_buf = p;
+            nopac_room = room;
+            vctx->nopac_vbar_pa = kc_rx_pa + o;
+            vctx->nopac_vbar_va = vctx->kc_rx_va + o;
+            break;
+        }
+        if (room == 0x800U) break;
+    }
+    if (nopac_buf) {
+        const uint32_t nop_w = 0xd503201fU;
+        for (size_t k = 0; k + 4U <= nopac_room; k += 4U) memcpy(nopac_buf + k, &nop_w, 4);
+    } else {
+        fprintf(stderr, "[VMM] WARN: no free 2 KiB-aligned slot in SPTM-rx or BootKC-rx for No-PAC VBAR\n");
+    }
+
     size_t stramp = 0;
     bool stramp_used = false;
     if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
@@ -874,28 +922,6 @@ static void patch_images_in_buffers(
             rewrite_gxf_insns(rwt[i].buf, (size_t)rwt[i].sz, rwt[i].fl);
         }
     }
-
-    /* Allocate No-PAC VBAR in SPTM-rx before emitting final ERET trampolines: with room behind it for the
-     * CSSC code, or without if there is no such place. */
-    bool placed = false;
-    for (size_t room = 0x800U + vphone_hv_cssc_nopac_bytes(); has_sptm_rx && !placed; room = 0x800U) {
-        for (size_t o = sptm_rx_sz >= room ? (((size_t)sptm_rx_sz - room) & ~0x7ffULL) : 0; o >= (size_t)sptm_rx_sz / 2 && o > 0; o -= 0x800) {
-            uint8_t *p = srx + o;
-            bool ok = true; for (size_t k = 0; k < room; k++) if (p[k]) { ok = false; break; }
-            if (!ok) continue;
-            for (uint32_t s = 0; s < 16U; s++) {
-                uint32_t w = 0xd4000002U | ((0x5060U + s) << 5);
-                memcpy(p + s * 0x80U, &w, 4);
-            }
-            vctx->nopac_vbar_pa = sptm_rx_pa + o;
-            vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
-            if (room > 0x800U) vphone_hv_cssc_put_nopac(p);
-            placed = true;
-            break;
-        }
-        if (room == 0x800U) break;
-    }
-    if (!vctx->nopac_vbar_va) fprintf(stderr, "[VMM] WARN: no free 2 KiB-aligned slot in SPTM-rx for No-PAC VBAR\n");
 
     if (stramp_used) {
         uint32_t srx_tramp[21];
@@ -1301,6 +1327,17 @@ static void patch_images_in_buffers(
         }
     }
 
+    /* Populate the reserved No-PAC VBAR last, after rewrite_gxf_insns, ERET rewrites,
+     * TLBI stub, and fast-state zero-cave allocations have all finished. */
+    if (nopac_buf) {
+        memset(nopac_buf, 0, nopac_room);
+        for (uint32_t s = 0; s < 16U; s++) {
+            uint32_t w = 0xd4000002U | ((0x5060U + s) << 5);
+            memcpy(nopac_buf + s * 0x80U, &w, 4);
+        }
+        if (nopac_room > 0x800U) vphone_hv_cssc_put_nopac(nopac_buf);
+    }
+
     if (flush_icache) {
         for (size_t i = 0; i < 5; i++) {
             if (rwt[i].buf && rwt[i].sz > 0ULL) {
@@ -1493,7 +1530,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   9U
+#define VPHONE_AOT_ABI_VER   10U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 

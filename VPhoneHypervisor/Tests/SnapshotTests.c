@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../vphone_hv_cssc.h"
 #include "../vphone_hv_main_internal.h"
 #include "../vphone_hv_pci_internal.h"
 #include <sys/socket.h>
@@ -1349,6 +1350,118 @@ static void test_write_sparse_ram(void) {
     printf("[PASS] test_write_sparse_ram\n");
 }
 
+static void test_nopac_vbar_reserved_before_sptm_trampolines(void) {
+    vphone_hv_reset_globals();
+    vphone_hv_g_has_dbg45 = true;
+    vphone_hv_g_has_amair = true;
+    vphone_hv_g_has_afsr1 = true;
+    vphone_hv_g_has_scxtnum0 = true;
+    vphone_hv_g_has_scxtnum1 = true;
+
+    const size_t dram_sz = 0x80000U;
+    uint8_t *ram = calloc(1U, dram_sz);
+    assert(ram != NULL);
+    vphone_hv_g_ram = ram;
+    vphone_hv_g_dram_base = VPHONE_DRAM_BASE;
+    vphone_hv_g_dram_size = dram_sz;
+
+    /* Model cloudOS 26.1 SPTM-rx: 0x38000 bytes with code ending at 0x37370, leaving only one
+     * 2 KiB-aligned zero block (0x37800..0x38000) and 0x490 bytes ahead of it for stramp,
+     * tlbi_stub, and sptm_fast_state. */
+    const uint64_t srx_pa = VPHONE_DRAM_BASE + 0x4000ULL;
+    const uint64_t srx_sz = 0x38000ULL;
+    uint8_t *srx = ram + 0x4000U;
+    const uint32_t nop_w = 0xd503201fU;
+    for (size_t o = 0; o < 0x37370U; o += 4U) memcpy(srx + o, &nop_w, 4);
+
+    const uint32_t eret_pair[2] = { 0xa9400400U, 0xd69f03e0U }; /* ldp x0, x1, [x0]; eret */
+    memcpy(srx + 0x100U, eret_pair, sizeof(eret_pair));
+    const uint32_t sctlr_leaf[3] = { 0xd503245fU, 0xd5381000U, 0xd65f03c0U }; /* bti c; mrs x0, sctlr_el1; ret */
+    memcpy(srx + 0x110U, sctlr_leaf, sizeof(sctlr_leaf));
+
+    vphone_hv_vmm_ctx_t vctx;
+    vphone_hv_patch_loaded_images(
+        &vctx, VPHONE_DRAM_BASE + dram_sz, 0xfffffe0000000000ULL,
+        ~0ULL, srx_pa, srx_sz, ~0ULL, 0ULL, ~0ULL, 0ULL,
+        ~0ULL, 0ULL, ~0ULL, 0ULL, 0xfffffe0007000000ULL
+    );
+
+    assert(vctx.nopac_vbar_pa == srx_pa + 0x37800ULL);
+    assert(vctx.nopac_vbar_va == 0xfffffe0000000000ULL + (vctx.nopac_vbar_pa - VPHONE_DRAM_BASE));
+    for (uint32_t s = 0; s < 16U; s++) {
+        uint32_t w = 0U;
+        memcpy(&w, srx + 0x37800U + s * 0x80U, 4);
+        assert(w == (0xd4000002U | ((0x5060U + s) << 5)));
+    }
+
+    assert(vctx.tlbi_stub_pa != 0ULL);
+    assert(vctx.tlbi_stub_pa + VPHONE_TLBI_STUB_SZ <= srx_pa + 0x37800ULL);
+    assert(vctx.sptm_fast_state_pa != 0ULL);
+    assert(vctx.sptm_fast_state_pa + VPHONE_FAST_STATE_SZ <= srx_pa + 0x37800ULL);
+
+    uint32_t br_eret = 0U;
+    memcpy(&br_eret, srx + 0x100U, 4);
+    assert((br_eret >> 26) == 0x05U);
+    int64_t rel = ((int64_t)((int32_t)(br_eret << 6) >> 6)) * 4;
+    size_t stramp_off = (size_t)((int64_t)0x100U + rel);
+    assert(stramp_off >= 0x37370U && stramp_off + 21U * 4U <= 0x37800U);
+
+    free(ram);
+    vphone_hv_reset_globals();
+    printf("[PASS] test_nopac_vbar_reserved_before_sptm_trampolines\n");
+}
+
+static void test_nopac_vbar_falls_back_to_kc_rx(void) {
+    vphone_hv_reset_globals();
+    const size_t dram_sz = 0x80000U;
+    uint8_t *ram = calloc(1U, dram_sz);
+    assert(ram != NULL);
+    vphone_hv_g_ram = ram;
+    vphone_hv_g_dram_base = VPHONE_DRAM_BASE;
+    vphone_hv_g_dram_size = dram_sz;
+
+    /* SPTM-rx with < 2 KiB trailing zeros (code ends at 0x37900 of 0x38000): must fall back to BootKC-rx. */
+    const uint64_t srx_pa = VPHONE_DRAM_BASE + 0x4000ULL;
+    const uint64_t srx_sz = 0x38000ULL;
+    uint8_t *srx = ram + 0x4000U;
+    const uint32_t nop_w = 0xd503201fU;
+    for (size_t o = 0; o < 0x37900U; o += 4U) memcpy(srx + o, &nop_w, 4);
+
+    const uint64_t krx_pa = VPHONE_DRAM_BASE + 0x40000ULL;
+    const uint64_t krx_sz = 0x10000ULL;
+    const uint64_t kc_rx_va = 0xfffffe0007ab4000ULL;
+    uint8_t *krx = ram + 0x40000U;
+    for (size_t o = 0; o < 0xc000U; o += 4U) memcpy(krx + o, &nop_w, 4);
+    const uint32_t krx_eret[2] = { 0xa9408400U, 0xd69f03e0U }; /* ldp x0, x1, [x0, #0x100]; eret */
+    memcpy(krx + 0x100U, krx_eret, sizeof(krx_eret));
+
+    vphone_hv_vmm_ctx_t vctx;
+    vphone_hv_patch_loaded_images(
+        &vctx, VPHONE_DRAM_BASE + dram_sz, 0xfffffe0000000000ULL,
+        ~0ULL, srx_pa, srx_sz, ~0ULL, 0ULL, ~0ULL, 0ULL,
+        krx_pa, krx_sz, ~0ULL, 0ULL, kc_rx_va
+    );
+
+    assert(vctx.nopac_vbar_pa >= krx_pa + 0xc000ULL && vctx.nopac_vbar_pa < krx_pa + krx_sz);
+    assert((vctx.nopac_vbar_pa & 0x7ffULL) == 0ULL);
+    assert(vctx.nopac_vbar_va == kc_rx_va + (vctx.nopac_vbar_pa - krx_pa));
+    uint8_t *vbar = krx + (vctx.nopac_vbar_pa - krx_pa);
+    for (uint32_t s = 0; s < 16U; s++) {
+        uint32_t w = 0U;
+        memcpy(&w, vbar + s * 0x80U, 4);
+        assert(w == (0xd4000002U | ((0x5060U + s) << 5)));
+    }
+    assert(vphone_hv_cssc_has_nopac(vbar));
+
+    uint32_t br_eret = 0U;
+    memcpy(&br_eret, krx + 0x100U, 4);
+    assert((br_eret >> 26) == 0x05U);
+
+    free(ram);
+    vphone_hv_reset_globals();
+    printf("[PASS] test_nopac_vbar_falls_back_to_kc_rx\n");
+}
+
 int main(void) {
     test_write_sparse_ram();
     test_read_fresh_ram();
@@ -1370,6 +1483,8 @@ int main(void) {
     test_fast_vcpu_state_sprr1_layout();
     test_sptm_msr_elide_and_kc_cave_fallback();
     test_afsr1_aspsr_and_sctlr_leaf_caves();
+    test_nopac_vbar_reserved_before_sptm_trampolines();
+    test_nopac_vbar_falls_back_to_kc_rx();
     test_external_disk_snapshot_opt_in_and_blkio_flush();
     test_snapshot_quiesced_ram_cb();
     printf("ALL SNAPSHOT TESTS PASSED\n");
