@@ -38,6 +38,36 @@ struct FirmwarePipelineWithoutRestoreTreeTests {
         }
     }
 
+    @Test func `a kext is linked into the vphone600 kernelcache as shipped, not as patched`() throws {
+        let name = "kernelcache.research.vphone600"
+        try withVM([name]) { root in
+            let pipeline = FirmwarePipeline(vmDirectory: root, variant: .jb)
+            func kernelcache() throws -> Data? {
+                guard let url = try pipeline.nativeKernelcache() else { return nil }
+                return try Data(contentsOf: url)
+            }
+            // With the restore tree gone, and with it there but already patched.
+            #expect(try kernelcache() == Self.shipped)
+            let tree = root.appendingPathComponent("iPhone19,4_27.2_24B91020_Restore")
+            try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
+            try Data("patched".utf8).write(to: tree.appendingPathComponent(name))
+            func write(deviceTree: String) throws {
+                let components = ["KernelCache": name, "RestoreDeviceTree": deviceTree].mapValues { ["Info": ["Path": $0]] }
+                try PropertyListSerialization.data(fromPropertyList: ["BuildIdentities": [["Manifest": components]]], format: .xml, options: 0)
+                    .write(to: tree.appendingPathComponent("BuildManifest.plist"))
+            }
+            try write(deviceTree: "Firmware/all_flash/DeviceTree.vphone600ap.im4p")
+            #expect(try kernelcache() == Self.shipped)
+            // A cloudOS with the research board alone boots a mix instead.
+            try write(deviceTree: "Firmware/all_flash/DeviceTree.vresearch101ap.im4p")
+            #expect(try pipeline.nativeKernelcache() == nil)
+        }
+        try withVM(["kernelcache.release.vresearch101"]) { root in
+            let kernelcache = try FirmwarePipeline(vmDirectory: root, variant: .jb).nativeKernelcache()
+            #expect(kernelcache == nil)
+        }
+    }
+
     @Test func `a VM that kept no research board kernelcache still asks for the restore tree`() throws {
         try withVM(["kernelcache.research.vphone600"]) { root in
             #expect(throws: PatcherError.self) {

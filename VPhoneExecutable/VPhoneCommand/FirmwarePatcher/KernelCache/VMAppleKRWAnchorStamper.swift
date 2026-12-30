@@ -1,18 +1,18 @@
 // VMAppleKRWAnchorStamper.swift — Stamp link-time kernel addresses into dev.owngoal.libvmapplekrw.
 //
 // An arm64e MH_FILESET kernel collection assigns fixed unslid virtual addresses to
-// the collection, the kernel (`com.apple.kernel`), and every linked kext. VMAppleKRW
+// the collection, the kernel (`com.apple.kernel`), and every linked kext. libvmapplekrw
 // embeds a 56-byte little-endian anchor in its `__TEXT,__const` section carrying
 // `VMAPPLEKRW_ANCHOR_MAGIC` and version 1. Stamping the unslid addresses and kernel
 // LC_UUID right after kmutil links the collection lets the kext derive the runtime
-// KASLR slide (`&vmapplekrw_anchor - unslid_self_va`) and locate the slid kernel and
+// KASLR slide (`&gVMAppleKRWAnchor - unslid_self_va`) and locate the slid kernel and
 // collection bases without symbol imports.
 
 import Foundation
 import VPhonePatchKit
 
 public enum VMAppleKRWAnchorStamper {
-    /// Bundle identifier of the linked VMAppleKRW kext fileset entry.
+    /// Bundle identifier of the linked libvmapplekrw kext fileset entry.
     public static let bundleIdentifier = "dev.owngoal.libvmapplekrw"
 
     /// `VMAPPLEKRW_ANCHOR_MAGIC` (`0x57524B4E45504F4FULL`).
@@ -99,7 +99,7 @@ public enum VMAppleKRWAnchorStamper {
         let version = try collection.bytes.u32(fileOffset + versionOffset)
         guard version == supportedVersion else {
             throw PatcherError.invalidFormat(
-                "VMAppleKRW anchor version \(version) is unsupported (expected \(supportedVersion))",
+                "libvmapplekrw anchor version \(version) is unsupported (expected \(supportedVersion))",
             )
         }
         let existingFlags = try collection.bytes.u32(fileOffset + flagsOffset)
@@ -133,7 +133,7 @@ public enum VMAppleKRWAnchorStamper {
         try stamp(in: payload).payload
     }
 
-    /// Read and decode the unique VMAppleKRW anchor from a decompressed `MH_FILESET`
+    /// Read and decode the unique libvmapplekrw anchor from a decompressed `MH_FILESET`
     /// kernel collection.
     public static func readAnchor(in payload: Data) throws -> Anchor {
         let collection = try KDKKernelCollection(payload)
@@ -143,7 +143,7 @@ public enum VMAppleKRWAnchorStamper {
         let version = try collection.bytes.u32(fileOffset + versionOffset)
         guard version == supportedVersion else {
             throw PatcherError.invalidFormat(
-                "VMAppleKRW anchor version \(version) is unsupported (expected \(supportedVersion))",
+                "libvmapplekrw anchor version \(version) is unsupported (expected \(supportedVersion))",
             )
         }
         let flags = try collection.bytes.u32(fileOffset + flagsOffset)
@@ -175,7 +175,7 @@ public enum VMAppleKRWAnchorStamper {
             $0.segmentName == "__TEXT" && $0.name == "__const"
         }) else {
             throw PatcherError.invalidFormat(
-                "\(bundleIdentifier) has no __TEXT,__const section for the VMAppleKRW anchor",
+                "\(bundleIdentifier) has no __TEXT,__const section for the libvmapplekrw anchor",
             )
         }
 
@@ -186,7 +186,7 @@ public enum VMAppleKRWAnchorStamper {
         try collection.bytes.check(sectionOffset, sectionSize)
         guard sectionSize >= 8 else {
             throw PatcherError.patchSiteNotFound(
-                "VMAppleKRW anchor magic not found in \(bundleIdentifier) __TEXT,__const (section too small: \(sectionSize) bytes)",
+                "libvmapplekrw anchor magic not found in \(bundleIdentifier) __TEXT,__const (section too small: \(sectionSize) bytes)",
             )
         }
 
@@ -207,17 +207,17 @@ public enum VMAppleKRWAnchorStamper {
 
         guard !matches.isEmpty else {
             throw PatcherError.patchSiteNotFound(
-                "VMAppleKRW anchor magic 0x\(String(magic, radix: 16)) not found in \(bundleIdentifier) __TEXT,__const",
+                "libvmapplekrw anchor magic 0x\(String(magic, radix: 16)) not found in \(bundleIdentifier) __TEXT,__const",
             )
         }
         guard matches.count == 1, let localOffset = matches.first else {
             throw PatcherError.invalidFormat(
-                "found \(matches.count) VMAppleKRW anchor magics in \(bundleIdentifier) __TEXT,__const; expected exactly 1",
+                "found \(matches.count) libvmapplekrw anchor magics in \(bundleIdentifier) __TEXT,__const; expected exactly 1",
             )
         }
         guard localOffset + anchorSize <= sectionSize else {
             throw PatcherError.invalidFormat(
-                "VMAppleKRW anchor at __TEXT,__const+0x\(String(localOffset, radix: 16)) is truncated (need \(anchorSize) bytes, section size \(sectionSize))",
+                "libvmapplekrw anchor at __TEXT,__const+0x\(String(localOffset, radix: 16)) is truncated (need \(anchorSize) bytes, section size \(sectionSize))",
             )
         }
 

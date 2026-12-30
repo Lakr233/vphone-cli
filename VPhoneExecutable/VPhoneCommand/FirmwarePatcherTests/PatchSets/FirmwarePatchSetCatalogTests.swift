@@ -703,7 +703,7 @@ struct FirmwarePatchSetCatalogTests {
                     && $0.identifier != "kernel-exp-frida_tss_clause_exception"
                     && $0.identifier != "kernel-exp-frida_tss_clause_audit"
                     && $0.identifier != "kernel-exp-frida_tss_clause_debug_flavors"
-                    // VMAppleKRW is strictly opt-in across every shipped preset.
+                    // libvmapplekrw is strictly opt-in across every shipped preset.
                     && $0.identifier != FirmwareKernelKRWPatchSet.kernelKext
                     && $0.identifier != FirmwareKernelKRWPatchSet.guestTools
                     && $0.applicability.matches(iOSBase: version, cloudOS: cloud)
@@ -1280,14 +1280,14 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
-    func `VMAppleKRW kext and guest tools are strictly opt-in in every shipped preset and resolve when allowed`() throws {
+    func `libvmapplekrw kext and guest tools are strictly opt-in in every shipped preset and resolve when allowed`() throws {
         let krwPatches: Set<String> = [
             FirmwareKernelKRWPatchSet.kernelKext,
             FirmwareKernelKRWPatchSet.guestTools,
         ]
         #expect(krwPatches.isSubset(of: FirmwarePatchSetCatalog.manualOnlyPatches))
         for preset in FirmwarePatchSetCatalog.builtInPresets {
-            #expect(preset.patchSets.contains(.bundled(FirmwareKernelKRWPatchSet.identifier)), "\(preset.identifier) omits VMAppleKRW set")
+            #expect(preset.patchSets.contains(.bundled(FirmwareKernelKRWPatchSet.identifier)), "\(preset.identifier) omits libvmapplekrw set")
             for (base, cloud) in [("26.4", "26.4"), ("27.2", "27.2")] {
                 let defaultPlan = try VPhonePatchPlan.resolve(
                     preset: preset,
@@ -1295,7 +1295,7 @@ struct FirmwarePatchSetCatalogTests {
                     iOSBase: VPhoneVersion(base),
                     cloudOS: VPhoneVersion(cloud),
                 )
-                #expect(defaultPlan.enabled.isDisjoint(with: krwPatches), "\(preset.identifier) enabled VMAppleKRW by default")
+                #expect(defaultPlan.enabled.isDisjoint(with: krwPatches), "\(preset.identifier) enabled libvmapplekrw by default")
                 let allowedPlan = try VPhonePatchPlan.resolve(
                     preset: preset,
                     patchSets: FirmwarePatchSetCatalog.bundled,
@@ -1303,9 +1303,103 @@ struct FirmwarePatchSetCatalogTests {
                     cloudOS: VPhoneVersion(cloud),
                     allowed: krwPatches,
                 )
-                #expect(allowedPlan.enabled.isSuperset(of: krwPatches), "\(preset.identifier) did not resolve allowed VMAppleKRW patches")
+                #expect(allowedPlan.enabled.isSuperset(of: krwPatches), "\(preset.identifier) did not resolve allowed libvmapplekrw patches")
             }
         }
+    }
+
+    @Test
+    func `only an iPhone or iPad guest takes libvmapplekrw`() {
+        let enabled: Set = [FirmwareKernelKRWPatchSet.guestTools]
+        for family in [VPhoneGuestDevice.Family.iPhone, .iPad] {
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: enabled, family: family) == nil)
+        }
+        for family in [VPhoneGuestDevice.Family.watch, .appleTV, .homePod, .vision, .homeView] {
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: enabled, family: family)?.contains("--krw") == true)
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: [FirmwareResearchBoardPatchSet.kernelMix], family: family) == nil)
+        }
+    }
+
+    @Test
+    func `a template with libvmapplekrw serves only those who ask for it, and one without it only the rest`() {
+        let both = Set(FirmwareKernelKRWPatchSet.patches), half: Set = [FirmwareKernelKRWPatchSet.kernelKext]
+        for wanted in [[], half, both] {
+            for built in [[], half, both] {
+                let conflict = FirmwareKernelKRWPatchSet.templateConflict(requested: wanted, enabled: built.union(["kernel-other"]))
+                #expect((conflict == nil) == (wanted == built))
+            }
+        }
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(requested: both, enabled: [])?.contains("without") == true)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(requested: [], enabled: both)?.contains("was not given") == true)
+    }
+
+    @Test
+    func `libvmapplekrw is asked for by --krw or by a preset that turns it on`() throws {
+        let patches = FirmwareKernelKRWPatchSet.patches, kext = FirmwareKernelKRWPatchSet.kernelKext
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            var own = preset
+            own.selection = own.selection.allowing([kext])
+            for (preset, blocked, allowed) in [(preset, [], []), (preset, [], patches), (preset, [kext], patches), (own, [], []), (own, [kext], [])] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion("26.4"), cloudOS: VPhoneVersion("26.4"),
+                    blocked: Set(blocked), allowed: Set(allowed),
+                )
+                #expect(FirmwareKernelKRWPatchSet.requested(preset: preset, blocked: blocked, allowed: allowed) == plan.enabled.intersection(patches))
+            }
+        }
+        var without = FirmwarePatchSetCatalog.standardPreset
+        without.patchSets.removeAll { $0 == .bundled(FirmwareKernelKRWPatchSet.identifier) }
+        #expect(FirmwareKernelKRWPatchSet.requested(preset: without, allowed: patches).isEmpty)
+    }
+
+    @Test
+    func `explicit preset without libvmapplekrw patch set is refused with --krw even when cloning from a template`() {
+        let patches = FirmwareKernelKRWPatchSet.patches
+        var without = FirmwarePatchSetCatalog.standardPreset
+        without.identifier = "custom-no-krw"
+        without.patchSets.removeAll { $0 == .bundled(FirmwareKernelKRWPatchSet.identifier) }
+
+        // Explicit --preset omitting the KRW set + matching --template + --krw must be refused,
+        // otherwise requested() returns [] and --krw would be silently ignored.
+        let withTemplateRefusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        )
+        #expect(withTemplateRefusal?.hasPrefix("--krw: ") == true)
+        #expect(withTemplateRefusal?.contains(FirmwareKernelKRWPatchSet.kernelKext) == true)
+
+        // Without --template, still refused.
+        let withoutTemplateRefusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: false,
+            hasExplicitPreset: true,
+        )
+        #expect(withoutTemplateRefusal == withTemplateRefusal)
+
+        // Without an explicit --preset, --template defers to templateConflict against the template's plan.
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: false,
+        ) == nil)
+
+        // Without --krw, or with a preset carrying the KRW set, no refusal.
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: [],
+            preset: without,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        ) == nil)
+        #expect(FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: patches,
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            hasTemplate: true,
+            hasExplicitPreset: true,
+        ) == nil)
     }
 
     @Test

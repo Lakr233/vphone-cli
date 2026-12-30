@@ -38,6 +38,7 @@ vphone-cli vm create myphone \
 | `--no-template` | 템플릿에서 복제하지 않고 가상 머신을 단독으로 만듭니다. |
 | `--skip-first-boot` | 마지막 부팅을 생략합니다. 호출하는 쪽에서 가상 머신을 직접 부팅할 때 사용합니다. |
 | `--bootstrap roothide` | 첫 부팅 중에 패키지 환경을 설치합니다. [패키지 환경](package-environment.md)을 참고하세요. |
+| `--krw` | 게스트의 프로그램이 커널 메모리를 읽고 쓸 수 있게 합니다(연구용). iPhone과 iPad만 지원합니다. [커널 읽기와 쓰기](#커널-읽기와-쓰기)를 참고하세요. |
 | `--keep-artifacts` | 준비 과정에서 만든 큰 복원 트리를 보존합니다. 디스크 공간이 중요하면 생략하세요. |
 
 `--cpu`, `--memory`, `--network`, `--unlock-at-startup`은 새 가상 머신에 같은 이름의 `vm config` 설정을 지정합니다.
@@ -51,6 +52,33 @@ vphone-cli vm create myphone \
 펌웨어 작업 흐름에는 모드가 하나뿐입니다. 부트 체인과 게스트 시스템을 패치하고 vphoned를 설치하며, 사용자 환경은 비워 둡니다. Sileo, apt, TrollStore, SSH 서버, VNC 서버는 설치하지 않습니다. 적용할 패치는 패치 프리셋이 선택하며, `vphone-cli fw set-patches`에 `--block` 또는 `--allow`를 지정하면 개별 패치를 끄거나 켤 수 있습니다.
 
 패치하기 전에 생성 과정에서 펌웨어를 준비합니다. 임시 cloudOS 복원으로 GPU 드라이버를 얻고, vphone600 구성 요소가 없는 cloudOS에는 다시 빌드한 kernelcache가 필요합니다. [펌웨어 준비](../firmware/firmware-preparation.md)를 참고하세요. 목록 하나로 여러 머신을 만들려면 [여러 머신 만들기](../storage/many-machines.md)를 참고하세요.
+
+### 커널 읽기와 쓰기
+
+`vm create --krw`는 보안 연구를 위한 옵션입니다. [libvmapplekrw](https://github.com/owngoal-dev/libvmapplekrw)를 게스트의 커널에 링크하고, 그 명령과 libkrw용 플러그인을 설치합니다.
+
+```sh
+vmapplekrw info                    # 커널의 위치와 슬라이드
+vmapplekrw kr64 <address>          # 64비트 읽기
+vmapplekrw kw64 <address> <value>  # 64비트 쓰기
+```
+
+이미 공격자가 장악한 커널을 가정한 것이며, 커널의 보호 기능은 하나도 끄지 않습니다. 보호된 페이지에 쓰면 실제 기기처럼 게스트에서 커널 패닉이 발생합니다. 매핑되지 않은 주소에 접근해도 마찬가지입니다.
+
+- `standard`, `experimental`, `minimal` 프리셋과 `fw catalog`가 iPhone 또는 iPad용으로 제시하는 모든 cloudOS에서 사용할 수 있습니다.
+- 커널은 Apple이 사용한 것과 같은 도구로 링크해야 합니다. Mac에 없으면 처음 한 번 약 1 GB를 다운로드합니다.
+- `--krw`를 지정한 가상 머신은 이 옵션 없이 만든 템플릿에서 복제되지 않으며, 그 반대도 마찬가지입니다.
+- 게스트의 다른 프로그램도 사용할 수 있습니다. 이런 가상 머신에는 개인 데이터를 두지 마세요.
+
+이미 있는 가상 머신에 추가하려면 가상 머신을 중지한 뒤 다음을 실행하세요.
+
+```sh
+vphone-cli fw set-patches myphone --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools
+vphone-cli cfw update-kernel myphone
+vphone-cli cfw update-environment myphone
+```
+
+`fw set-patches`는 해당 가상 머신의 이전 `--allow` 및 `--block` 선택을 대체하므로, 유지할 항목은 다시 지정하세요. `minimal` 프리셋을 사용하는 가상 머신은 이 방법으로 바꿀 수 없으므로 새로 만드세요.
 
 ## 시작 및 중지
 

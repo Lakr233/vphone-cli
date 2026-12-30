@@ -60,14 +60,18 @@ extension FirmwarePipeline {
         )
     }
 
-    /// The `vphone600` kernelcache of a VM whose cloudOS has one, as shipped:
-    /// from the originals once `fw patch` has put it aside.
-    public func nativeKernelcache() throws -> Data {
-        let restoreDir = try findRestoreDirectory()
-        let path = (try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
-        let file = restoreDir.appending(path: path)
-        let stashed = originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-        return try Data(contentsOf: stashed ?? file, options: .mappedIfSafe)
+    /// The vphone600 kernelcache the VM boots, as shipped, which libvmapplekrw is linked
+    /// into. Nil when the cloudOS has none and the VM boots a mix. Read from the
+    /// originals like ``researchBoardKernelcache()``.
+    public func nativeKernelcache() throws -> URL? {
+        guard let restoreDir = try? findRestoreDirectory() else {
+            let name = "kernelcache.research.vphone600"
+            return try Self.keptOriginals(with: name, in: VPhoneConfinedDirectory(root: vmDirectory.path))
+                .map { try URL(fileURLWithPath: $0.path).appending(path: name) }
+        }
+        guard !Self.researchBoardStandsIn(restoreDir: restoreDir) else { return nil }
+        let file = try restoreDir.appending(path: Self.manifestComponentPath("KernelCache", in: restoreDir))
+        return originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? file
     }
 
     /// The guest family the preserved iPhone manifest names (iPhone when none).

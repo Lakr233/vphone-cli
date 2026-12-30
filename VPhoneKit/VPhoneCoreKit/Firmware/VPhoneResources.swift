@@ -132,7 +132,7 @@ public struct VPhoneResources: Sendable {
         guestResources.appendingPathComponent("libAppleParavirtCompilerPluginIOGPUFamily.dylib")
     }
 
-    /// Bundled VMAppleKRW kernel extension (`Contents/Resources/libvmapplekrw/libvmapplekrw.kext`),
+    /// Bundled libvmapplekrw kernel extension (`Contents/Resources/libvmapplekrw/libvmapplekrw.kext`),
     /// with a source-tree fallback for local Xcode builds.
     public var vmAppleKRWKext: URL {
         let bundled = base.appendingPathComponent("libvmapplekrw/libvmapplekrw.kext")

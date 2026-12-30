@@ -88,7 +88,7 @@ public enum FirmwarePatchSetCatalog {
             // other preset, experimental included, keeps the scrub it has always
             // booted with.
             .union(["llb-exp-nvram_scrub_bypass"])
-            // VMAppleKRW is strictly opt-in across every shipped preset.
+            // libvmapplekrw is strictly opt-in across every shipped preset.
             .union([FirmwareKernelKRWPatchSet.kernelKext, FirmwareKernelKRWPatchSet.guestTools])
 
     /// ProMotion: the 120 Hz timing for the paravirtual display.

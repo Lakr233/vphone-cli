@@ -199,24 +199,49 @@ if /usr/bin/grep -q 'AVPSEPBooter-' "$resources/OpenSEP/OpenSEP.bin"; then
     print -u2 "Contents/Resources/OpenSEP/OpenSEP.bin is Apple's AVPSEPBooter, not OpenSEP"
     exit 1
 fi
-# Opt-in VMAppleKRW kext bundle and guest tools when VPhoneGuestComponents/libvmapplekrw is present.
+# Opt-in libvmapplekrw kext bundle and guest tools when VPhoneGuestComponents/libvmapplekrw is present.
 if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
     for name in LICENSE README.md; do
         [[ -s "$resources/libvmapplekrw/$name" ]] || { print -u2 "Missing Contents/Resources/libvmapplekrw/$name"; exit 1; }
     done
-    vmapplekrw_kext="$resources/libvmapplekrw/libvmapplekrw.kext"
-    [[ -f "$vmapplekrw_kext/Contents/MacOS/libvmapplekrw" ]] || {
+    krw_kext="$resources/libvmapplekrw/libvmapplekrw.kext"
+    [[ -f "$krw_kext/Contents/MacOS/libvmapplekrw" ]] || {
         print -u2 "Missing Contents/Resources/libvmapplekrw/libvmapplekrw.kext/Contents/MacOS/libvmapplekrw"
         exit 1
     }
-    /usr/bin/file "$vmapplekrw_kext/Contents/MacOS/libvmapplekrw" | /usr/bin/grep 'Mach-O' >/dev/null || {
-        print -u2 "VMAppleKRW kext binary is not a Mach-O"
+    /usr/bin/file "$krw_kext/Contents/MacOS/libvmapplekrw" | /usr/bin/grep 'Mach-O' >/dev/null || {
+        print -u2 "libvmapplekrw kext binary is not a Mach-O"
         exit 1
     }
-    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$vmapplekrw_kext/Contents/Info.plist" 2>/dev/null)" == "dev.owngoal.libvmapplekrw" ]] || {
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$krw_kext/Contents/Info.plist" 2>/dev/null)" == "dev.owngoal.libvmapplekrw" ]] || {
         print -u2 "libvmapplekrw.kext Info.plist does not declare CFBundleIdentifier dev.owngoal.libvmapplekrw"
         exit 1
     }
+    krw_undefs="$(/usr/bin/nm -u "$krw_kext/Contents/MacOS/libvmapplekrw")"
+    if print -r -- "$krw_undefs" | /usr/bin/grep -q '_RESERVED'; then
+        print -u2 "libvmapplekrw.kext must not import _RESERVED* symbols (iOS ABI mismatch)"
+        exit 1
+    fi
+    for sym in \
+        __ZN11OSMetaClassC2EPKcPKS_j \
+        __ZN11OSMetaClassD2Ev \
+        __ZN9OSBoolean10gMetaClassE \
+        __ZN9IOService10gMetaClassE \
+        __ZN12IOUserClient10gMetaClassE \
+        __ZTV9IOService \
+        __ZTV12IOUserClient
+    do
+        print -r -- "$krw_undefs" | /usr/bin/grep -Fxq "$sym" || {
+            print -u2 "libvmapplekrw.kext is missing expected import: $sym"
+            exit 1
+        }
+    done
+    for sym in _IOLog _bzero _copyin _copyout _panic; do
+        if print -r -- "$krw_undefs" | /usr/bin/grep -Fxq "$sym"; then
+            print -u2 "libvmapplekrw.kext must not import $sym"
+            exit 1
+        fi
+    done
     require_signed_macho "$guest/vmapplekrw"
     require_signed_macho "$guest/libkrw-vmapplekrw.dylib"
 fi
@@ -325,7 +350,7 @@ while IFS= read -r file; do
         "$resources/libvmapplekrw/libvmapplekrw.kext/Contents/MacOS/libvmapplekrw")
             # Standalone arm64e kernel extension linked into the guest kernelcache when opted in.
             /usr/bin/file "$file" | /usr/bin/grep -q 'arm64e' || {
-                print -u2 "VMAppleKRW kext binary is not arm64e: ${file#$bundle/}"
+                print -u2 "libvmapplekrw kext binary is not arm64e: ${file#$bundle/}"
                 exit 1
             }
             ;;

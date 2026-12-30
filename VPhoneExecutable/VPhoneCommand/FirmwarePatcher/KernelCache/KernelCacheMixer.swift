@@ -111,17 +111,31 @@ public final class KernelCacheMixer {
     /// `vm create` asks as soon as `fw prepare` finds the recipe, not at
     /// `fw patch` after the restores. Under sudo the mix is built first, as
     /// the invoking user (`fw kernelcache --kernelcache`), as Launchpad does.
-    public static func checkMixable(restoreTree restoreDir: URL) throws {
+    public static func checkMixable(restoreTree restoreDir: URL, extraKexts: [URL] = []) throws {
         let input = try Self.input(forRestoreTree: restoreDir)
         let mixer = try KernelCacheMixer(recipes: .locate(), verbose: false)
-        let state = try mixer.state(for: input)
+        let state = try mixer.state(for: input, extraKexts: extraKexts)
         guard state != .mixed else { return }
         guard geteuid() != 0 else {
             let path = try FirmwarePipeline.manifestComponentPath("RestoreKernelCache", in: restoreDir)
-            try mixer.mixAsInvokingUser(input, kernelcache: restoreDir.appending(path: path))
+            try mixer.mixAsInvokingUser(input, kernelcache: restoreDir.appending(path: path), extraKexts: extraKexts)
             return
         }
         _ = try mixer.toolchainSource(for: input)
+    }
+
+    /// The same for `injectKexts` and the vphone600 kernelcache of `restoreDir`.
+    public static func checkInjectable(restoreTree restoreDir: URL, extraKexts: [URL]) throws {
+        let kernelcache = try restoreDir.appending(path: FirmwarePipeline.manifestComponentPath("KernelCache", in: restoreDir))
+        let shipped = try Data(contentsOf: kernelcache, options: .mappedIfSafe)
+        let mixer = try KernelCacheMixer(recipes: .locate(), verbose: false)
+        let injection = try mixer.injection(into: shipped, extraKexts: extraKexts)
+        guard try mixer.cached(injection) == nil else { return }
+        guard geteuid() != 0 else {
+            try mixer.injectKextsAsInvokingUser(kernelcache: kernelcache, extraKexts: extraKexts)
+            return
+        }
+        try injection.checkToolchain()
     }
 
     /// Runs this vphone-cli as the sudo user to mix `kernelcache`, the file
@@ -138,7 +152,7 @@ public final class KernelCacheMixer {
         }
         arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--guest", input.guest]
         if !extraKexts.isEmpty {
-            arguments.append("--vmapplekrw")
+            arguments.append("--krw")
         }
         print("[*] Building the kernelcache mix as uid \(user.uid)")
         fflush(stdout)
@@ -155,7 +169,7 @@ public final class KernelCacheMixer {
         }
     }
 
-    /// Runs this vphone-cli as the sudo user to inject VMAppleKRW into a native
+    /// Runs this vphone-cli as the sudo user to inject libvmapplekrw into a native
     /// `vphone600` kernelcache, then reads the cached result.
     func injectKextsAsInvokingUser(kernelcache: URL, extraKexts: [URL]) throws {
         guard let user = VPhoneInvokingUser.current else {
@@ -165,8 +179,8 @@ public final class KernelCacheMixer {
         if let root = ProcessInfo.processInfo.environment["VPHONE_ROOT"], !root.isEmpty {
             arguments.append("VPHONE_ROOT=\(root)")
         }
-        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--vmapplekrw"]
-        print("[*] Linking the native kernelcache with VMAppleKRW as uid \(user.uid)")
+        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--krw"]
+        print("[*] Linking the native kernelcache with libvmapplekrw as uid \(user.uid)")
         fflush(stdout)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
@@ -174,7 +188,7 @@ public final class KernelCacheMixer {
         process.standardInput = FileHandle.nullDevice
         try Self.runPassingOnStops(process)
         guard process.terminationStatus == 0 else {
-            throw PatcherError.invalidFormat("linking the native kernelcache with VMAppleKRW as uid \(user.uid) failed with exit code \(process.terminationStatus)")
+            throw PatcherError.invalidFormat("linking the native kernelcache with libvmapplekrw as uid \(user.uid) failed with exit code \(process.terminationStatus)")
         }
     }
 
@@ -250,7 +264,7 @@ public final class KernelCacheMixer {
             || FileManager.default.fileExists(atPath: url.appending(path: "Info.plist").path)
         else {
             throw PatcherError.fileNotFound(
-                "libvmapplekrw.kext (\(url.path)); rebuild VPhone.bundle with VMAppleKRW staged under Contents/Resources/VMAppleKRW",
+                "libvmapplekrw.kext (\(url.path)); rebuild VPhone.bundle with libvmapplekrw staged under Contents/Resources/libvmapplekrw",
             )
         }
         return url
@@ -383,34 +397,20 @@ public final class KernelCacheMixer {
     /// `VMAppleKRWAnchorStamper`), and caches under `mix/vphone600-krw/<key>.im4p`.
     public func injectKexts(into shipped: Data, extraKexts: [URL]) throws -> Data {
         guard !extraKexts.isEmpty else { return shipped }
-        let parsedExtras = try Self.parseExtraKexts(extraKexts)
-        let payload = try Self.payload(of: shipped)
-        guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else {
-            let supported = (try? recipes.injectableKernels().map(\.id).joined(separator: ", ")) ?? "none"
-            throw PatcherError.invalidFormat(
-                "no native kernelcache recipe matches SHA-256 \(KernelCacheRecipes.sha256(shipped)) "
-                    + "(decompressed \(KernelCacheRecipes.sha256(payload))) for extra kext injection; "
-                    + "recipes exist for \(supported)",
-            )
-        }
-        let baseIdentifiers = try Self.prelinkKextIdentifiers(of: payload)
-        let allIdentifiers = Self.mergedIdentifiers(baseIdentifiers, extraKexts: parsedExtras)
-        let key = try nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras)
-        let mixedURL = nativeInjectURL(key: key)
-        let stagedURL = cacheDirectory.appending(path: "staged/vphone600-krw/\(key)")
+        let injection = try injection(into: shipped, extraKexts: extraKexts)
+        let (recipe, payload, parsedExtras) = (injection.recipe, injection.payload, injection.extraKexts)
+        let (allIdentifiers, mixedURL, stagedURL) = (injection.identifiers, injection.mixed, injection.staged)
 
         log("  [kc] native \(recipe.id), extra \(parsedExtras.map(\.bundleIdentifier).joined(separator: ", "))")
-        if let data = try cachedInjection(of: shipped, identifiers: allIdentifiers, at: mixedURL) {
+        if let data = try cached(injection) {
             log("  [kc] using the cached native kernelcache \(mixedURL.path)")
             return data
         }
         guard geteuid() != 0 else {
             throw PatcherError.invalidFormat(Self.linkInstructions)
         }
-
-        let version = try KernelCollectionToolchain.builderVersion(of: payload)
-        let expectedLayout = try Self.inferredLayout(of: payload, recipe: recipe)
-        _ = try KernelCollectionToolchain.check(version: version, expectedLayout: expectedLayout, id: recipe.id)
+        try injection.checkToolchain()
+        let (version, expectedLayout) = (injection.builderVersion, injection.layout)
 
         let fm = FileManager.default
         if !Self.isStaged(stagedURL) {
@@ -429,7 +429,7 @@ public final class KernelCacheMixer {
             )
 
             let volume = stagedURL.appending(path: "volume")
-            try KernelCacheKDK.makeVolume(kdk: nativeKDK, identifiers: baseIdentifiers, output: volume)
+            try KernelCacheKDK.makeVolume(kdk: nativeKDK, identifiers: injection.ownIdentifiers, output: volume)
             try Self.stageExtraKexts(parsedExtras, into: volume)
             try fm.removeItem(at: work)
             try Data(KDKExtraction.revision.utf8).write(to: stagedURL.appending(path: "extractor.version"))
@@ -466,31 +466,66 @@ public final class KernelCacheMixer {
     /// Under root, delegates the link to the invoking user when not yet cached.
     public func injectKextsKept(into shipped: Data, kernelcache: URL, extraKexts: [URL]) throws -> Data {
         guard !extraKexts.isEmpty else { return shipped }
-        if geteuid() == 0, try injectionState(for: shipped, extraKexts: extraKexts) == .missing {
+        if geteuid() == 0, try !hasInjected(extraKexts, into: shipped) {
             try injectKextsAsInvokingUser(kernelcache: kernelcache, extraKexts: extraKexts)
         }
         return try injectKexts(into: shipped, extraKexts: extraKexts)
     }
 
-    /// Whether the cache holds a native `vphone600` kernelcache with
-    /// `extraKexts` linked in: what root asks before it needs one, because root
-    /// never links. Nil when no recipe matches `shipped`; ``injectKexts`` says so.
-    public func injectionState(for shipped: Data, extraKexts: [URL]) throws -> State? {
+    /// Whether `injectKexts` takes its result from the cache.
+    public func hasInjected(_ extraKexts: [URL], into shipped: Data) throws -> Bool {
+        try cached(injection(into: shipped, extraKexts: extraKexts)) != nil
+    }
+
+    /// A native kernelcache and the kexts to link into it.
+    private struct Injection {
+        let shipped: Data
+        let payload: Data
+        let recipe: KernelCacheDonor
+        /// The kexts it ships with, and those with the extra ones.
+        let ownIdentifiers: [String]
+        let identifiers: [String]
+        let extraKexts: [ParsedExtraKext]
+        let builderVersion: String
+        let layout: KernelCacheBase.BuilderLayout
+        let mixed: URL
+        let staged: URL
+
+        func checkToolchain() throws {
+            _ = try KernelCollectionToolchain.check(version: builderVersion, expectedLayout: layout, id: recipe.id)
+        }
+    }
+
+    private func injection(into shipped: Data, extraKexts: [URL]) throws -> Injection {
         let parsedExtras = try Self.parseExtraKexts(extraKexts)
         let payload = try Self.payload(of: shipped)
-        guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else { return nil }
-        let identifiers = Self.mergedIdentifiers(try Self.prelinkKextIdentifiers(of: payload), extraKexts: parsedExtras)
-        let url = try nativeInjectURL(key: nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras))
-        return try cachedInjection(of: shipped, identifiers: identifiers, at: url) == nil ? .missing : .mixed
+        guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else {
+            let supported = (try? recipes.injectableKernels().map(\.id).joined(separator: ", ")) ?? "none"
+            throw PatcherError.invalidFormat(
+                "no native kernelcache recipe matches SHA-256 \(KernelCacheRecipes.sha256(shipped)) "
+                    + "(decompressed \(KernelCacheRecipes.sha256(payload))) for extra kext injection; "
+                    + "recipes exist for \(supported)",
+            )
+        }
+        let ownIdentifiers = try Self.prelinkKextIdentifiers(of: payload)
+        let key = try nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras)
+        return try Injection(
+            shipped: shipped,
+            payload: payload,
+            recipe: recipe,
+            ownIdentifiers: ownIdentifiers,
+            identifiers: Self.mergedIdentifiers(ownIdentifiers, extraKexts: parsedExtras),
+            extraKexts: parsedExtras,
+            builderVersion: KernelCollectionToolchain.builderVersion(of: payload),
+            layout: Self.inferredLayout(of: payload, recipe: recipe),
+            mixed: cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p"),
+            staged: cacheDirectory.appending(path: "staged/vphone600-krw/\(key)"),
+        )
     }
 
-    private func nativeInjectURL(key: String) -> URL {
-        cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
-    }
-
-    private func cachedInjection(of shipped: Data, identifiers: [String], at url: URL) throws -> Data? {
-        guard let data = try cachedMix(at: url), !data.isEmpty,
-              (try? Self.isMix(data, of: shipped, kexts: identifiers)) == true
+    private func cached(_ injection: Injection) throws -> Data? {
+        guard let data = try cachedMix(at: injection.mixed), !data.isEmpty,
+              (try? Self.isMix(data, of: injection.shipped, kexts: injection.identifiers)) == true
         else { return nil }
         return data
     }
@@ -586,7 +621,14 @@ public final class KernelCacheMixer {
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         log("  [kc] staging in \(paths.staged.path)")
 
-        let donorKDKs = try donors.map { try donorKDK($0, restoreTree: input.restoreTree) }
+        let donorKDKs = try donors.map {
+            try donorKDK(
+                $0,
+                restoreTree: input.restoreTree,
+                extraKexts: parsedExtras,
+                workDirectory: parsedExtras.isEmpty ? nil : work,
+            )
+        }
         let payload = try Self.payload(of: input.kernelcache)
         try Self.check(payload, base.kernel.decompressedSHA256, "decompressed \(base.kernel.file)")
         let decompressed = work.appending(path: "\(base.kernel.file).decompressed")
@@ -789,7 +831,7 @@ public final class KernelCacheMixer {
         if identifiers.contains(VMAppleKRWAnchorStamper.bundleIdentifier) {
             let stamped = try VMAppleKRWAnchorStamper.stamp(in: payload)
             log(
-                "  [kc] stamped VMAppleKRW anchor at 0x\(String(stamped.fileOffset, radix: 16)) "
+                "  [kc] stamped libvmapplekrw anchor at 0x\(String(stamped.fileOffset, radix: 16)) "
                     + "(self=0x\(String(stamped.anchor.unslidSelfVA, radix: 16)), "
                     + "kernel=0x\(String(stamped.anchor.unslidKernelBase, radix: 16)), "
                     + "kc=0x\(String(stamped.anchor.unslidKCBase, radix: 16)))",
@@ -903,8 +945,17 @@ public final class KernelCacheMixer {
     }
 
     /// The donor's KDK, extracted once into `donors/<id>`.
-    func donorKDK(_ donor: KernelCacheDonor, restoreTree: URL) throws -> URL {
-        if let kdk = try cachedDonorKDK(donor) {
+    /// When `extraKexts` is non-empty, extracts into `workDirectory` with the
+    /// same `KDKBaseVTableSymbols` corrections that `baseKDK` applies, so donor
+    /// kexts and the base kernel agree on every moved virtual-method symbol name
+    /// without altering the default `donors/<id>/extract` cache.
+    func donorKDK(
+        _ donor: KernelCacheDonor,
+        restoreTree: URL,
+        extraKexts: [ParsedExtraKext] = [],
+        workDirectory: URL? = nil,
+    ) throws -> URL {
+        if extraKexts.isEmpty, let kdk = try cachedDonorKDK(donor) {
             log("  [kc] using the cached donor KDK \(kdk.path)")
             return kdk
         }
@@ -913,15 +964,25 @@ public final class KernelCacheMixer {
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let payload = try Self.payload(of: donorKernelcache(donor, in: directory, restoreTree: restoreTree))
         try Self.check(payload, donor.kernel.decompressedSHA256, "decompressed donor \(donor.kernel.file)")
-        let decompressed = directory.appending(path: "\(donor.kernel.file).decompressed")
+        let extractTarget: URL
+        let decompressed: URL
+        if let workDirectory {
+            extractTarget = workDirectory.appending(path: "donor-\(donor.id)")
+            decompressed = workDirectory.appending(path: "donor-\(donor.id).decompressed")
+        } else {
+            extractTarget = directory.appending(path: "extract")
+            decompressed = directory.appending(path: "\(donor.kernel.file).decompressed")
+        }
         try payload.write(to: decompressed)
         defer { try? fm.removeItem(at: decompressed) }
         log("  [kc] extracting the donor kernelcache \(donor.id)")
         let extracted = try extract(
             kernelcache: decompressed, symbols: donor.symbolsURL, kdk: donor.kernel.kdk,
-            into: directory.appending(path: "extract"),
+            into: extractTarget, extraKexts: extraKexts,
         )
-        try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
+        if extraKexts.isEmpty {
+            try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
+        }
         return extracted
     }
 

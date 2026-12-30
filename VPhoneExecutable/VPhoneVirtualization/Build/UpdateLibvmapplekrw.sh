@@ -3,15 +3,17 @@
 #
 # Sync or verify VPhoneGuestComponents/libvmapplekrw against upstream libvmapplekrw.
 #
-#   Updatelibvmapplekrw.sh            verify VPhoneGuestComponents/libvmapplekrw matches
-#                               the pinned upstream commit
-#   Updatelibvmapplekrw.sh <commit>   sync VPhoneGuestComponents/libvmapplekrw to <commit>
-#                               from https://github.com/owngoal-dev/libvmapplekrw.git
+#   UpdateLibvmapplekrw.sh
+#       verify that VPhoneGuestComponents/libvmapplekrw matches the pinned commit
+#   UpdateLibvmapplekrw.sh <revision>
+#       sync VPhoneGuestComponents/libvmapplekrw to a commit, branch or tag of
+#       https://github.com/owngoal-dev/libvmapplekrw.git and pin its commit below
 #
 # Nothing here runs during the VPhone build: the libvmapplekrw sources live in
 # VPhoneGuestComponents/libvmapplekrw and compile via VPhoneGuestComponents/Makefile
-# during StageBundle.sh. After syncing to a new commit, update `pinned` below
-# and run a VPhone bundle build and ValidateBundle.sh.
+# during StageBundle.sh. After syncing, run a VPhone bundle build, which checks
+# the products (ValidateBundle.sh), and the tests of the kernels that link the
+# kext (KernelCacheMixerTests).
 set -euo pipefail
 
 repository="https://github.com/owngoal-dev/libvmapplekrw.git"
@@ -19,17 +21,18 @@ pinned="39c42d24d93d0674122a6f21c699b04fcd1265a0"
 
 root="$(cd "${0:a:h}/../../.." && pwd)"
 destination="$root/VPhoneGuestComponents/libvmapplekrw"
-commit="${1:-$pinned}"
-
-if [[ "$commit" == "PENDING_WAVE2_PIN" ]]; then
-    print -u2 "libvmapplekrw commit is not pinned yet. Run: ${0:t} <commit-sha>"
-    exit 1
-fi
+revision="${1:-$pinned}"
 
 work="$(/usr/bin/mktemp -d)"
 trap '/bin/rm -rf "$work"' EXIT
 
 /usr/bin/git clone --quiet "$repository" "$work/libvmapplekrw"
+# A branch is known here only by the name of its remote.
+commit="$(/usr/bin/git -C "$work/libvmapplekrw" rev-parse --verify --quiet "$revision^{commit}" \
+    || /usr/bin/git -C "$work/libvmapplekrw" rev-parse --verify --quiet "origin/$revision^{commit}")" || {
+    print -u2 "$repository has no revision $revision."
+    exit 1
+}
 /usr/bin/git -C "$work/libvmapplekrw" checkout --quiet --detach "$commit"
 resolved="$(/usr/bin/git -C "$work/libvmapplekrw" rev-parse HEAD)"
 print "commit  $resolved"
@@ -51,5 +54,14 @@ else
     /bin/rm -rf "$destination"
     /bin/mkdir -p "$destination"
     /bin/cp -R "$work/libvmapplekrw/." "$destination/"
-    print "Synced $destination to $resolved; update pinned in ${0:t}."
+    # A new file in place of this one: the shell still reads the old one.
+    script="${0:a}"
+    /usr/bin/sed "s/^pinned=\"[0-9a-f]*\"\$/pinned=\"$resolved\"/" "$script" > "$work/script"
+    /usr/bin/grep -q "^pinned=\"$resolved\"\$" "$work/script" || {
+        print -u2 "Could not pin $resolved in $script."
+        exit 1
+    }
+    /bin/chmod 755 "$work/script"
+    /bin/mv -f "$work/script" "$script"
+    print "Synced $destination to $resolved and pinned it in ${script:t}."
 fi

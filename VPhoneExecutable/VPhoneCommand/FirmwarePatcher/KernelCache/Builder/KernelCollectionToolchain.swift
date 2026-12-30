@@ -55,6 +55,16 @@ struct KernelCollectionToolchain {
             kernelManagement: "463.100.7", macOS: "15.6.1", build: "24G90",
             ipsw: "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw",
         ),
+        // cloudOS 26.1's vphone600 kernel, with a kext added to it.
+        Release(
+            kernelManagement: "487.0.4", macOS: "26.1", build: "25B78",
+            ipsw: "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-04148/791B6F00-A30B-4EB0-B2E3-257167F7715B/UniversalMac_26.1_25B78_Restore.ipsw",
+        ),
+        // Those of cloudOS 26.2 and 26.3.
+        Release(
+            kernelManagement: "487.60.1", macOS: "26.2", build: "25C56",
+            ipsw: "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-37399/E144C918-CF99-4BBC-B1D0-3E739B9A3F2D/UniversalMac_26.2_25C56_Restore.ipsw",
+        ),
         // iOS 26.4–26.7, watchOS 26.4, HomePod 26.5.
         Release(
             kernelManagement: "487.100.11", macOS: "26.5", build: "25F71",

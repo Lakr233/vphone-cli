@@ -483,6 +483,7 @@ jobs:
             test-video-decode-hooks \
             test-paravirt-encoder \
             test-paravirt-memoryless \
+            test-libvmapplekrw \
             test-libvmapplephyrw
 
       - name: Hypervisor phyrw tests

@@ -341,10 +341,10 @@ extension FirmwarePipeline {
         let mixesKernel = includesSet(FirmwareResearchBoardPatchSet.identifier)
             && isEnabled(kernelMixPatch, fallback: true)
             && !notApplicablePatches.contains(kernelMixPatch)
-        let vmAppleKRWPatch = FirmwareKernelKRWPatchSet.kernelKext
-        let includeVMAppleKRW = includesSet(FirmwareKernelKRWPatchSet.identifier)
-            && isEnabled(vmAppleKRWPatch, fallback: false)
-            && !notApplicablePatches.contains(vmAppleKRWPatch)
+        let krwPatch = FirmwareKernelKRWPatchSet.kernelKext
+        let includeKRW = includesSet(FirmwareKernelKRWPatchSet.identifier)
+            && isEnabled(krwPatch, fallback: false)
+            && !notApplicablePatches.contains(krwPatch)
         let restoreKernelPath = try? Self.manifestComponentPath("RestoreKernelCache", in: restoreDir)
         let kernelCachePath = (try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
         let kernelMix: (() throws -> (container: Data, records: [PatchRecord]))? = mixesKernel ? { [self] in
@@ -357,7 +357,7 @@ extension FirmwarePipeline {
             let input = KernelCacheMixer.Input(kernelcache: shipped, guest: guestDevice.family.rawValue, restoreTree: restoreDir)
             let base = try mixer.base(for: input)
             try stashGuestDonors(for: input, mixer: mixer)
-            let extraKexts = includeVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
+            let extraKexts = includeKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             var records = [
                 PatchRecord(
                     patchID: kernelMixPatch,
@@ -369,9 +369,9 @@ extension FirmwarePipeline {
                     description: "the \(base.id) research board kernelcache, rebuilt with the kexts of \(base.donors.joined(separator: " and "))",
                 ),
             ]
-            if includeVMAppleKRW {
+            if includeKRW {
                 records.append(PatchRecord(
-                    patchID: vmAppleKRWPatch,
+                    patchID: krwPatch,
                     component: "kernelcache",
                     fileOffset: 0,
                     virtualAddress: nil,
@@ -385,14 +385,14 @@ extension FirmwarePipeline {
         let kernelReplacement: (() throws -> (container: Data, records: [PatchRecord]))?
         if let kernelMix {
             kernelReplacement = kernelMix
-        } else if includeVMAppleKRW {
+        } else if includeKRW {
             kernelReplacement = { [self] in
                 let shipped = try Data(contentsOf: pristineInput(for: restoreDir.appending(path: kernelCachePath)).url)
                 let vmAppleKRWKext = try KernelCacheMixer.resolveVMAppleKRWKext()
                 let mixer = try KernelCacheMixer(recipes: .locate(), verbose: verbose)
                 let container = try mixer.injectKexts(into: shipped, extraKexts: [vmAppleKRWKext])
                 let record = PatchRecord(
-                    patchID: vmAppleKRWPatch,
+                    patchID: krwPatch,
                     component: "kernelcache",
                     fileOffset: 0,
                     virtualAddress: nil,

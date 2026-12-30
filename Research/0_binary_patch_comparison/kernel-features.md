@@ -2,23 +2,36 @@
 
 # Kernel compatibility and full OTA
 
-## Opt-in VMAppleKRW kernel extension and guest tools (`com.vphone.patchset.krw`)
+## Opt-in libvmapplekrw kernel extension and guest tools (`com.vphone.patchset.krw`)
 
 `com.vphone.patchset.krw` (`FirmwareKernelKRWPatchSet`) provides opt-in kernel
 read/write research instrumentation without modifying default firmware outputs
-or widening `vphoned` entitlements. Both declarations are in
+or widening `vphoned` entitlements. The kext stands for a kernel that is already
+compromised: `info` says where the kernel is, `kr64` and `kw64` are one load and
+one store ([README](../../VPhoneGuestComponents/libvmapplekrw/README.md)). No
+kernel code is patched for it and no protection is turned off, so an access the
+kernel may not make panics as on a phone. `vm create --krw` allows both patches
+for the new VM; `fw set-patches --allow` does it for one that exists. An iOS or
+iPadOS guest is required (`guestRefusal`). Both declarations are in
 `FirmwarePatchSetCatalog.manualOnlyPatches` and explicitly excluded in all nine
 shipped presets (`standard`, `experimental`, `tvos`, `tvos-4k`, `homeview`,
 `homepod-mini`, `visionos`, `minimal`, `watchos`):
 
 |Patch|Component|Change|
 |---|---|---|
-|`kernel-exp-vmapplekrw_kext`|`kernelcache`|Links `dev.owngoal.libvmapplekrw` (`Contents/Resources/VMAppleKRW/libvmapplekrw.kext`) into the guest's `MH_FILESET` kernel collection through `KernelCacheMixer` — appended to the research-board kext mix when `researchBoardStandsIn` is true, or injected into a native `vphone600` kernelcache (`KernelCacheMixer.injectKexts`; only the 26.4 beta cloudOS, 23E5207q, whose `kernelcache.research.vphone600` has a `kernels/` recipe) using its recipe and `__PRELINK_INFO` bundle list — and runs `VMAppleKRWAnchorStamper` to populate the unique 56-byte `VMAPPLEKRW_ANCHOR_MAGIC` (`0x57524B4E45504F4F`) anchor in `dev.owngoal.libvmapplekrw`'s `__TEXT,__const` with `unslid_self_va`, `unslid_kernel_base`, `unslid_kc_base`, `kernel_uuid`, and `VMAPPLEKRW_ANCHOR_FLAG_POPULATED \| VMAPPLEKRW_ANCHOR_FLAG_HAS_UUID` before kernel patchers run and `PAYP`-preserving `IM4P` repackaging completes. Re-patching an existing VM via `cfw update-kernel` re-links with `libvmapplekrw.kext` when selected and marks the patch already in place only after verifying the anchor in the kernelcache bytes.|
+|`kernel-exp-vmapplekrw_kext`|`kernelcache`|Links `dev.owngoal.libvmapplekrw` (`Contents/Resources/libvmapplekrw/libvmapplekrw.kext`) into the guest's `MH_FILESET` kernel collection through `KernelCacheMixer` — appended to the research-board kext mix when `researchBoardStandsIn` is true, or injected into a native `vphone600` kernelcache (`KernelCacheMixer.injectKexts`) using its `donors/` / `kernels/` recipe and `__PRELINK_INFO` bundle list — and runs `VMAppleKRWAnchorStamper` to populate the unique 56-byte `VMAPPLEKRW_ANCHOR_MAGIC` (`0x57524B4E45504F4F`) anchor in `dev.owngoal.libvmapplekrw`'s `__TEXT,__const` with `unslid_self_va`, `unslid_kernel_base`, `unslid_kc_base`, `kernel_uuid`, and `VMAPPLEKRW_ANCHOR_FLAG_POPULATED \| VMAPPLEKRW_ANCHOR_FLAG_HAS_UUID` before kernel patchers run and `PAYP`-preserving `IM4P` repackaging completes. Re-patching an existing VM via `cfw update-kernel` re-links with `libvmapplekrw.kext` when selected and marks the patch already in place only after verifying the anchor in the kernelcache bytes.|
 |`system-vmapplekrw-exp-tools`|Guest System (`/usr/bin/vmapplekrw`, `/usr/lib/libkrw/libkrw-vmapplekrw.dylib`)|Installs `/usr/bin/vmapplekrw` (`0755`, `root:wheel`) and `/usr/lib/libkrw/libkrw-vmapplekrw.dylib` (`0755`, `root:wheel`) during `cfw install` / `cfw update-environment` (and cleanly removes both files and the empty `/usr/lib/libkrw` directory when turned off). Under `minimal` / `watchos`, `CryptexFilesystemPatcher` stages both files into the merged rootfs before `StaticTrustCache` generation so their cdhashes enter the sealed static trust cache.|
 
-Default firmware builds leave `extraKexts` empty, keeping mix cache keys,
-staged volumes, and output bytes identical to `main`. `vphoned` retains its
-existing entitlements without `dev.owngoal.libvmapplekrw.*`.
+Default firmware builds leave `extraKexts` empty, so the kext changes neither
+their mix cache keys nor their output. `vphoned` retains its existing entitlements
+without `dev.owngoal.libvmapplekrw.*`.
+
+A VM on a cloudOS with vphone600 components boots `kernelcache.research.vphone600`.
+Its recipes are `kernels/<id>_research`; the maps of the release kernelcaches
+(`donors/`, `kernels/`) were carried over to them, which is exact because both
+hold the same kernel (same `LC_UUID`, same segment sizes). That link, like a mix,
+needs the kmutil Apple used: KernelManagement 487.0.4 for cloudOS 26.1 (macOS 26.1)
+and 487.60.1 for 26.2 and 26.3 (macOS 26.2).
 
 ## AppleFSCompression LZ4 decmpfs fallback on 26.x / 18.x kernels (2026-12-08)
 

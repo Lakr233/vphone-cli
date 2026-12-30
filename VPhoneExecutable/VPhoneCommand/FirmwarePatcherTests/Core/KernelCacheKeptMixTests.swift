@@ -134,7 +134,12 @@ struct KernelCacheKeptMixTests {
         try withMixer { vm, mixer, _ in
             func native(_ kexts: [String]) throws -> Data {
                 let info = try PropertyListSerialization.data(
-                    fromPropertyList: ["_PrelinkInfoDictionary": kexts.map { ["CFBundleIdentifier": $0] }], format: .xml, options: 0,
+                    fromPropertyList: [
+                        "_PrelinkKCID": "KernelManagement_host-514.40.8",
+                        "_PrelinkInfoDictionary": kexts.map { ["CFBundleIdentifier": $0] },
+                    ],
+                    format: .xml,
+                    options: 0,
                 )
                 return Self.collection(kernel: Self.kernel, entries: [], named: [], info: info)
             }
@@ -143,7 +148,9 @@ struct KernelCacheKeptMixTests {
             try FileManager.default.createDirectory(at: kext, withIntermediateDirectories: true)
             try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.example.extra"], format: .xml, options: 0)
                 .write(to: kext.appendingPathComponent("Info.plist"))
-            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == nil, "no recipe")
+            #expect(throws: PatcherError.self) {
+                _ = try mixer.hasInjected([kext], into: shipped)
+            }
 
             let recipe = vm.deletingLastPathComponent().appendingPathComponent("recipes/kernels/native")
             try FileManager.default.createDirectory(at: recipe, withIntermediateDirectories: true)
@@ -151,16 +158,16 @@ struct KernelCacheKeptMixTests {
             try Data("""
             {"id": "native", "kernel": {"file": "kernelcache.research.vphone600", "sha256": "\(sha)", "decompressedSHA256": "\(sha)", "kdk": "KDK_1_N.kdk"}}
             """.utf8).write(to: recipe.appendingPathComponent("manifest.json"))
-            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .missing)
+            #expect(try !mixer.hasInjected([kext], into: shipped))
 
             let entry = try #require(try mixer.recipes.nativeKernel(forKernelcache: shipped))
             let key = try mixer.nativeInjectCacheKey(recipe: entry, extraKexts: KernelCacheMixer.parseExtraKexts([kext]))
             let cached = mixer.cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
             try mixer.storeMix(shipped, at: cached)
-            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .missing, "the cached file lacks the extra kext")
+            #expect(try !mixer.hasInjected([kext], into: shipped), "the cached file lacks the extra kext")
             let injected = try native(["com.example.native", "com.example.extra"])
             try mixer.storeMix(injected, at: cached)
-            #expect(try mixer.injectionState(for: shipped, extraKexts: [kext]) == .mixed)
+            #expect(try mixer.hasInjected([kext], into: shipped))
             #expect(try mixer.injectKexts(into: shipped, extraKexts: [kext]) == injected)
         }
     }
@@ -168,12 +175,18 @@ struct KernelCacheKeptMixTests {
     @Test func `a patched vphone600 kernelcache is read as shipped`() throws {
         try withMixer { vm, _, input in
             let name = "kernelcache.research.vphone600"
+            let components = [
+                "KernelCache": ["Info": ["Path": name]],
+                "RestoreDeviceTree": ["Info": ["Path": "Firmware/all_flash/DeviceTree.vphone600ap.im4p"]],
+            ]
+            try PropertyListSerialization.data(fromPropertyList: ["BuildIdentities": [["Manifest": components]]], format: .xml, options: 0)
+                .write(to: input.restoreTree.appendingPathComponent("BuildManifest.plist"))
             let pipeline = FirmwarePipeline(vmDirectory: vm, variant: .jb, verbose: false)
             try Self.shipped.write(to: input.restoreTree.appendingPathComponent(name))
-            #expect(try pipeline.nativeKernelcache() == Self.shipped)
+            #expect(try Data(contentsOf: #require(try pipeline.nativeKernelcache())) == Self.shipped)
             _ = try pipeline.pristineInput(for: input.restoreTree.appendingPathComponent(name))
             try Data("patched".utf8).write(to: input.restoreTree.appendingPathComponent(name))
-            #expect(try pipeline.nativeKernelcache() == Self.shipped)
+            #expect(try Data(contentsOf: #require(try pipeline.nativeKernelcache())) == Self.shipped)
         }
     }
 

@@ -4,7 +4,7 @@
 // A stripped kernelcache's `symbols.json.gz` names every symbol referenced by
 // Apple's own kexts plus the kernel's base vtables (`__ZTV11OSMetaClass`,
 // `__ZTV15OSMetaClassBase`, `__ZTV8OSObject`, `__ZTV15IORegistryEntry`,
-// `__ZTV9IOService`, `__ZTV12IOUserClient`). An extra kext (such as VMAppleKRW)
+// `__ZTV9IOService`, `__ZTV12IOUserClient`). An extra kext (such as libvmapplekrw)
 // subclassing `IOService` / `IOUserClient` may reference inherited KPI virtual
 // methods that no shipped kext referenced directly and that therefore never
 // entered `com.apple.kernel`'s synthesized `LC_SYMTAB`.
@@ -20,19 +20,20 @@
 //
 // The same slots also correct names the map has at a wrong address. BinDiff gave
 // many small virtual methods (`IORegistryEntry::attachToParent`,
-// `IOService::getResources`, ...) the address of a similar function. A shipped
-// kext is linked again by address and never notices, but an extra kext binds by
-// name, and its vtables would call the wrong functions.
-//
-// Only invoked when `extraKexts` is non-empty, leaving default mixes byte-identical.
+// `IORegistryEntry::setName`, `IOService::getResources`, ...) the address of a
+// similar function. Extra kexts — and donor kexts relinked against a corrected
+// base kernel — bind by name, so both base and donor KDKs run this pass when
+// `extraKexts` is non-empty, leaving default mixes byte-identical.
 
 import Foundation
 import VPhonePatchKit
 
 enum KDKBaseVTableSymbols {
     /// Part of the cache key of every mix with an extra kext: raise it when the
-    /// names an extra kext is linked against change.
-    static let revision = 2
+    /// names an extra kext or its donors are linked against change.
+    /// 3: apply vtable corrections to donor KDKs too, so donor kexts and the base
+    /// kernel agree on every moved virtual-method symbol name.
+    static let revision = 3
 
     /// Known Libkern / IOKit base-class inheritance chains (most-derived -> root),
     /// used as a fallback when an undefined symbol has no auth-bind entry in the
@@ -132,11 +133,12 @@ enum KDKBaseVTableSymbols {
     /// Walk `com.apple.kernel`'s vtable starting at `vtableAddress` (`+16` onwards)
     /// and decode all contiguous `DYLD_CHAINED_PTR_64_KERNEL_CACHE` authenticated IA
     /// (`addrDiv == 1`, `key == 0`, `cacheLevel == 0`) pointers targeting kernel code.
+    /// The next vtable begins with two empty words, which end the walk. A name inside
+    /// the table does not: the maps of 26.1 to 26.3 have a wrong one in IOUserClient's.
     static func readVTableSlots(
         at vtableAddress: UInt64,
         in collection: KDKKernelCollection,
         kernel: KDKImage,
-        vtableAddresses: Set<UInt64>,
     ) throws -> [VTableSlot] {
         let codeSegments = kernel.segments.filter {
             $0.name == "__TEXT_EXEC" || $0.name == "__TEXT_BOOT_EXEC"
@@ -148,11 +150,6 @@ enum KDKBaseVTableSymbols {
         var slots: [VTableSlot] = []
         var cursor = vtableAddress &+ 16
         while cursor + 8 <= endAddress {
-            // Stop at the next vtable. Other names do not end this one: the map has
-            // placeholders for addresses inside a vtable.
-            if vtableAddresses.contains(cursor) {
-                break
-            }
             let offset = try Int(collection.offset(of: cursor))
             let raw = try collection.bytes.u64(offset)
             // DYLD_CHAINED_PTR_64_KERNEL_CACHE:
@@ -356,16 +353,12 @@ enum KDKBaseVTableSymbols {
             }
         }
 
-        // Index already-known names and vtables. A name at several addresses is
+        // Index already-known names. A name at several addresses is
         // defined at the lowest one (`synthesizeSymbols`).
         var knownByName: [String: Set<UInt64>] = [:]
-        var vtableAddresses = Set<UInt64>()
         for (address, names) in known {
             for name in names where !name.isEmpty {
                 knownByName[name, default: []].insert(address)
-                if name.hasPrefix("__ZTV") {
-                    vtableAddresses.insert(address)
-                }
             }
         }
 
@@ -396,7 +389,6 @@ enum KDKBaseVTableSymbols {
                 at: vtableAddr,
                 in: collection,
                 kernel: kernel,
-                vtableAddresses: vtableAddresses,
             )
             vtableCache[vtableName] = decoded
             return decoded

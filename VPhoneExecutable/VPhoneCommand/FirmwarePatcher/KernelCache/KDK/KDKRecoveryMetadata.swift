@@ -2,6 +2,20 @@ import Foundation
 import VPhonePatchKit
 
 extension KDKRecovery {
+    /// An entry of `__static_if` has the distance to a NOP, and from there to the
+    /// code that runs instead of what follows the NOP.
+    func startupJumps(of image: KDKImage) throws -> [UInt64: UInt64] {
+        var result: [UInt64: UInt64] = [:]
+        for section in image.sections where section.segmentName == "__BOOTDATA" && section.name == "__static_if" {
+            let bytes = try collection.read(Int(section.size), at: section.address)
+            for off in stride(from: 0, to: bytes.count - 15, by: 16) {
+                let source = section.address &+ UInt64(off) &+ UInt64(bitPattern: Int64(bytes.le(Int32.self, off)))
+                result[source] = source &+ UInt64(bitPattern: Int64(bytes.le(Int32.self, off + 4)))
+            }
+        }
+        return result
+    }
+
     func metadataReferences(_ image: KDKImage) throws -> [KDKReference] {
         var result: [KDKReference] = []
         for section in image.sections {

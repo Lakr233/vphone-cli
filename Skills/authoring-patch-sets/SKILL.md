@@ -261,7 +261,7 @@ A VM carries up to four patch records, each with its own writers:
 
 | File | What it says | Written by |
 | --- | --- | --- |
-| `<vm>/PatchSelection.plist` | what the owner wants: a preset plus the boxes they changed | `fw set-patches`; `vm create` (preset only); `fw patch` (rewrites it with what it ran, `--preset` included) |
+| `<vm>/PatchSelection.plist` | what the owner wants: a preset plus the boxes they changed | `fw set-patches`; `vm create` (the preset, and what `--krw` allows); `fw patch` (rewrites it with what it ran, `--preset` included) |
 | `<vm>/PatchPreset.plist` | the preset, when `--preset` named a file | `vm create`, `fw set-patches`, `fw patch` |
 | `<vm>/PatchPlan.plist` | what the last `fw patch` resolved, and what it missed | `fw patch` |
 | `<vm>/PatchReceipt.plist` | what is live in the guest and what was missed, part by part | each step that puts patched bytes into the guest |

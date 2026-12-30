@@ -244,7 +244,8 @@ public final class FirmwarePipeline {
                 throw PatcherError.patchVerificationFailed(refusal)
             }
             if let family = VPhoneGuestDevice.Family(rawValue: Self.guestFamily(restoreDir: restoreDir)),
-               let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
+               let refusal = FirmwareKernelKRWPatchSet.guestRefusal(enabled: Set(plan.enabled), family: family)
+               ?? FirmwareRestoreImagePatchSet.cloudOSRefusal(
                    plan: plan, family: family, iOSBase: baseVersion, cloudOS: cloudOSVersion, device: guest,
                )
             {
@@ -378,7 +379,7 @@ public final class FirmwarePipeline {
         }
         guard !kernel.patcherFactories.isEmpty else {
             // The preset turns every kernel patcher off: judge any kernel-level
-            // replacement patches (such as VMAppleKRW) against the bytes already in `url`.
+            // replacement patches (such as libvmapplekrw) against the bytes already in `url`.
             try judgePatches(of: [.kernelcache], records: [], plan: plan)
             return false
         }

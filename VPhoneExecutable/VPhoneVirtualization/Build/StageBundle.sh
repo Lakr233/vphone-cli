@@ -181,7 +181,7 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 # its _CodeSignature still matches.
 /bin/cp -R "$guest_products/virtiosound/VPhoneVirtIOSound.driver" "$guest/VPhoneVirtIOSound.driver"
 
-# Opt-in VMAppleKRW kext and guest tools, built from VPhoneGuestComponents/libvmapplekrw.
+# Opt-in libvmapplekrw kext and guest tools, built from VPhoneGuestComponents/libvmapplekrw.
 if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
     /bin/mkdir -p "$resources/libvmapplekrw"
     /bin/rm -rf "$resources/libvmapplekrw/libvmapplekrw.kext"

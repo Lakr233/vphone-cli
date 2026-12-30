@@ -38,6 +38,7 @@ vphone-cli vm create myphone \
 | `--no-template` | テンプレートから複製せず、仮想マシンを単独で作成します。 |
 | `--skip-first-boot` | 最後の起動を省きます。呼び出し側が自分で仮想マシンを起動する場合に使います。 |
 | `--bootstrap roothide` | 初回起動中にパッケージ環境をインストールします。[パッケージ環境](package-environment.md)をご覧ください。 |
+| `--krw` | ゲスト内のプログラムがカーネルメモリを読み書きできるようにします（研究用）。iPhone と iPad のみ対応です。[カーネルの読み書き](#カーネルの読み書き)をご覧ください。 |
 | `--keep-artifacts` | 準備した大きな復元ツリーを残します。ディスク容量が気になる場合は指定しないでください。 |
 
 `--cpu`、`--memory`、`--network`、`--unlock-at-startup` は、新しい仮想マシンに `vm config` の同じ設定を行います。
@@ -51,6 +52,33 @@ vphone-cli vm create myphone \
 ファームウェアの処理には 1 つのモードしかありません。ブートチェーンとゲストのシステムにパッチを適用し、vphoned をインストールし、ユーザ環境は空のままにします。Sileo、apt、TrollStore、SSH サーバ、VNC サーバはインストールしません。適用するパッチはパッチプリセットで選びます。`vphone-cli fw set-patches` に `--block` または `--allow` を付けると、個々のパッチをオフまたはオンにできます。
 
 パッチを適用する前に、作成処理はファームウェアを準備します。一時的な cloudOS の復元から GPU ドライバを取り出し、vphone600 のコンポーネントを含まない cloudOS の場合は kernelcache を作り直します。[ファームウェアの準備](../firmware/firmware-preparation.md)をご覧ください。1 つのリストから複数のマシンを作成するには、[複数マシンの一括作成](../storage/many-machines.md)をご覧ください。
+
+### カーネルの読み書き
+
+`vm create --krw` はセキュリティ研究のためのものです。[libvmapplekrw](https://github.com/owngoal-dev/libvmapplekrw) をゲストのカーネルにリンクし、そのコマンドと libkrw 用のプラグインをインストールします。
+
+```sh
+vmapplekrw info                    # カーネルの位置とスライド
+vmapplekrw kr64 <address>          # 64 ビットを読み出す
+vmapplekrw kw64 <address> <value>  # 64 ビットを書き込む
+```
+
+すでに攻撃者の手に落ちたカーネルを想定したもので、カーネルの保護は一つもオフにしません。保護されたページに書き込むと、実機と同じようにゲストがカーネルパニックを起こします。マップされていないアドレスへのアクセスも同様です。
+
+- `standard`、`experimental`、`minimal` の各プリセットと、`fw catalog` が iPhone または iPad 向けに示すすべての cloudOS で使えます。
+- カーネルは、Apple が使ったものと同じツールでリンクする必要があります。Mac にない場合は、初回に約 1 GB をダウンロードします。
+- `--krw` を付けた仮想マシンが、付けずに作ったテンプレートから複製されることはありません。その逆もありません。
+- ゲスト内のほかのプログラムも使えます。このような仮想マシンに個人的なデータを置かないでください。
+
+既存の仮想マシンに追加するには、仮想マシンを停止してから次を実行します。
+
+```sh
+vphone-cli fw set-patches myphone --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools
+vphone-cli cfw update-kernel myphone
+vphone-cli cfw update-environment myphone
+```
+
+`fw set-patches` は、その仮想マシンの以前の `--allow` と `--block` の指定を置き換えます。残したいものは改めて指定してください。`minimal` プリセットの仮想マシンはこの方法では変更できないため、新しく作成してください。
 
 ## 起動と停止
 

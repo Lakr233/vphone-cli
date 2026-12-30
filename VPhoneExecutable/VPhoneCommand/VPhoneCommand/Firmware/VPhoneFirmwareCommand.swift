@@ -409,33 +409,25 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
             }
         }
         // A research board kernelcache is mixed as the user (`fw kernelcache`,
-        // or here); root only takes the mix from the cache.
-        if geteuid() == 0, !selection.blockedPatches.contains(FirmwareResearchBoardPatchSet.kernelMix),
-           case let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb),
-           // There is nothing to patch without the restore tree: say that first.
-           case _ = try pipeline.findRestoreDirectory(),
-           let input = try pipeline.researchBoardKernelcache()
-        {
-            let wantsVMAppleKRW = selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
-                && !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
-            let extraKexts = wantsVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
-            let state = try KernelCacheMixer(recipes: .locate()).state(for: input, extraKexts: extraKexts)
-            if state != .mixed {
+        // or here), and so is libvmapplekrw linked into any; root only takes the result
+        // from the cache.
+        if geteuid() == 0 {
+            let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb)
+            // There is nothing to patch without the restore tree: say that first.
+            _ = try pipeline.findRestoreDirectory()
+            let extraKexts = try VPhoneFirmwareKernelcacheCommand.extraKexts(preset: resolved, selection: selection)
+            let isReady = if !extraKexts.isEmpty, let native = try pipeline.nativeKernelcache() {
+                try KernelCacheMixer(recipes: .locate()).hasInjected(extraKexts, into: Data(contentsOf: native, options: .mappedIfSafe))
+            } else if !selection.blockedPatches.contains(FirmwareResearchBoardPatchSet.kernelMix),
+                      let input = try pipeline.researchBoardKernelcache()
+            {
+                try KernelCacheMixer(recipes: .locate()).state(for: input, extraKexts: extraKexts) == .mixed
+            } else {
+                true
+            }
+            if !isReady {
                 throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
             }
-        }
-
-        // So is a vphone600 kernelcache with VMAppleKRW linked in.
-        if geteuid() == 0, selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
-           !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
-           case let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb),
-           case _ = try pipeline.findRestoreDirectory(),
-           try pipeline.researchBoardKernelcache() == nil,
-           try KernelCacheMixer(recipes: .locate()).injectionState(
-               for: pipeline.nativeKernelcache(), extraKexts: [KernelCacheMixer.resolveVMAppleKRWKext()],
-           ) == .missing
-        {
-            throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
         }
 
         let pipeline = FirmwarePipeline(
@@ -833,18 +825,27 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         "Link the bundled libvmapplekrw.kext into the kernelcache and stamp its anchor",
         visibility: .hidden,
     ))
-    var vmapplekrw = false
+    var krw = false
+
+    /// What a VM with this selection links besides the kexts of its recipe.
+    static func extraKexts(preset: VPhonePatchPreset?, selection: VPhoneVirtualMachinePatchSelection) throws -> [URL] {
+        let requested = preset.map {
+            FirmwareKernelKRWPatchSet.requested(preset: $0, blocked: selection.blockedPatches, allowed: selection.allowedPatches)
+        }
+        guard requested?.contains(FirmwareKernelKRWPatchSet.kernelKext) == true else { return [] }
+        return try [KernelCacheMixer.resolveVMAppleKRWKext()]
+    }
 
     func run() throws {
         if let kernelcache {
             let url = URL(fileURLWithPath: kernelcache)
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let extraKexts = vmapplekrw ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
+            let extraKexts = krw ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             let recipes = try KernelCacheRecipes.locate()
             let mixer = KernelCacheMixer(recipes: recipes)
-            if vmapplekrw, (try? recipes.nativeKernel(forKernelcache: data)) != nil {
+            if krw, (try? recipes.nativeKernel(forKernelcache: data)) != nil {
                 let output = try mixer.injectKexts(into: data, extraKexts: extraKexts)
-                print("[+] The native kernelcache with VMAppleKRW is ready (\(output.count) bytes).")
+                print("[+] The native kernelcache with libvmapplekrw is ready (\(output.count) bytes).")
                 return
             }
             let input = KernelCacheMixer.Input(
@@ -859,24 +860,19 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         try bundle.requireLocalDisk(for: "building a kernelcache")
         let workspace = try geteuid() == 0 ? FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent) : nil
         defer { try? workspace?.remove() }
-        let machineDir = workspace?.machine ?? bundle.url
-        let selection = VPhonePatchPresetStore.selection(forVM: machineDir)
-        let wantsVMAppleKRW = vmapplekrw || (
-            selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
-                && !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext)
-        )
-        let extraKexts = wantsVMAppleKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
+        let directory = workspace?.machine ?? bundle.url
+        let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb)
+        let selection = VPhonePatchPresetStore.selection(forVM: directory)
+        let extraKexts = try krw
+            ? [KernelCacheMixer.resolveVMAppleKRWKext()]
+            : Self.extraKexts(preset: VPhonePatchPresetStore.preset(named: selection.presetIdentifier, forVM: directory), selection: selection)
         let mixer = try KernelCacheMixer(recipes: .locate())
-        guard let input = try FirmwarePipeline(vmDirectory: machineDir, variant: .jb).researchBoardKernelcache() else {
-            if wantsVMAppleKRW {
-                let shipped = try FirmwarePipeline(vmDirectory: machineDir, variant: .jb).nativeKernelcache()
-                guard try geteuid() != 0 || mixer.injectionState(for: shipped, extraKexts: extraKexts) != .missing else {
-                    throw ValidationError("\(name)'s VMAppleKRW kernelcache is not built, and root does not build it. Run this as yourself: vphone-cli fw kernelcache \(name)")
-                }
-                _ = try mixer.injectKexts(into: shipped, extraKexts: extraKexts)
-                print("[+] The native kernelcache with VMAppleKRW is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
-                return
-            }
+        if !extraKexts.isEmpty, let native = try pipeline.nativeKernelcache() {
+            _ = try mixer.injectKexts(into: Data(contentsOf: native, options: .mappedIfSafe), extraKexts: extraKexts)
+            print("[+] The kernelcache with libvmapplekrw is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
+            return
+        }
+        guard let input = try pipeline.researchBoardKernelcache() else {
             print("[=] \(name)'s cloudOS has vphone600 components; its kernelcache needs no mix.")
             return
         }

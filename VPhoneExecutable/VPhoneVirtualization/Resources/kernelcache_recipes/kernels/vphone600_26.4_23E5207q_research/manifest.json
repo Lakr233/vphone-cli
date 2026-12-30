@@ -1,27 +1,12 @@
 {
   "id": "vphone600_26.4_23E5207q_research",
-  "description": "vphone600 research kernelcache of the 26.4 beta cloudOS (23E5207q), the one its guests boot; OpenKRW is linked into it",
+  "description": "research vphone600 kernelcache of cloudOS 26.4 (23E5207q), which a VM paired with it boots; names of the kernel alone, carried over from vphone600_26.4_23E5207q",
   "kernel": {
     "file": "kernelcache.research.vphone600",
     "sha256": "c853504319f27bfb3283253d8a5f36c3d0166ea7f4b178fca26fe6352b4de951",
     "decompressedSHA256": "86895a2eebeb7fcfb68bcd60f2d7e685687faea07ee31166fb58c872b38e0d92",
     "kdk": "KDK_26.4_23E5207i.kdk"
   },
-  "symbols": "symbols.json.gz",
-  "kernelUUID": "784F88D3-2AF5-3D4A-AB00-365607646E44",
-  "kernelSegments": {
-    "__TEXT": [18446741874803769344, 983040],
-    "__DATA_CONST": [18446741874810683392, 1261568],
-    "__DATA_SPTM": [18446741874844286976, 245760],
-    "__TEXT_EXEC": [18446741874833784832, 8830976],
-    "__TEXT_BOOT_EXEC": [18446741874842648576, 32768],
-    "__KLD": [18446741874842615808, 16384],
-    "__LASTDATA_CONST": [18446741874811944960, 16384],
-    "__LAST": [18446741874842632192, 16384],
-    "__KLDDATA": [18446741874844532736, 16384],
-    "__DATA": [18446741874844549120, 802816],
-    "__BOOTDATA": [18446741874845351936, 557056],
-    "__LINKINFO": [18446741874846531584, 299008],
-    "__LINKEDIT": [18446741874846842880, 258529]
-  }
+  "cloudOSSource": "https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
+  "symbols": "symbols.json.gz"
 }

@@ -1,8 +1,9 @@
 @testable import FirmwarePatcher
 import Foundation
 import Testing
-import VPhonePatchKit
+import VPhoneArchiveKit
 import VPhoneCoreKit
+import VPhonePatchKit
 
 /// The shipped kernelcache recipes, and the steps of the mix that need no
 /// root, kmutil or ipsw.
@@ -164,7 +165,7 @@ struct KernelCacheMixerTests {
         #expect(release.macOS == "15.6.1" && release.layout == .kernelFirst)
         #expect(KernelCollectionToolchain.source(for: "0.0.1", hostVersion: "514.40.8") == nil)
         // Every release links in the layout its macOS version gives.
-        #expect(KernelCollectionToolchain.releases.filter { $0.layout == .kernelFirst }.allSatisfy { $0.macOS.hasPrefix("15.") })
+        #expect(KernelCollectionToolchain.releases.filter { $0.layout == .kernelFirst }.map(\.macOS) == ["15.1", "15.6.1", "26.1", "26.2"])
         #expect(Set(KernelCollectionToolchain.releases.map(\.kernelManagement)).count == KernelCollectionToolchain.releases.count)
         #expect(KernelCollectionBuilder.layout(forMacOS: "15.6.1") == .kernelFirst)
         #expect(KernelCollectionBuilder.layout(forMacOS: "26.4") == .kernelLast)
@@ -289,7 +290,7 @@ struct KernelCacheMixerTests {
             return kext
         }
 
-        let kextA = try makeKext(name: "VMAppleKRW", id: VMAppleKRWAnchorStamper.bundleIdentifier, execBytes: Data("v1".utf8))
+        let kextA = try makeKext(name: "libvmapplekrw", id: VMAppleKRWAnchorStamper.bundleIdentifier, execBytes: Data("v1".utf8))
         let parsedA = try KernelCacheMixer.parseExtraKexts([kextA])
 
         let base = try #require(try Self.recipes.bases().first)
@@ -301,19 +302,52 @@ struct KernelCacheMixerTests {
         #expect(keyA != plainKey)
 
         // Mutating the Mach-O executable invalidates the cache key.
-        try Data("v2".utf8).write(to: kextA.appending(path: "Contents/MacOS/VMAppleKRW"))
+        try Data("v2".utf8).write(to: kextA.appending(path: "Contents/MacOS/libvmapplekrw"))
         let parsedB = try KernelCacheMixer.parseExtraKexts([kextA])
         let keyB = try mixer.cacheKey(base: base, donors: donors, extraKexts: parsedB)
         #expect(keyB != keyA)
 
-        // Native vphone600 recipes are discovered across both donors/ and kernels/.
-        let nativeIDs = Set(try Self.recipes.nativeKernels().map(\.id))
-        #expect(nativeIDs.contains("vphone600_26.1_23B78"))
-        #expect(nativeIDs.contains("vphone600_26.2_23C55"))
-        #expect(nativeIDs.contains("vphone600_26.3_23D129"))
-        #expect(nativeIDs.contains("vphone600_26.4_23E5207q"))
-        // A guest boots the research kernelcache, not the release one the donors are made of.
-        #expect(try Self.recipes.injectableKernels().map(\.id) == ["vphone600_26.4_23E5207q_research"])
+        // Every donor map ships the base-class vtable symbols needed so
+        // KDKBaseVTableSymbols.augmentKnown applies identical virtual-method
+        // corrections to donor KDKs as to the base KDK during extra-kext mixes.
+        let map = root.appending(path: "donor-symbols.json")
+        let allDonorIDs = try Set(Self.recipes.bases().flatMap(\.donors)).sorted()
+        for donorID in allDonorIDs {
+            let donor = try Self.recipes.donor(id: donorID)
+            try VPhoneArchiveWriter.decompress(#require(donor.symbolsURL), to: map)
+            let names = try Set(KDKLinkSymbols.loadKnown(Data(contentsOf: map)).values.joined())
+            try FileManager.default.removeItem(at: map)
+            for vtable in [
+                "__ZTV15OSMetaClassBase", "__ZTV11OSMetaClass", "__ZTV8OSObject",
+                "__ZTV15IORegistryEntry", "__ZTV9IOService", "__ZTV12IOUserClient",
+            ] {
+                #expect(names.contains(vtable), "\(donor.id): \(vtable)")
+            }
+        }
+    }
+
+    @Test("Every vphone600 kernelcache a VM boots has a recipe to link a kext into")
+    func nativeKernels() throws {
+        // A VM boots the research kernelcache; the release one is a donor or
+        // describes the same kernel to the host.
+        let booted = try Self.recipes.injectableKernels()
+        let released = try Self.recipes.nativeKernels().filter { $0.kernel.file == "kernelcache.release.vphone600" }
+        #expect(booted.map(\.id).sorted() == [
+            "vphone600_26.1_23B78_research", "vphone600_26.2_23C55_research",
+            "vphone600_26.3_23D129_research", "vphone600_26.4_23E5207q_research",
+        ])
+        #expect(Set(booted.compactMap(\.cloudOSSource)) == Set(released.compactMap(\.cloudOSSource)))
+        let map = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: map) }
+        for recipe in booted {
+            try VPhoneArchiveWriter.decompress(#require(recipe.symbolsURL), to: map)
+            let names = try Set(KDKLinkSymbols.loadKnown(Data(contentsOf: map)).values.joined())
+            try FileManager.default.removeItem(at: map)
+            // What the kext links against besides virtual functions.
+            for name in ["_copyin", "_copyout", "_IOLog", "__ZTV12IOUserClient", "__ZTV9IOService"] {
+                #expect(names.contains(name), "\(recipe.id): \(name)")
+            }
+        }
     }
 
     @Test("The volume path takes the length of the build root the base records")
@@ -385,6 +419,15 @@ struct KernelCacheMixerTests {
         let kernel = try KernelCacheKDK.makeVolume(kdk: output, identifiers: wanted, output: volume)
         #expect(kernel.path.hasSuffix("Library/Developer/KDKs/KDK_26.6_23G71.kdk/System/Library/Kernels/kernel"))
         #expect(Set(try KernelCacheKDK.bundles(in: volume).keys) == Set(wanted))
+
+        // The research variant of a kext takes the plain name: kmutil finds no other.
+        let plain = output.appending(path: "System/Library/Extensions/Kept.kext/Kept")
+        let variant = output.appending(path: "System/Library/Extensions/Kept.kext/Kept_research")
+        try FileManager.default.moveItem(at: plain, to: variant)
+        let research = root.appending(path: "research")
+        _ = try KernelCacheKDK.makeVolume(kdk: output, identifiers: wanted, output: research)
+        let linked = research.appending(path: "System/Library/Extensions/Kept.kext/Kept")
+        #expect(try Data(contentsOf: linked) == Data(contentsOf: variant))
 
         #expect(throws: PatcherError.self) {
             try KernelCacheKDK.mix(base: base, donor: donor, wanted: wanted + ["com.apple.nowhere"], output: output)

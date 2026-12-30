@@ -102,6 +102,8 @@ struct KDKImageExportTests {
                 var writer = try KDKImageExport(collection: collection, image: image, baseAddress: input.baseAddress,
                                                 symbols: input.symbols.map(\.valueModel), references: input.references,
                                                 addressOnlyBinds: input.addressOnlyBinds)
+                // The reference packs every image.
+                writer.keepsPagePositions = false
                 let actual = try writer.export()
                 let expected = try Data(contentsOf: corpus.appending(path: "out").appending(path: input.output))
                 if actual != expected {

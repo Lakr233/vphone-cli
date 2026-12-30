@@ -3,7 +3,7 @@ import Foundation
 import Testing
 import VPhonePatchKit
 
-@Suite("VMAppleKRW anchor stamper")
+@Suite("libvmapplekrw anchor stamper")
 struct VMAppleKRWAnchorStamperTests {
     static let kcBase: UInt64 = 0xFFFF_FE00_0700_0000
     static let kernelOffset: UInt64 = 0x1000
@@ -19,7 +19,7 @@ struct VMAppleKRWAnchorStamperTests {
     /// `com.apple.kernel` (with `LC_UUID`) and `dev.owngoal.libvmapplekrw` (with `__TEXT,__const`).
     static func syntheticCollection(
         constContents: [UInt8],
-        includeVMAppleKRW: Bool = true,
+        includeKRW: Bool = true,
         includeConstSection: Bool = true,
         includeKernelUUID: Bool = true,
     ) -> Data {
@@ -105,7 +105,7 @@ struct VMAppleKRWAnchorStamperTests {
             segment("__TEXT", 0, 0x4000),
             filesetEntry(KDKKernelCollection.kernelIdentifier, offset: kernelOffset),
         ]
-        if includeVMAppleKRW {
+        if includeKRW {
             topLoads.append(filesetEntry(VMAppleKRWAnchorStamper.bundleIdentifier, offset: kextOffset))
         }
         let top = header(KDKMachO.mhFileset, topLoads)
@@ -120,7 +120,7 @@ struct VMAppleKRWAnchorStamperTests {
         let kernelImage = header(0x2, kernelLoads)
         bytes.replaceSubrange(Int(kernelOffset) ..< Int(kernelOffset) + kernelImage.count, with: kernelImage)
 
-        if includeVMAppleKRW {
+        if includeKRW {
             let sections = includeConstSection ? [section("__TEXT", "__const", constOffset, constSize)] : []
             let kextImage = header(0xB, [segment("__TEXT", kextOffset, 0x1000, sections)])
             bytes.replaceSubrange(Int(kextOffset) ..< Int(kextOffset) + kextImage.count, with: kextImage)
@@ -219,10 +219,10 @@ struct VMAppleKRWAnchorStamperTests {
             _ = try VMAppleKRWAnchorStamper.stamp(in: Self.syntheticCollection(constContents: truncatedSection))
         }
 
-        // Missing VMAppleKRW fileset entry
+        // Missing libvmapplekrw fileset entry
         let validAnchor = Self.blankAnchor()
         #expect(throws: PatcherError.self) {
-            _ = try VMAppleKRWAnchorStamper.stamp(in: Self.syntheticCollection(constContents: validAnchor, includeVMAppleKRW: false))
+            _ = try VMAppleKRWAnchorStamper.stamp(in: Self.syntheticCollection(constContents: validAnchor, includeKRW: false))
         }
 
         // Missing __TEXT,__const section

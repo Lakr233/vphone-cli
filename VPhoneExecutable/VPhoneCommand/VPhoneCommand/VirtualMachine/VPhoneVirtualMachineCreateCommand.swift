@@ -39,6 +39,15 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         --cpu, --memory, --network, --unlock-at-startup and --hardware-bluetooth are set on the new \
         VM, whichever way it is made.
 
+        --krw gives an iOS or iPadOS guest libvmapplekrw, for research on what follows a compromise of \
+        the kernel: a kernel extension and /usr/bin/vmapplekrw, with info (where the kernel is), kr64 \
+        and kw64 (one load or store in the kernel). It turns off no protection: a write to a page \
+        the kernel may not write panics as on a phone. The kernelcache is linked again for it, which \
+        downloads about 1 GB once unless this Mac has the right kmutil. It works with every preset \
+        that carries com.vphone.patchset.krw, among them standard and minimal, and is part of the \
+        template key. It is short for allowing kernel-exp-vmapplekrw_kext and system-vmapplekrw-exp-tools; \
+        fw set-patches does that on a VM that exists.
+
         --remote-disk <nbd-url> --from-manifest <config.plist> makes a VM whose disk is an NBD \
         export. <library>/<name>/ must already exist and hold only MachineState/, which may be a \
         mounted volume, with the nvram.bin, SEPStorage and hv-fw/ of the template the export was \
@@ -82,6 +91,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         help: "Patch preset name, or path to a preset plist, for the new VM. Defaults to standard; run `fw patches` to see what each one applies.",
     )
     var preset: String?
+    @Flag(help: "Link libvmapplekrw into the kernel and install its tools: kernel reads and writes for research (iOS and iPadOS)")
+    var krw = false
     @Option(name: .long, help: "CPU cores (default 8)") var cpu: UInt?
     @Option(name: .long, help: "Memory (MB, default 8192)") var memory: UInt64?
     @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | tunnel | none")
@@ -215,6 +226,11 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
                 throw ValidationError("The \(preset ?? defaultPreset) preset builds a VM without a template; the slimming switches do not apply.")
             }
         }
+        if krw, let family = selectedGuest?.family,
+           let refusal = FirmwareKernelKRWPatchSet.guestRefusal(enabled: Set(allowedPatches), family: family)
+        {
+            throw ValidationError(refusal)
+        }
         _ = try slimming.resolve()
         if template != nil {
             let firmware = [
@@ -232,6 +248,11 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         }
     }
 
+    /// What `--krw` turns on, as `fw set-patches --allow` would.
+    private var allowedPatches: [String] {
+        krw ? FirmwareKernelKRWPatchSet.patches : []
+    }
+
     /// The checks run makes before any work, which validate leaves to it.
     func checkOptions() throws -> (
         patchPreset: (preset: VPhonePatchPreset, file: VPhonePatchPreset?),
@@ -244,8 +265,18 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         if let template {
             _ = try VPhoneMachineTemplates.template(template, in: lib.library)
         }
+        let patchPreset = try resolvedPreset()
+        // A preset file may leave the patch set out, and then nothing is linked.
+        if let refusal = FirmwareKernelKRWPatchSet.presetRefusal(
+            allowedPatches: allowedPatches,
+            preset: patchPreset.preset,
+            hasTemplate: template != nil,
+            hasExplicitPreset: preset != nil,
+        ) {
+            throw ValidationError(refusal)
+        }
         return try (
-            resolvedPreset(),
+            patchPreset,
             network.map(VPhoneVirtualMachineConfigCommand.parseMode),
             unlockAtStartup.map { try VPhoneVirtualMachineConfigCommand.parseSwitch($0, option: "--unlock-at-startup") },
         )
@@ -324,6 +355,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             otaKey: otaKey,
             patchPreset: patchPreset.preset.identifier,
             patchPresetFile: patchPreset.file,
+            allowedPatches: allowedPatches,
             cpuCount: cpu ?? 8,
             memoryMB: memory ?? 8192,
             diskSizeGB: diskSize ?? 64,
@@ -402,6 +434,7 @@ extension VPhoneVirtualMachineCreateCommand {
             ("--ota-key", otaKey != nil),
             ("--disk-size", diskSize != nil),
             ("--preset", preset != nil),
+            ("--krw", krw),
             ("--bootstrap", bootstrap != nil),
             ("--keep-artifacts", keepArtifacts),
             ("the slimming switches", !slimming.request.isEmpty),

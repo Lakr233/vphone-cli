@@ -133,7 +133,19 @@ final class KDKRecovery {
     var allCodeStarts: [UInt64] = []
     var allFunctions: [KDKFunction] = []
     var allFunctionStarts: [UInt64] = []
-    var foreignReturns: [UInt64: Bool] = [:]
+    private(set) lazy var returns = KDKReturns(
+        word: { [unowned self] address in
+            let index = allCodeStarts.upperBound(address) - 1
+            return index >= 0 ? allCode[index].word(address) : nil
+        },
+        function: { [unowned self] address in
+            let index = allFunctionStarts.upperBound(address) - 1
+            return index >= 0 && allFunctions[index].contains(address) ? allFunctions[index] : nil
+        },
+        startupJumps: startupJumps,
+    )
+    /// The NOPs that the kernel may turn into jumps while it starts, and where to.
+    var startupJumps: [UInt64: UInt64] = [:]
     let disassembler = ARM64Disassembler()
 
     init(_ collection: KDKKernelCollection) throws {
@@ -147,6 +159,7 @@ final class KDKRecovery {
             branchTargets.formUnion(funcs.map(\.start))
             branchTargets.formUnion(image.symbols.filter { !$0.isUndefined && $0.value != 0 }.map(\.value))
             code[entry.identifier] = try image.codeSections.map { try .init(section: $0, bytes: collection.read(Int($0.size), at: $0.address)) }
+            try startupJumps.merge(startupJumps(of: image)) { first, _ in first }
         }
         allCode = code.values.flatMap(\.self).sorted { $0.section.address < $1.section.address }
         allCodeStarts = allCode.map(\.section.address)

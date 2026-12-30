@@ -35,6 +35,19 @@ struct KDKSegmentMapping {
     var fileEnd: UInt64
     var start: UInt64
     var end: UInt64
+    /// How far the contents moved back from the start, to keep their place in a page.
+    var shift: UInt64 = 0
+
+    /// Where the first section begins, behind the header if the segment has one.
+    var contents: UInt64 {
+        guard original.name == "__TEXT" else { return 0 }
+        return original.sections.filter { $0.size > 0 }.map { $0.address - original.address }.min() ?? 0
+    }
+
+    /// Where a byte of the original segment is now, from the start. The header stays in front.
+    func place(_ offset: UInt64) -> UInt64 {
+        offset < contents ? offset : offset + shift
+    }
 }
 
 /// One export owns all mutable state; the collection and input image are never
@@ -59,6 +72,16 @@ struct KDKImageExport {
         !references.isEmpty
     }
 
+    /// Whether each address stays at its place in a page, so that the low twelve bits
+    /// in the instructions are right without being found.
+    ///
+    /// Obfuscated code, FairPlay's above all, loads a page in one function and uses it
+    /// in another, which it reaches through a table of signed pointers. The recovery
+    /// does not follow those jumps, and a page without a use shows that it missed some.
+    /// This costs up to a page for each segment. The kernel's own segments begin with a
+    /// page and the linker takes no other alignment for them.
+    var keepsPagePositions: Bool
+
     var segments: [KDKMachO.Segment] {
         commands.compactMap(\.segment)
     }
@@ -81,6 +104,9 @@ struct KDKImageExport {
         self.baseAddress = baseAddress
         self.symbols = symbols
         self.references = references
+        let used = Set(references.filter { $0.kind == 6 }.map(\.extra))
+        keepsPagePositions = image.identifier != KDKKernelCollection.kernelIdentifier
+            && references.contains { $0.kind == 5 && !used.contains($0.source) }
         header = image.header
     }
 
@@ -97,9 +123,14 @@ struct KDKImageExport {
         writeCommands(to: &data)
         let loadsEnd = data.count
         for mapping in mappings where mapping.original.fileSize > 0 {
-            data.padTo(Int(mapping.fileStart))
+            data.padTo(Int(mapping.fileStart + mapping.place(0)))
             let content = try collection.read(Int(min(mapping.original.fileSize, mapping.fileEnd - mapping.fileStart)), at: mapping.original.address)
-            if mapping.original.name == "__TEXT" {
+            if mapping.shift > 0, mapping.contents > 0 {
+                let first = Int(mapping.contents)
+                guard loadsEnd <= first + Int(mapping.shift), first <= content.count else { throw invalid("load commands exceed __TEXT") }
+                data.padTo(Int(mapping.fileStart + mapping.place(mapping.contents)))
+                data += content[first...]
+            } else if mapping.original.name == "__TEXT" {
                 guard loadsEnd <= content.count else { throw invalid("load commands exceed __TEXT") }
                 data += content[loadsEnd...]
             } else {
@@ -138,7 +169,7 @@ struct KDKImageExport {
                 let start = file ? m.original.fileOffset : m.original.address
                 let size = file ? m.original.fileSize : m.original.memorySize
                 if value >= start, value - start < size || (allowEnd && value - start == size) {
-                    return (file ? m.fileStart : m.start) + (value - start)
+                    return (file ? m.fileStart : m.start) + m.place(value - start)
                 }
             }
         }
@@ -184,11 +215,12 @@ struct KDKImageExport {
         var file: UInt64 = 0
         var address = baseAddress
         for seg in source.segments {
-            let size = Self.aligned(seg.fileSize)
-            let memory = Self.aligned(seg.memorySize)
+            let shift = keepsPagePositions && seg.name != "__LINKEDIT" ? seg.address & 0xFFF : 0
+            let size = seg.fileSize == 0 ? 0 : Self.aligned(seg.fileSize + shift)
+            let memory = Self.aligned(seg.memorySize + shift)
             mappings.append(.init(original: seg, fileStart: file, fileEnd: file + size,
                                   start: packed ? address : seg.address,
-                                  end: (packed ? address : seg.address) + memory))
+                                  end: (packed ? address : seg.address) + memory, shift: shift))
             file += size
             address += memory
         }
@@ -202,8 +234,9 @@ struct KDKImageExport {
             let size = got.size / 8 * 16
             segment.sections[stub].size = size
             sourceCommands[index].segment = segment
-            mappings[map].fileEnd = mappings[map].fileStart + Self.aligned(segment.fileSize + size)
-            mappings[map].end = mappings[map].start + Self.aligned(max(segment.memorySize, segment.fileSize + size))
+            let moved = mappings[map].shift
+            mappings[map].fileEnd = mappings[map].fileStart + Self.aligned(segment.fileSize + size + moved)
+            mappings[map].end = mappings[map].start + Self.aligned(max(segment.memorySize, segment.fileSize + size) + moved)
             var last: UInt64 = 0
             for i in mappings.indices {
                 if mappings[i].fileStart < last {
@@ -227,14 +260,18 @@ struct KDKImageExport {
                     if s.offset != 0 {
                         let off = UInt64(s.offset)
                         s.offset = try UInt32(off >= m.original.fileOffset && off - m.original.fileOffset <= m.original.fileSize
-                            ? m.fileStart + (off - m.original.fileOffset) : remap(off, file: true))
+                            ? m.fileStart + m.place(off - m.original.fileOffset) : remap(off, file: true))
                     }
                     s.address = try s.address >= m.original.address && s.address - m.original.address <= m.original.memorySize
-                        ? m.start + (s.address - m.original.address) : remap(s.address)
+                        ? m.start + m.place(s.address - m.original.address) : remap(s.address)
                     if s.offset == 0, s.size != 0, !s.isZerofill {
                         s.offset = UInt32(seg.fileOffset + (s.address - seg.address))
                     }
                     seg.sections[i] = s
+                }
+                if keepsPagePositions, !seg.sections.isEmpty {
+                    // The linker packs segments as closely as their strictest section allows.
+                    seg.sections[0].align = max(seg.sections[0].align, 12)
                 }
                 load.segment = seg
             } else {

@@ -196,12 +196,40 @@ inputs, so writer parity does not depend on re-running symbol synthesis.
 
 `KDKRecovery` decodes collection pointer chains, LC_FUNCTION_STARTS, ADRP and
 cross-section branches, unwind image offsets, static-if/copyio deltas and EH
-frame references. OFF12 recovery follows register copies, conditional paths,
-jump tables and outlined helpers. Leaf callees that clobber a tracked register
-end the path; outlined ADRPs can hand their value back to callers. Foreign
-noreturn analysis prevents a call to a terminating function from inventing
-consumers in the next block. The pinned reference's query order and failed
-jump-table-reader behavior are preserved for reproducibility.
+frame references.
+
+An instruction with a page offset (OFF12) counts as a use of an ADRP only if
+every path to it has loaded that page (`KDKRecoveryFlow`). The reference follows
+single paths from each ADRP instead, so it also reported instructions that another
+path reaches with an address of its own, such as `str x8, [x19, #0x110]` of a
+structure the caller passed: relinked, that store went to another field. The paths
+follow register copies, conditional branches, jump tables and outlined helpers,
+which can hand a page back to their callers, and:
+
+- a call that does not come back ends its path (`KDKReturns`, across images);
+- a callee's writes end what is known of a register, except those it saves and
+  restores;
+- a NOP of the kernel's `__BOOTDATA,__static_if` is also a jump to the target the
+  table gives, because the kernel patches it into one while it starts.
+
+Kernel references of kind 6 (OFF12) that changed with this. Those of vphone600 26.1,
+vresearch101 26.4 and 27.2 were checked in the disassembly:
+
+|Kernelcache|Found in addition|No longer reported|
+|---|---|---|
+|vphone600 26.1, 26.2, 26.3|1|1|
+|vphone600 26.4 beta|7|1|
+|vresearch101 26.4, 26.5, 26.6, 26.7|5|1|
+|vresearch101 27.2|6|3|
+
+A kext whose ADRP has no use that could be found (`KDKImageExport.keepsPagePositions`)
+computes an address from the page in a way recovery does not follow, for example
+as the base of a jump table. Its sections keep their positions within a page, so
+that the offset in the code stays right: FairPlayIOKit in the vphone600 kernelcaches
+and IORDMAFamily in 27.2. The kernel is left out: it is not moved within its pages.
+
+This makes the output of plain mixes differ from `native-kdk-1` in these places, and
+`native-kdk-2` rebuilds the cached ones.
 
 `KDKLinkSymbols` applies transitive dependency visibility to kernel KPI names,
 keeps duplicate known KEXT names local, reserves vtable/metaclass and alias

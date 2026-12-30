@@ -151,6 +151,9 @@ enum VPhoneFirmwarePreparer {
         if let ota, device.family == .homePod, !plan.isEnabled(FirmwareGuestSystemPatchSet.homePodOTAUserland) {
             throw ValidationError("The '\(selection.presetIdentifier)' preset does not install a HomePod Software \(ota.version) userland from an OTA. Use the release's own IPSW without --ota-source, or a preset whose \(FirmwareGuestSystemPatchSet.homePodOTAUserland) patch covers it.")
         }
+        if let refusal = FirmwareKernelKRWPatchSet.guestRefusal(enabled: Set(plan.enabled), family: device.family) {
+            throw ValidationError(refusal)
+        }
         if let refusal = FirmwareRestoreImagePatchSet.hostRefusal(
             plan: plan,
             device: device,
@@ -204,14 +207,18 @@ enum VPhoneFirmwarePreparer {
             verbose: true,
         )
         // A cloudOS without vphone600 components restores the research board's,
-        // whose kernelcache `fw patch` rebuilds from a recipe.
+        // whose kernelcache `fw patch` rebuilds from a recipe. libvmapplekrw is linked
+        // into either.
+        let extraKexts = plan.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
         if FirmwarePipeline.researchBoardStandsIn(restoreDir: phoneTree) {
             let recipe = try KernelCacheMixer.recipe(forRestoreTree: phoneTree)
             print("[+] No vphone600 components in this cloudOS: the research board stands in, kernelcache recipe \(recipe.id)")
             // `vm create` would otherwise stop only at `fw patch`, after the GPU restore.
             if checksKernelcacheMix {
-                try KernelCacheMixer.checkMixable(restoreTree: phoneTree)
+                try KernelCacheMixer.checkMixable(restoreTree: phoneTree, extraKexts: extraKexts)
             }
+        } else if checksKernelcacheMix, !extraKexts.isEmpty {
+            try KernelCacheMixer.checkInjectable(restoreTree: phoneTree, extraKexts: extraKexts)
         }
         let userland = staging.appendingPathComponent(VPhoneOTAArchive.userlandDirectoryName, isDirectory: true)
         if let ota {

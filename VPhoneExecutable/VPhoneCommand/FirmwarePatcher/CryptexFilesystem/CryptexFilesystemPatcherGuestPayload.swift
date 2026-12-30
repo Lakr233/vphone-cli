@@ -157,7 +157,7 @@ extension CryptexFilesystemPatcher {
         try confined.replaceFile("usr/bin/vphoned", fromFileAt: vphonedBin, mode: 0o755, owner: (0, 0))
     }
 
-    /// Install VMAppleKRW's userspace CLI and libkrw provider library into the
+    /// Install libvmapplekrw's userspace CLI and libkrw provider library into the
     /// merged rootfs before `createTrustcache` scans it, so both cdhashes land
     /// in the StaticTrustCache on `minimal` guests.
     func addVMAppleKRWTools(targetMount: String) throws {

@@ -7,7 +7,7 @@ import VPhonePatchKit
 
 enum KDKExtraction {
     /// Included in extraction and mix cache keys. Bump when output changes.
-    static let revision = "native-kdk-1"
+    static let revision = "native-kdk-2"
 
     static func extract(_ payload: Data, to parent: URL, known: [UInt64: [String]] = [:],
                         progress: (String) -> Void = { _ in }) throws -> URL

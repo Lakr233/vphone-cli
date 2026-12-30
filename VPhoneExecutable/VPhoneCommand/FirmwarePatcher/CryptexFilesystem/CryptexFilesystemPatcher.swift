@@ -344,7 +344,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher, PatchOutcomeReport
                 try patchDebugserver(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareKernelKRWPatchSet.guestTools) {
-                print("- Adding VMAppleKRW guest tools…")
+                print("- Adding libvmapplekrw guest tools…")
                 try addVMAppleKRWTools(targetMount: targetMount)
             }
             if gate.isEnabled(FirmwareRestoreImagePatchSet.launchdJetsam) {
