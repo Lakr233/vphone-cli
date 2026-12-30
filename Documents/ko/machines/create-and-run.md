@@ -62,6 +62,8 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 `vm launch`는 vphoned를 기다리지 않습니다. 가상 머신 창과 메뉴에서 홈 버튼과 전원 버튼, 앱 설치, 파일 탐색을 사용할 수 있습니다. `vm launch --headless`는 가상 머신 창과 메뉴 막대 없이 부팅합니다.
 
+`vm launch --enable-feature phyrw`(및 `boot --enable-feature phyrw`)는 이번 실행에 한해 옵트인 `HVC #0` 물리 메모리 인터페이스(`libvmapplephyrw`)를 켭니다. 게스트는 페이지 테이블, PPL, SPTM, KTRR을 우회해 물리 RAM과 연결된 MMIO 레지스터를 읽고 쓸 수 있으며 커널 배치 메타데이터를 조회할 수 있습니다. 기본값은 꺼짐이며 `config.plist`나 패치 매니페스트에 저장되지 않고 `--dfu`와 함께 사용할 수 없습니다. 게스트 도구는 필요할 때 `make -C VPhoneGuestComponents libvmapplephyrw`로 빌드할 수 있습니다.
+
 iPhone, iPad, Apple Watch 게스트를 기기 본체와 함께 보려면 **기기 > 디스플레이 > 기기 프레임 표시**를 선택하세요. 실제 기기처럼 본체의 둥근 모서리가 화면의 네 귀퉁이를 잘라 냅니다. 구형 iPhone의 무음 스위치를 제외한 본체의 버튼을 사용할 수 있으며, 실제 버튼을 누르고 있는 만큼 마우스로 누르고 있으면 됩니다. 본체를 드래그하면 창이 이동합니다.
 
 게스트에 입력하려면 가상 머신 창을 클릭하고 Mac의 키보드를 사용하세요. 첫 키를 누르면 키보드를 연결한 iPhone처럼 게스트가 화면 키보드를 숨깁니다. **기기 > 입력 > 소프트웨어 키보드 전환**을 선택하면 다시 나타납니다. Mac의 키보드를 게스트에서 쓰지 않으려면 **기기 > 입력 > 하드웨어 키보드 사용**을 끄고 가상 머신을 다시 시작하세요.

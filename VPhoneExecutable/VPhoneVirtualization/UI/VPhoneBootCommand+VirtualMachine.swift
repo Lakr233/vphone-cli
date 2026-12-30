@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import VPhoneCoreKit
 
@@ -19,6 +20,10 @@ extension VPhoneBootCommand {
         if let snapDir = snapshotLoad, !snapDir.isEmpty {
             let bundle = VPhoneBundle(url: vmDir, manifest: manifest)
             try VPhoneBundleActivity.requireStopped(bundle)
+        }
+        let enabledFeatures = try parsedEnabledFeatures()
+        if dfu, !enabledFeatures.isEmpty {
+            throw ValidationError("`--enable-feature` is unavailable with `--dfu`.")
         }
         let isVisionOSGuest = manifest.guestDevice.family == .vision
         let restoredVisionOSVersion = isVisionOSGuest
@@ -42,6 +47,7 @@ extension VPhoneBootCommand {
             isDFU: dfu,
             headless: noGraphics,
             snapshotLoadDir: snapshotLoad,
+            enabledFeatures: enabledFeatures,
             guestFamily: manifest.guestDevice.family,
             guestDevice: manifest.guestDevice,
             isPadGuest: manifest.guestDevice.isPad,

@@ -83,6 +83,12 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var snapshotLoad: String?
 
+    @Option(
+        name: .customLong("enable-feature"),
+        help: "Enable an opt-in VM feature for this boot only (comma-separated or repeated; available: phyrw). Unavailable with --dfu.",
+    )
+    public var enableFeature: [String] = []
+
     public init() {}
 
     /// Construct a forwarding command without leaving any ArgumentParser
@@ -98,6 +104,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
         snapshotLoad: String? = nil,
+        enableFeature: [String] = [],
     ) {
         self.config = config
         self.dfu = dfu
@@ -109,6 +116,15 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
         self.snapshotLoad = snapshotLoad
+        self.enableFeature = enableFeature
+    }
+
+    public func parsedEnabledFeatures() throws -> [VPhoneMachineFeature] {
+        do {
+            return try VPhoneMachineFeature.parse(enableFeature)
+        } catch {
+            throw ValidationError("\(error)")
+        }
     }
 
     /// DFU mode is always headless.
@@ -162,6 +178,10 @@ public struct VPhoneBootCommand: ParsableCommand {
 
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        }
+        let features = try parsedEnabledFeatures()
+        if dfu, !features.isEmpty {
+            throw ValidationError("`--enable-feature` is unavailable with `--dfu`.")
         }
         if let apiListen {
             let address = URLComponents(string: "tcp://\(apiListen)")
@@ -237,6 +257,17 @@ public struct VPhoneBootCommand: ParsableCommand {
         }
         if let snapshotLoad {
             args += ["--snapshot-load", snapshotLoad]
+        }
+        if !enableFeature.isEmpty {
+            if let features = try? VPhoneMachineFeature.parse(enableFeature) {
+                for feature in features {
+                    args += ["--enable-feature", feature.rawValue]
+                }
+            } else {
+                for raw in enableFeature {
+                    args += ["--enable-feature", raw]
+                }
+            }
         }
         return args
     }

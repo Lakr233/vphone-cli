@@ -1174,6 +1174,20 @@ $(VMAPPLEKRW_ARTIFACTS): $(VMAPPLEKRW_STAGE)/.built
 	@:
 endif
 
+# iOS CLI, static library and libkrw plugin for `vm launch --enable-feature phyrw`.
+# Intentionally kept out of VPhone.bundle and guest system disks; build on demand.
+ifneq ($(wildcard libvmapplephyrw/Makefile),)
+VMAPPLEPHYRW_BUILD := $(OUT)/libvmapplephyrw-build
+VMAPPLEPHYRW_TEST_BUILD := $(OUT)/libvmapplephyrw-test
+
+.PHONY: libvmapplephyrw test-libvmapplephyrw
+libvmapplephyrw:
+	$(MAKE) -C libvmapplephyrw BUILD_DIR="$(abspath $(VMAPPLEPHYRW_BUILD))" guest
+
+test-libvmapplephyrw:
+	$(MAKE) -C libvmapplephyrw BUILD_DIR="$(abspath $(VMAPPLEPHYRW_TEST_BUILD))" test
+endif
+
 .PHONY: test-ios16-lab-policy
 test-ios16-lab-policy:
 	@mkdir -p $(OUT)

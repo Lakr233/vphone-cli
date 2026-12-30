@@ -62,6 +62,8 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 不带选项的 `vm launch` 不等待 vphoned。虚拟机窗口和菜单提供主屏幕键和电源键、App 安装和文件浏览。`vm launch --headless` 启动时不显示虚拟机窗口和菜单栏。
 
+`vm launch --enable-feature phyrw`（以及 `boot --enable-feature phyrw`）仅为本次启动开启按需启用的 `HVC #0` 物理内存接口（`libvmapplephyrw`）：允许客户机读写全部物理内存与已挂载 MMIO 寄存器并查询内核布局元数据，绕过客户机页表、PPL、SPTM 和 KTRR。该功能默认关闭，绝不写入 `config.plist` 或补丁清单，且不可与 `--dfu` 同用。客户机工具可通过 `make -C VPhoneGuestComponents libvmapplephyrw` 按需构建。
+
 要在屏幕四周显示 iPhone、iPad 或 Apple Watch 的机身，请选择 **设备 > 显示 > 显示设备边框**。机身的圆角会像真机一样裁掉屏幕的四个角。除旧款 iPhone 的静音开关外，机身上的按钮都可以使用：用鼠标按住的时间，就是按住真机按钮的时间。拖动机身可以移动窗口。
 
 要在客户机中输入，请点击虚拟机窗口，然后使用 Mac 的键盘。按下第一个键后，客户机会隐藏屏幕键盘，与连接了键盘的 iPhone 一样；选择 **设备 > 输入 > 切换软件键盘** 可以重新显示。如果不想让客户机使用 Mac 的键盘，请关闭 **设备 > 输入 > 使用硬件键盘**，然后重新启动虚拟机。
