@@ -312,6 +312,10 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     vphone_hv_g_disable_balloon = cfg->disable_balloon;
     vphone_hv_g_disable_keyboard = cfg->disable_keyboard;
     vphone_hv_g_ac_power_only = cfg->ac_power_only;
+    vphone_hv_g_phys_rw = cfg->enable_phys_rw && !cfg->dfu_mode;
+    if (vphone_hv_g_phys_rw) {
+        fprintf(stderr, "[VMM] phyrw: enabled for this launch (guest may read and write all physical memory via HVC #0)\n");
+    }
     vphone_hv_g_external_ram = (uint8_t *)cfg->external_ram_ptr;
     vphone_hv_g_external_ram_size = cfg->external_ram_size;
     if (cfg->external_ram_entry != MACH_PORT_NULL) {

@@ -23,6 +23,11 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var bluetoothTCP: String?
     @Option(help: "Kernel GDB debug stub port on host (omit for system-assigned; valid: 6000...65535)")
     var kernelDebugPort: Int?
+    @Option(
+        name: .customLong("enable-feature"),
+        help: "Enable an opt-in VM feature for this boot only (comma-separated or repeated; available: phyrw). Unavailable with --dfu.",
+    )
+    var enableFeature: [String] = []
     @Option(name: .shortAndLong, help: "Resource base override (default: inferred from the running binary path)")
     var projectRoot: String?
     @Flag(name: .customShort("v"), help: "Increase verbosity: -v tool detail, -vv guest serial, -vvv internal trace")
@@ -49,6 +54,15 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        }
+        let parsedFeatures: [VPhoneMachineFeature]
+        do {
+            parsedFeatures = try VPhoneMachineFeature.parse(enableFeature)
+        } catch {
+            throw ValidationError("\(error)")
+        }
+        if dfu, !parsedFeatures.isEmpty {
+            throw ValidationError("`--enable-feature` is unavailable with `--dfu`.")
         }
         if timeout != nil, !detach {
             throw ValidationError("`--timeout` needs `--detach`.")
@@ -131,6 +145,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             bluetoothSerial: bluetoothSerial,
             bluetoothTCP: bluetoothTCP,
             kernelDebugPort: kernelDebugPort,
+            enableFeature: enableFeature,
         )
         if !dfu {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
@@ -185,6 +200,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let bluetoothSerial { arguments += ["--bluetooth-serial", bluetoothSerial] }
         if let bluetoothTCP { arguments += ["--bluetooth-tcp", bluetoothTCP] }
         if let kernelDebugPort { arguments += ["--kernel-debug-port", String(kernelDebugPort)] }
+        for feature in (try? VPhoneMachineFeature.parse(enableFeature)) ?? [] {
+            arguments += ["--enable-feature", feature.rawValue]
+        }
         if let projectRoot { arguments += ["-p", projectRoot] }
         arguments += Array(repeating: "-v", count: verboseCount)
         if name.hasPrefix("-") { arguments += ["--", name] }

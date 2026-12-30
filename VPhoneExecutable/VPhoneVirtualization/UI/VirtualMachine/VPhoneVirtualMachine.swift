@@ -154,6 +154,7 @@ class VPhoneVirtualMachine: NSObject {
         var isDFU = false
         var headless = false
         var snapshotLoadDir: String? = nil
+        var enabledFeatures: [VPhoneMachineFeature] = []
         var guestFamily: VPhoneGuestDevice.Family = .iPhone
         /// The device the window draws around the guest's screen.
         var guestDevice: VPhoneGuestDevice? = nil
@@ -171,6 +172,10 @@ class VPhoneVirtualMachine: NSObject {
         /// The guest is a foldable whose panel is sized per posture at boot;
         /// its window persists the position for the next start.
         var isFoldableGuest = false
+
+        var enablePhysRW: Bool {
+            !isDFU && enabledFeatures.contains(.phyrw)
+        }
 
         /// Single source of truth for VirtIO memory balloon eligibility: iOS
         /// and iPadOS only (excluded on tvOS, HomePod, HomeView, watchOS, and

@@ -158,7 +158,8 @@ int vphone_snap_normalize_dir(const char *in, char *out, size_t cap) {
 static bool snap_is_allowed_entry(const char *name) {
     static const char *const k_allowed[] = {
         ".", "..", "ap.bin", "pci.bin", "pg.bin", "iosfc.bin",
-        "ram.base", "disk.img", "nvram.base", "sep.bin", "sep_storage.base"
+        "ram.base", "disk.img", "nvram.base", "sep.bin", "sep_storage.base",
+        "kernel_info.bin"
     };
     for (size_t i = 0; i < sizeof(k_allowed) / sizeof(k_allowed[0]); i++) {
         if (strcmp(name, k_allowed[i]) == 0) return true;

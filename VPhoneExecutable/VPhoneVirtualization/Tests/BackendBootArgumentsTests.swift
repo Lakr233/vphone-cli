@@ -64,6 +64,7 @@ enum VPhoneVirtualMachine {
         let kernelDebugPort: Int? = nil
         let headless = false, hasInternalBattery = true
         let snapshotLoadDir: String? = nil
+        var enablePhysRW = false
     }
 }
 
@@ -72,6 +73,7 @@ enum VPhoneVirtualMachine {
 nonisolated(unsafe) private var recorded: String?
 nonisolated(unsafe) private var recordedRefreshRate: UInt32 = 0
 nonisolated(unsafe) private var recordedShaderCachePath: String?
+nonisolated(unsafe) private var recordedEnablePhysRW = false
 
 @_cdecl("vphone_hv_session_create")
 func recordConfiguration(
@@ -80,6 +82,7 @@ func recordConfiguration(
     recorded = configuration.pointee.boot_args.map { String(cString: $0) }
     recordedRefreshRate = configuration.pointee.screen_refresh_hz
     recordedShaderCachePath = configuration.pointee.shader_cache_path.map { String(cString: $0) }
+    recordedEnablePhysRW = configuration.pointee.enable_phys_rw
     return nil
 }
 
@@ -107,19 +110,26 @@ enum BackendBootArgumentsTests {
             "DFU", disk: local, isDFU: true, shaderCachePath: "/tmp/com.apple.paravirtualizedgraphics-1",
             planned: "if_attach_nx=0x3", expected: nil, expectedShaderCachePath: nil,
         )
-        print("backend boot arguments, refresh rate and shader cache: 4 cases passed")
+        check(
+            "phyrw enabled", disk: local, enablePhysRW: true,
+            planned: nil, expected: nil, expectedShaderCachePath: nil, expectedEnablePhysRW: true,
+        )
+        print("backend boot arguments, refresh rate, shader cache and phyrw: 5 cases passed")
     }
 
     static func check(
         _ name: String, disk: VPhoneMachineDisk, isDFU: Bool = false, refreshRate: Int = 60,
-        shaderCachePath: String? = nil, planned: String?, expected: String?, expectedShaderCachePath: String?,
+        shaderCachePath: String? = nil, enablePhysRW: Bool = false,
+        planned: String?, expected: String?, expectedShaderCachePath: String?,
+        expectedEnablePhysRW: Bool = false,
     ) {
         VPhoneHypervisorBootPlanner.arguments = planned
         recorded = "never created"
         recordedRefreshRate = 0
         recordedShaderCachePath = "never created"
+        recordedEnablePhysRW = !expectedEnablePhysRW
         _ = try? VPhoneHypervisorBackend(
-            options: .init(disk: disk, isDFU: isDFU, screenRefreshRate: refreshRate),
+            options: .init(disk: disk, isDFU: isDFU, screenRefreshRate: refreshRate, enablePhysRW: enablePhysRW),
             manifest: .init(), netFD: nil, macAddress: nil, ecid: 1,
             controlSockPath: "", cameraSockPath: "", usbSockPath: "", usbmuxdSockPath: "",
             balloonEnabled: false, balloonFloorBytes: 0, shaderCachePath: shaderCachePath, headless: true,
@@ -136,6 +146,12 @@ enum BackendBootArgumentsTests {
         guard recordedShaderCachePath == expectedShaderCachePath else {
             FileHandle.standardError.write(
                 Data("FAIL \(name): expected shaderCachePath \(expectedShaderCachePath ?? "NULL"), got \(recordedShaderCachePath ?? "NULL")\n".utf8),
+            )
+            exit(1)
+        }
+        guard recordedEnablePhysRW == expectedEnablePhysRW else {
+            FileHandle.standardError.write(
+                Data("FAIL \(name): expected enable_phys_rw \(expectedEnablePhysRW), got \(recordedEnablePhysRW)\n".utf8),
             )
             exit(1)
         }

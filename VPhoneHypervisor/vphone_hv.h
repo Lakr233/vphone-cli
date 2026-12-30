@@ -281,6 +281,7 @@ bool     vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint
 bool     vphone_shadow_copy_x1_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa,
                                     uint32_t fault_word_idx, bool also_sprr_scxtnum0);
 uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uint64_t *out_owner_l1);
+bool     vphone_shadow_invalidate_code_copy_pa(vphone_shadow_t *sh, uint64_t guest_pa);
 void     vphone_shadow_reset_globals(void);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
                                  uint64_t *full_syncs, uint64_t *va_syncs,

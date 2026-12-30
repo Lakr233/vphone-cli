@@ -20,11 +20,10 @@
 //
 // The same slots also correct names the map has at a wrong address. BinDiff gave
 // many small virtual methods (`IORegistryEntry::attachToParent`,
-// `IOService::getResources`, ...) the address of a similar function. A shipped
-// kext is linked again by address and never notices, but an extra kext binds by
-// name, and its vtables would call the wrong functions.
-//
-// Only invoked when `extraKexts` is non-empty, leaving default mixes byte-identical.
+// `IORegistryEntry::setName`, `IOService::getResources`, ...) the address of a
+// similar function. Extra kexts — and donor kexts relinked against a corrected
+// base kernel — bind by name, so both base and donor KDKs run this pass when
+// `extraKexts` is non-empty, leaving default mixes byte-identical.
 
 import Foundation
 import VPhonePatchKit

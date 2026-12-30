@@ -1559,7 +1559,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   10U
+#define VPHONE_AOT_ABI_VER   11U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 
@@ -1583,6 +1583,7 @@ typedef struct {
     uint64_t sptm_ro, sptm_rx, sptm_rw, sptm_le;
     uint64_t txm_rw, txm_le, kc_rw, kc_le;
     vphone_hv_vmm_ctx_t vctx;
+    vphone_hv_kernel_info_t kernel_info;
     uint32_t s3_desc_cnt;
     uint32_t _pad0;
     uint32_t s3_descs[MAX_S3_DESCS];
@@ -2044,6 +2045,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         txm_rw = aot_man.txm_rw; txm_le = aot_man.txm_le; kc_rw = aot_man.kc_rw; kc_le = aot_man.kc_le;
         rd_pa = aot_man.rd_pa; ba_pa = aot_man.ba_pa; sep_stage = aot_man.sep_stage; top_of_k = aot_man.top_of_k;
         *vctx = aot_man.vctx;
+        vphone_hv_g_kernel_info = aot_man.kernel_info;
         vphone_hv_g_s3_desc_cnt = aot_man.s3_desc_cnt;
         memcpy(vphone_hv_g_s3_descs, aot_man.s3_descs, sizeof(vphone_hv_g_s3_descs));
         if (!vphone_hv_g_boot_disk && rd_raw) {
@@ -2138,6 +2140,11 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
             memcpy(tc_buf + 8, tc_raw, tc_sz_raw);
         }
         free(tc_raw); tc_raw = NULL;
+        vphone_hv_phyrw_extract_kernel_info(
+            kc_raw, kc_sz, &km,
+            kc_ro, kc_rx, kc_bx, kc_rs, kc_rw, kc_le,
+            &vphone_hv_g_kernel_info
+        );
         uint8_t *kc_rx_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.rx_off, km.rx_sz);
         uint8_t *kc_ro_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.ro_off, km.ro_sz);
         free(kc_raw); kc_raw = NULL;
@@ -2198,6 +2205,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
             aot_man.sptm_ro = sptm_ro; aot_man.sptm_rx = sptm_rx; aot_man.sptm_rw = sptm_rw; aot_man.sptm_le = sptm_le;
             aot_man.txm_rw = txm_rw; aot_man.txm_le = txm_le; aot_man.kc_rw = kc_rw; aot_man.kc_le = kc_le;
             aot_man.vctx = *vctx;
+            aot_man.kernel_info = vphone_hv_g_kernel_info;
             aot_man.s3_desc_cnt = vphone_hv_g_s3_desc_cnt;
             memcpy(aot_man.s3_descs, vphone_hv_g_s3_descs, sizeof(aot_man.s3_descs));
             const struct { uint64_t gpa; uint64_t len; } muts[VPHONE_AOT_MUT_COUNT] = {

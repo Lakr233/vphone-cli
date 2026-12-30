@@ -117,6 +117,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         }
         print("SEP               : enabled")
         print("  storage         : \(options.sepStorageURL.path)")
+        if options.enablePhysRW {
+            print("Features          : phyrw (guest physical memory read/write enabled for this launch)")
+        }
         print("")
 
         let vm = try VPhoneVirtualMachine(options: options)

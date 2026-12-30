@@ -102,6 +102,9 @@ typedef struct vphone_hv_config {
     uint32_t host_link_mac_address;
     uint32_t host_link_server_address;
     uint8_t  host_link_prefix_length;
+    /* Opt-in per-launch physical memory read/write & kernel info over HVC #0
+     * (VMAPPLEPHYRW_HOST_PHYS_*). Zero-initialized default false; never persisted. */
+    bool     enable_phys_rw;
 } vphone_hv_config_t;
 
 /* Lifecycle */
