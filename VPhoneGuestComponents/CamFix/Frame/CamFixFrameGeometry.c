@@ -49,3 +49,29 @@ int cfx_frame_plan(uint32_t frame_w, uint32_t frame_h, uint32_t preset_w,
   plan->zoom = zoom;
   return 0;
 }
+
+void cfx_resolve_target_size(uint32_t settings_w, uint32_t settings_h,
+                             uint32_t preset_w, uint32_t preset_h,
+                             uint32_t format_w, uint32_t format_h,
+                             int angle, uint32_t *out_w, uint32_t *out_h) {
+  if (!out_w || !out_h) return;
+  if (settings_w > 0 && settings_h > 0) {
+    int a = ((angle % 360) + 360) % 360;
+    int portrait = (a == 90 || a == 270);
+    *out_w = portrait ? settings_h : settings_w;
+    *out_h = portrait ? settings_w : settings_h;
+    return;
+  }
+  if (preset_w > 0 && preset_h > 0) {
+    *out_w = preset_w;
+    *out_h = preset_h;
+    return;
+  }
+  if (format_w > 0 && format_h > 0) {
+    *out_w = format_w;
+    *out_h = format_h;
+    return;
+  }
+  *out_w = 0;
+  *out_h = 0;
+}

@@ -1,24 +1,45 @@
-// AVCaptureSession state guards and getter lies that keep a vcam-bound
-// session live, plus the session start and device input diagnostics.
+// AVCaptureSession state guards, client-driven running/notification/KVO
+// lifecycle, synchronization clock / input port fallbacks, and input
+// diagnostics for vcam-bound sessions.
 
 #import "CamFixPrivate.h"
 
 // MARK: - AVCaptureSession state guards
 //
-// After ~4-5s of no real sample buffer flow on the AVCaptureSession's
-// preview connection, Camera.app's session transitions to
-// "interrupted" / not-running and disables the shutter. We bypass the
-// daemon's preview pipeline (we feed CALayer.contents directly), so
-// no sample buffers ever flow.
+// For virtual-camera sessions, cameracaptured builds no running capture graph.
+// Calling Apple's _setRunning:YES -> _buildAndRunGraph: blocks for 9 s on
+// runLoopCondition and resets _internal->running to NO without posting
+// AVCaptureSessionDidStartRunningNotification or firing KVO on "running".
 //
-// Two guards on AVCaptureSession for our vcam-bound sessions:
-//   1. -[AVCaptureSession _setRunning:NO]   → swallow (stay running)
-//   2. -[AVCaptureSession _setInterrupted:YES withReason:interruptor:] → swallow
+// Track explicit client start/stop transitions per session so:
+//   1. Before -startRunning, -isRunning returns NO (pure read-only getter,
+//      safe during -dealloc and matching real AVFoundation).
+//   2. On -startRunning (or -_setRunning:YES), the session enters vcam-running
+//      mode, short-circuiting Apple's 9 s graph wait while preserving
+//      beginConfiguration/commitConfiguration validation, firing KVO on
+//      "running", posting AVCaptureInputPortFormatDescriptionDidChangeNotification
+//      and AVCaptureSessionDidStartRunningNotification, and arming delivery.
+//   3. Daemon-initiated _setRunning:NO and _setInterrupted:YES are suppressed
+//      until the client explicitly calls -stopRunning.
+//   4. On -stopRunning, the session leaves vcam-running mode, stops delivery
+//      and previewing, posts AVCaptureSessionDidStopRunningNotification, and
+//      fires KVO on "running".
 
 static IMP cfx_orig_setRunning = NULL;
 static IMP cfx_orig_setInterrupted = NULL;
 static IMP cfx_orig_startRunning = NULL;
 static IMP cfx_orig_stopRunning = NULL;
+static IMP cfx_orig_addInput = NULL;
+static IMP cfx_orig_addInputNoConn = NULL;
+static IMP cfx_orig_isRunning = NULL;
+static IMP cfx_orig_isInterrupted = NULL;
+static IMP cfx_orig_syncClock = NULL;
+static IMP cfx_orig_masterClock = NULL;
+static IMP cfx_orig_port_formatDesc = NULL;
+static IMP cfx_orig_port_clock = NULL;
+
+static const char kCFXClientStartedKey = 0;
+static const char kCFXSessionRunningKey = 0;
 static const char kCFXClientStoppedKey = 0;
 
 BOOL cfx_session_is_client_stopped(AVCaptureSession *session) {
@@ -26,20 +47,33 @@ BOOL cfx_session_is_client_stopped(AVCaptureSession *session) {
   return [objc_getAssociatedObject(session, &kCFXClientStoppedKey) boolValue];
 }
 
+BOOL cfx_session_is_vcam_running(AVCaptureSession *session) {
+  if (!session) return NO;
+  return [objc_getAssociatedObject(session, &kCFXSessionRunningKey) boolValue] &&
+         cfx_session_is_for_vcam(session);
+}
+
 BOOL cfx_has_session_running_hook(void) {
   return cfx_orig_setRunning != NULL;
+}
+
+static BOOL cfx_session_is_being_configured(id session) {
+  SEL cfgSel = NSSelectorFromString(@"isBeingConfigured");
+  if (![session respondsToSelector:cfgSel]) return NO;
+  return ((BOOL (*)(id, SEL))objc_msgSend)(session, cfgSel);
 }
 
 // Diagnoses why a vcam session never reaches the daemon's graph builder:
 // logs what the client thinks its session looks like at start time.
 static void cfx_log_session_start(AVCaptureSession *session) {
   @try {
+    Class devInputCls = NSClassFromString(@"AVCaptureDeviceInput");
     NSMutableArray *lines = [NSMutableArray array];
     [lines addObject:[NSString stringWithFormat:@"inputs=%lu",
                       (unsigned long)session.inputs.count]];
     for (AVCaptureInput *inp in session.inputs) {
       NSString *uid = nil;
-      if ([inp isKindOfClass:[AVCaptureDeviceInput class]]) {
+      if (devInputCls && [inp isKindOfClass:devInputCls]) {
         uid = ((AVCaptureDeviceInput *)inp).device.uniqueID;
       }
       [lines addObject:[NSString stringWithFormat:@"input %@ cls=%@ ports=%lu",
@@ -71,15 +105,63 @@ static void cfx_log_session_start(AVCaptureSession *session) {
   }
 }
 
+static void cfx_post_vcam_port_format_notifications(AVCaptureSession *session) {
+  Class devInputCls = NSClassFromString(@"AVCaptureDeviceInput");
+  if (!devInputCls) return;
+  @try {
+    for (AVCaptureInput *inp in session.inputs) {
+      if (![inp isKindOfClass:devInputCls]) continue;
+      AVCaptureDevice *dev = ((AVCaptureDeviceInput *)inp).device;
+      if (cfx_vcam_index_for_uid(dev.uniqueID) < 0) continue;
+      for (AVCaptureInputPort *port in inp.ports) {
+        if (![port.mediaType isEqualToString:AVMediaTypeVideo]) continue;
+        if (port.formatDescription != NULL) {
+          [[NSNotificationCenter defaultCenter]
+              postNotificationName:AVCaptureInputPortFormatDescriptionDidChangeNotification
+                            object:port];
+        }
+      }
+    }
+  } @catch (NSException *e) {}
+}
+
+static void cfx_activate_vcam_session(id self, BOOL callOrigStartRunning, SEL startSel) {
+  BOOL wasRunning = [objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue];
+  objc_setAssociatedObject(self, &kCFXClientStoppedKey, nil, OBJC_ASSOCIATION_RETAIN);
+  objc_setAssociatedObject(self, &kCFXClientStartedKey, @YES, OBJC_ASSOCIATION_RETAIN);
+  if (wasRunning) {
+    if (callOrigStartRunning && cfx_orig_startRunning) {
+      ((void (*)(id, SEL))cfx_orig_startRunning)(self, startSel);
+    }
+    return;
+  }
+
+  [self willChangeValueForKey:@"running"];
+  objc_setAssociatedObject(self, &kCFXSessionRunningKey, @YES, OBJC_ASSOCIATION_RETAIN);
+  // With isRunning now returning YES, Apple's -[AVCaptureSession startRunning]
+  // acquires its lock, validates !isBeingConfigured, sees [self isRunning] == YES,
+  // and returns immediately without entering the 9 s _buildAndRunGraph: wait.
+  if (callOrigStartRunning && cfx_orig_startRunning) {
+    ((void (*)(id, SEL))cfx_orig_startRunning)(self, startSel);
+  }
+  cfx_log_session_start(self);
+  cfx_track_vcam_session(self);
+  cfx_preview_start_timer();
+  cfx_start_scan_timer();
+  cfx_post_vcam_port_format_notifications(self);
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:AVCaptureSessionDidStartRunningNotification
+                    object:self];
+  cfxlog(@"posted session start for %p", self);
+  [self didChangeValueForKey:@"running"];
+}
+
 static void cfx_session_setRunning_hook(id self, SEL _cmd, BOOL running) {
   if (running && cfx_session_is_for_vcam(self)) {
-    objc_setAssociatedObject(self, &kCFXClientStoppedKey, nil, OBJC_ASSOCIATION_RETAIN);
-    cfx_log_session_start(self);
-    cfx_track_vcam_session(self);
-    // Only a process with a running vcam session can have a preview layer
-    // to find.
-    cfx_preview_start_timer();
-    cfx_start_scan_timer();
+    if (![objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue]) {
+      cfx_activate_vcam_session(self, NO, NULL);
+    }
+    return;
   }
   if (!running && cfx_session_is_for_vcam(self) && !cfx_session_is_client_stopped(self)) {
     cfxlog(@"[session _setRunning:NO] suppressed for vcam session %p", self);
@@ -90,19 +172,76 @@ static void cfx_session_setRunning_hook(id self, SEL _cmd, BOOL running) {
 }
 
 static void cfx_session_startRunning_hook(id self, SEL _cmd) {
+  if (cfx_session_is_being_configured(self)) {
+    typedef void (*OrigFn)(id, SEL);
+    ((OrigFn)cfx_orig_startRunning)(self, _cmd);
+    return;
+  }
+  if (cfx_session_is_for_vcam(self)) {
+    cfx_activate_vcam_session(self, YES, _cmd);
+    return;
+  }
   objc_setAssociatedObject(self, &kCFXClientStoppedKey, nil, OBJC_ASSOCIATION_RETAIN);
+  objc_setAssociatedObject(self, &kCFXClientStartedKey, @YES, OBJC_ASSOCIATION_RETAIN);
   typedef void (*OrigFn)(id, SEL);
   ((OrigFn)cfx_orig_startRunning)(self, _cmd);
-  if (cfx_session_is_for_vcam(self)) {
+}
+
+static void cfx_session_note_input_added(id self) {
+  if (![objc_getAssociatedObject(self, &kCFXClientStartedKey) boolValue]) return;
+  if (!cfx_session_is_for_vcam(self)) return;
+  if ([objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue]) return;
+
+  BOOL real = cfx_orig_isRunning
+                  ? ((BOOL (*)(id, SEL))cfx_orig_isRunning)(self, @selector(isRunning))
+                  : NO;
+  if (real) {
+    objc_setAssociatedObject(self, &kCFXSessionRunningKey, @YES, OBJC_ASSOCIATION_RETAIN);
+    cfx_log_session_start(self);
     cfx_track_vcam_session(self);
     cfx_preview_start_timer();
     cfx_start_scan_timer();
+    cfx_post_vcam_port_format_notifications(self);
+  } else {
+    cfx_activate_vcam_session(self, NO, NULL);
   }
 }
 
+static void cfx_session_addInput_hook(id self, SEL _cmd, AVCaptureInput *input) {
+  typedef void (*OrigFn)(id, SEL, AVCaptureInput *);
+  ((OrigFn)cfx_orig_addInput)(self, _cmd, input);
+  cfx_session_note_input_added(self);
+}
+
+static void cfx_session_addInputNoConn_hook(id self, SEL _cmd, AVCaptureInput *input) {
+  typedef void (*OrigFn)(id, SEL, AVCaptureInput *);
+  ((OrigFn)cfx_orig_addInputNoConn)(self, _cmd, input);
+  cfx_session_note_input_added(self);
+}
+
 static void cfx_session_stopRunning_hook(id self, SEL _cmd) {
+  if (cfx_session_is_being_configured(self)) {
+    typedef void (*OrigFn)(id, SEL);
+    ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
+    return;
+  }
+  BOOL wasVcamRunning = cfx_session_is_vcam_running(self);
+  objc_setAssociatedObject(self, &kCFXClientStartedKey, nil, OBJC_ASSOCIATION_RETAIN);
+  objc_setAssociatedObject(self, &kCFXClientStoppedKey, @YES, OBJC_ASSOCIATION_RETAIN);
+  if (wasVcamRunning) {
+    [self willChangeValueForKey:@"running"];
+    objc_setAssociatedObject(self, &kCFXSessionRunningKey, nil, OBJC_ASSOCIATION_RETAIN);
+    cfx_untrack_vcam_session(self);
+    cfx_preview_note_session_stopped(self);
+    typedef void (*OrigFn)(id, SEL);
+    ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:AVCaptureSessionDidStopRunningNotification
+                      object:self];
+    [self didChangeValueForKey:@"running"];
+    return;
+  }
   if (cfx_session_is_for_vcam(self)) {
-    objc_setAssociatedObject(self, &kCFXClientStoppedKey, @YES, OBJC_ASSOCIATION_RETAIN);
     cfx_untrack_vcam_session(self);
   }
   typedef void (*OrigFn)(id, SEL);
@@ -152,6 +291,15 @@ void cfx_install_session_guards(void) {
   if (mStop) {
     cfx_orig_stopRunning = method_setImplementation(mStop, (IMP)cfx_session_stopRunning_hook);
   }
+  Method mAdd = class_getInstanceMethod(cls, @selector(addInput:));
+  if (mAdd) {
+    cfx_orig_addInput = method_setImplementation(mAdd, (IMP)cfx_session_addInput_hook);
+  }
+  Method mAddNoConn = class_getInstanceMethod(cls, @selector(addInputWithNoConnections:));
+  if (mAddNoConn) {
+    cfx_orig_addInputNoConn =
+        method_setImplementation(mAddNoConn, (IMP)cfx_session_addInputNoConn_hook);
+  }
 }
 
 // MARK: - device input / port diagnostics
@@ -180,7 +328,8 @@ static id cfx_dvinput_init_hook(id self, SEL _cmd, AVCaptureDevice *device, NSEr
 static BOOL cfx_canAddInput_hook(id self, SEL _cmd, AVCaptureInput *input) {
   typedef BOOL (*Fn)(id, SEL, AVCaptureInput *);
   BOOL ret = ((Fn)cfx_orig_canAddInput)(self, _cmd, input);
-  NSString *uid = [input isKindOfClass:[AVCaptureDeviceInput class]]
+  Class devInputCls = NSClassFromString(@"AVCaptureDeviceInput");
+  NSString *uid = (devInputCls && [input isKindOfClass:devInputCls])
                       ? ((AVCaptureDeviceInput *)input).device.uniqueID
                       : nil;
   if (cfx_vcam_index_for_uid(uid) >= 0) {
@@ -204,44 +353,20 @@ void cfx_install_input_diagnostics(void) {
   }
 }
 
-// MARK: - AVCaptureSession state GETTER lies
-//
-// If Camera.app polls -isRunning / -isInterrupted in its UI loop and
-// reacts to a transition (no-frames timer or similar), we can lie to
-// keep the UI in "live preview" mode.
+// MARK: - AVCaptureSession / AVCaptureInputPort state & clock getters
 
-static IMP cfx_orig_isRunning = NULL;
-static IMP cfx_orig_isInterrupted = NULL;
 static int cfx_isRunning_logged = 0;
 static int cfx_isInterrupted_logged = 0;
 
+// Pure read-only getter: never mutates tables, arms timers, or posts
+// notifications (AVCaptureSession -dealloc calls -isRunning).
 static BOOL cfx_session_isRunning_hook(id self, SEL _cmd) {
   typedef BOOL (*Fn)(id, SEL);
   BOOL real = ((Fn)cfx_orig_isRunning)(self, _cmd);
-  if (cfx_session_is_for_vcam(self) && !cfx_session_is_client_stopped(self)) {
-    cfx_track_vcam_session(self);
-    // A client that believes this and skips -startRunning (Camera.app on
-    // iOS 27) never reaches _setRunning:YES, which is what starts the scan
-    // for its preview layer otherwise.
-    cfx_start_scan_timer();
-    if (cfx_isRunning_logged < 3) {
+  if (cfx_session_is_vcam_running(self)) {
+    if (!real && cfx_isRunning_logged < 3) {
       cfxlog(@"[isRunning] real=%d -> forcing YES (session=%p)", real, self);
       cfx_isRunning_logged++;
-    }
-    // Camera.app skips -startRunning when isRunning is already YES, so the
-    // session never starts and AVFoundation never posts
-    // AVCaptureSessionDidStartRunningNotification. Dual Capture graph
-    // changes and the PiP preview wait on that start.
-    static const char kCFXSessionStartedKey = 0;
-    if (!objc_getAssociatedObject(self, &kCFXSessionStartedKey)) {
-      objc_setAssociatedObject(self, &kCFXSessionStartedKey, @YES,
-                               OBJC_ASSOCIATION_RETAIN);
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:AVCaptureSessionDidStartRunningNotification
-                          object:self];
-        cfxlog(@"posted session start for %p", self);
-      });
     }
     return YES;
   }
@@ -261,17 +386,89 @@ static BOOL cfx_session_isInterrupted_hook(id self, SEL _cmd) {
   return real;
 }
 
+static CMClockRef cfx_session_syncClock_hook(id self, SEL _cmd) {
+  typedef CMClockRef (*Fn)(id, SEL);
+  CMClockRef real = ((Fn)cfx_orig_syncClock)(self, _cmd);
+  if (real || !cfx_session_is_vcam_running(self)) return real;
+  return CMClockGetHostTimeClock();
+}
+
+static CMClockRef cfx_session_masterClock_hook(id self, SEL _cmd) {
+  typedef CMClockRef (*Fn)(id, SEL);
+  CMClockRef real = ((Fn)cfx_orig_masterClock)(self, _cmd);
+  if (real || !cfx_session_is_vcam_running(self)) return real;
+  return CMClockGetHostTimeClock();
+}
+
+static id cfx_vcam_device_for_port(id port) {
+  Class devInputCls = NSClassFromString(@"AVCaptureDeviceInput");
+  if (!port || !devInputCls) return nil;
+  @try {
+    NSString *mediaType = [port valueForKey:@"mediaType"];
+    if (![mediaType isEqualToString:AVMediaTypeVideo]) return nil;
+    id inp = [port valueForKey:@"input"];
+    if (![inp isKindOfClass:devInputCls]) return nil;
+    id dev = [inp valueForKey:@"device"];
+    if (cfx_vcam_index_for_uid([dev valueForKey:@"uniqueID"]) >= 0) return dev;
+  } @catch (NSException *e) {}
+  return nil;
+}
+
+static CMFormatDescriptionRef cfx_port_formatDesc_hook(id self, SEL _cmd) {
+  typedef CMFormatDescriptionRef (*Fn)(id, SEL);
+  CMFormatDescriptionRef real = ((Fn)cfx_orig_port_formatDesc)(self, _cmd);
+  if (real) return real;
+  id dev = cfx_vcam_device_for_port(self);
+  if (!dev) return NULL;
+  @try {
+    id activeFormat = [dev valueForKey:@"activeFormat"];
+    if (activeFormat && [activeFormat respondsToSelector:@selector(formatDescription)]) {
+      return ((CMFormatDescriptionRef (*)(id, SEL))objc_msgSend)(
+          activeFormat, @selector(formatDescription));
+    }
+  } @catch (NSException *e) {}
+  return NULL;
+}
+
+static CMClockRef cfx_port_clock_hook(id self, SEL _cmd) {
+  typedef CMClockRef (*Fn)(id, SEL);
+  CMClockRef real = ((Fn)cfx_orig_port_clock)(self, _cmd);
+  if (real) return real;
+  if (cfx_vcam_device_for_port(self) != nil) return CMClockGetHostTimeClock();
+  return NULL;
+}
+
 void cfx_install_session_state_lies(void) {
   Class cls = NSClassFromString(@"AVCaptureSession");
-  if (!cls) return;
-  Method r = class_getInstanceMethod(cls, @selector(isRunning));
-  Method i = class_getInstanceMethod(cls, @selector(isInterrupted));
-  if (r) {
-    cfx_orig_isRunning = method_setImplementation(r, (IMP)cfx_session_isRunning_hook);
-    cfxlog(@"installed isRunning lie");
+  if (cls) {
+    Method r = class_getInstanceMethod(cls, @selector(isRunning));
+    Method i = class_getInstanceMethod(cls, @selector(isInterrupted));
+    Method sc = class_getInstanceMethod(cls, @selector(synchronizationClock));
+    Method mc = class_getInstanceMethod(cls, @selector(masterClock));
+    if (r) {
+      cfx_orig_isRunning = method_setImplementation(r, (IMP)cfx_session_isRunning_hook);
+      cfxlog(@"installed isRunning hook");
+    }
+    if (i) {
+      cfx_orig_isInterrupted = method_setImplementation(i, (IMP)cfx_session_isInterrupted_hook);
+      cfxlog(@"installed isInterrupted lie");
+    }
+    if (sc) {
+      cfx_orig_syncClock = method_setImplementation(sc, (IMP)cfx_session_syncClock_hook);
+    }
+    if (mc) {
+      cfx_orig_masterClock = method_setImplementation(mc, (IMP)cfx_session_masterClock_hook);
+    }
   }
-  if (i) {
-    cfx_orig_isInterrupted = method_setImplementation(i, (IMP)cfx_session_isInterrupted_hook);
-    cfxlog(@"installed isInterrupted lie");
+  Class portCls = NSClassFromString(@"AVCaptureInputPort");
+  if (portCls) {
+    Method fd = class_getInstanceMethod(portCls, @selector(formatDescription));
+    Method ck = class_getInstanceMethod(portCls, @selector(clock));
+    if (fd) {
+      cfx_orig_port_formatDesc = method_setImplementation(fd, (IMP)cfx_port_formatDesc_hook);
+    }
+    if (ck) {
+      cfx_orig_port_clock = method_setImplementation(ck, (IMP)cfx_port_clock_hook);
+    }
   }
 }
