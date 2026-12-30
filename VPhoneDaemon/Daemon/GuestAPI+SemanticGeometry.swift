@@ -31,9 +31,12 @@ private struct SemanticGeometry {
     let sceneFrame: CGRect
     let identity: NSDictionary
 
-    static func current() throws -> Self {
+    static func current(_ query: VPLayoutQuery, confirming: Bool, reader: Bool = false) throws -> Self {
         let foreground = try GuestAPI.verifiedForeground()
-        let layout = vp_display_layout_for_application(foreground.bundle)
+        if reader, !confirming, foreground.bundle != GuestAPI.springboardBundle {
+            query.readerPID = Int32(exactly: foreground.pid) ?? 0
+        }
+        let layout = query.read(foreground.bundle, confirming: confirming)
         guard try GuestAPI.verifiedForeground() == foreground,
               let monitors = layout["monitors"] as? [[String: Any]], let monitor = monitors.first,
               semanticBoolean(monitor["elements_available"]) == true,
@@ -99,8 +102,8 @@ private struct SemanticGeometry {
                                      referenceHeight: reference.height, scale: scale, orientation: 0)
     }
 
-    func confirm() throws {
-        let after = try Self.current()
+    func confirm(_ query: VPLayoutQuery) throws {
+        let after = try Self.current(query, confirming: true)
         guard foreground == after.foreground, identity.isEqual(after.identity) else {
             throw IcliError.unavailable("Foreground process, scene or display changed during the accessibility query")
         }
@@ -114,12 +117,14 @@ extension GuestAPI {
     static func semanticElements(maxElements: Int = 2000, visibleOnly: Bool = true,
                                  clickableOnly: Bool = false, limit: Int? = nil) throws -> [String: Any] {
         try readSemanticElements(maxElements: maxElements, visibleOnly: visibleOnly,
-                                 clickableOnly: clickableOnly, limit: limit).0
+                                 clickableOnly: clickableOnly, limit: limit, reader: true).0
     }
 
     private static func readSemanticElements(maxElements: Int = 2000, visibleOnly: Bool = true,
-                                            clickableOnly: Bool = false, limit: Int? = nil) throws -> ([String: Any], SemanticGeometry) {
-        let snapshot = try SemanticGeometry.current()
+                                            clickableOnly: Bool = false, limit: Int? = nil,
+                                            reader: Bool = false) throws -> ([String: Any], SemanticGeometry) {
+        let query = VPLayoutQuery()
+        let snapshot = try SemanticGeometry.current(query, confirming: false, reader: reader)
         let result = try withInterfaceGeometry(snapshot.geometry) {
             try foregroundElements(pid: snapshot.foreground.pid, maxElements: maxElements,
                                    visibleOnly: visibleOnly, clickableOnly: clickableOnly, limit: limit)
@@ -127,7 +132,8 @@ extension GuestAPI {
         guard result["source"] as? String == "ax", semanticNumber(result["pid"]) == Double(snapshot.foreground.pid) else {
             throw IcliError.unavailable("Accessibility query did not belong to the verified foreground process")
         }
-        try snapshot.confirm()
+        try snapshot.confirm(query)
+        if reader { query.finishReading(snapshot.foreground.bundle) }
         return (result, snapshot)
     }
 

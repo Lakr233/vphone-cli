@@ -38,15 +38,6 @@ const char *vphone_blkio_options_help(void);
 
 typedef struct vphone_blkio vphone_blkio_t;
 
-typedef enum {
-    VPHONE_BLKIO_READ = 0,
-    VPHONE_BLKIO_WRITE = 1,
-    VPHONE_BLKIO_FLUSH = 2,
-    VPHONE_BLKIO_BARRIER = 3,
-    VPHONE_BLKIO_TRIM = 4,
-    VPHONE_BLKIO_WRITE_ZEROES = 5,
-} vphone_blkio_op_t;
-
 #define VPHONE_BLKIO_F_FUA 1U /* Complete the write only once it is on stable storage. */
 
 typedef struct vphone_blkio_req vphone_blkio_req_t;
@@ -86,11 +77,11 @@ typedef struct {
     int      failed; /* errno of the failure that stopped the engine, 0 when healthy */
 } vphone_blkio_stats_t;
 
-/* True for nbd://, nbd+unix:// and file:// paths, which the engine serves. */
+/* True for nbd://, nbd+unix://, file:// and host://root paths, which the engine serves. */
 bool            vphone_blkio_is_url(const char *path);
 
 /* url: nbd://host[:port]/export[,nbd://host2[:port]/export] (the second endpoint is for failover),
- * nbd+unix:///export?socket=/path, or file:///absolute/path. */
+ * nbd+unix:///export?socket=/path, file:///absolute/path, or host://root (with opts->host). */
 vphone_blkio_t *vphone_blkio_open(const char *url, bool read_only, const vphone_blkio_options_t *opts,
                                   char *err, size_t err_cap);
 uint64_t        vphone_blkio_size(const vphone_blkio_t *e);

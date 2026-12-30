@@ -145,6 +145,7 @@ typedef struct {
     bool active, is_loopback, connecting, pending_shut_wr, credit_pending, credit_requested;
     int fd;
     uint64_t local_cid, peer_cid, connect_ms;
+    uint64_t reply_deadline; /* host uptime (ns), never snapshotted */
     uint32_t local_port, peer_port;
     uint32_t rx_cnt, last_cred_rx, tx_cnt, peer_buf_alloc, peer_fwd_cnt, shutdown_flags;
     uint32_t credit_requests, piggyback_updates;

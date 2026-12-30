@@ -1,6 +1,7 @@
 #include "vphone_hv_snap.h"
 #import "vphone_hv.h"
 #import "vphone_hv_gpu_internal.h"
+#import "vphone_hv_qos.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -159,6 +160,7 @@ const void *const k_vphone_pg_display_queue_key = &k_vphone_pg_display_queue_key
     }
     id<MTLTexture> target = drawable.texture;
     if (!target) return;
+    bool presented = false;
     pthread_mutex_lock(&_frameLock);
     if (!atomic_load_explicit(&_destroyed, memory_order_acquire) && _cmdQueue && _metalLayer == layer) {
         if ((!_frameTex || _frameDirty) && [self renderCurrentFrameLocked]) _frameDirty = false;
@@ -178,9 +180,11 @@ const void *const k_vphone_pg_display_queue_key = &k_vphone_pg_display_queue_key
             [blit endEncoding];
             [cb presentDrawable:drawable];
             [cb commit];
+            presented = true;
         }
     }
     pthread_mutex_unlock(&_frameLock);
+    if (presented) vphone_hv_qos_note_preview();
 }
 
 @end

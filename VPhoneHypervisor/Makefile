@@ -189,11 +189,14 @@ test-saved-gfni: $(LIB)
 		Tests/SavedGfniTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SavedGfniTests
 	@$(OUT)/SavedGfniTests
 
-test-cssc:
+test-cssc: $(LIB)
 	@mkdir -p $(OUT)
-	$(CC) -Wall -Wextra -Werror -fsanitize=undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+	$(CC) -Wall -Wextra -Werror -fsanitize=undefined -g -std=c11 -fno-common $(ARCHFLAGS) -Wl,-dead_strip \
 		Tests/CsscTests.c vphone_hv_cssc.c -o $(OUT)/CsscTests
 	@$(OUT)/CsscTests
+	$(CC) -Wall -Wextra -Werror -fsanitize=undefined -g -std=c11 -fno-common $(ARCHFLAGS) -Wl,-dead_strip \
+		Tests/CsscLinkTests.c $(LIB) $(LDFLAGS) -o $(OUT)/CsscLinkTests
+	@$(OUT)/CsscLinkTests
 
 test-sep-mbox: $(LIB)
 	@mkdir -p $(OUT)

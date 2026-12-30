@@ -148,6 +148,7 @@ struct file_backend {
     blkio_events_t  ev;
     blkio_pool_t   *pool;
     int             fd;
+    vphone_blkio_host_t host;
 };
 
 struct file_job {
@@ -166,10 +167,59 @@ static int file_io_vec(int fd, const blkio_op_t *op, bool do_write) {
     return 0;
 }
 
+/* Keep scheduling, write visibility, FUA and the flush barrier in the same
+ * engine as file and NBD. A single chunk can use the engine's private buffer.
+ * Coalesce longer operations to avoid a storage transaction per chunk. */
+static int host_call(const vphone_blkio_host_t *h, uint8_t op, uint64_t off, void *buf, uint32_t len) {
+    int err = h->transfer(h->ctx, op, off, buf, len);
+    return err < 0 ? EIO : err; /* -1 is BLKIO_RETRY inside the engine */
+}
+
+static int host_run(const vphone_blkio_host_t *h, const blkio_op_t *op) {
+    if (op->offset > h->size || op->length > h->size - op->offset) return EINVAL;
+    bool read = op->kind == VPHONE_BLKIO_READ;
+    void *data = NULL;
+    bool gather = false;
+    if (read || op->kind == VPHONE_BLKIO_WRITE) {
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < op->iovcnt; i++) total += op->iov[i].iov_len;
+        if (!total || total != op->length) return EINVAL;
+        gather = op->iovcnt > 1U;
+        data = gather ? malloc(op->length) : op->iov[0].iov_base;
+        if (!data) return ENOMEM;
+        if (gather && !read) {
+            uint8_t *p = data;
+            for (uint32_t i = 0; i < op->iovcnt; i++) {
+                memcpy(p, op->iov[i].iov_base, op->iov[i].iov_len);
+                p += op->iov[i].iov_len;
+            }
+        }
+    }
+    int err = host_call(h, op->kind, op->offset, data, op->length);
+    if (gather) {
+        if (read && !err) {
+            uint8_t *p = data;
+            for (uint32_t i = 0; i < op->iovcnt; i++) {
+                memcpy(op->iov[i].iov_base, p, op->iov[i].iov_len);
+                p += op->iov[i].iov_len;
+            }
+        }
+        free(data);
+    }
+    if (!err && op->fua && !read && op->kind != VPHONE_BLKIO_FLUSH)
+        err = host_call(h, VPHONE_BLKIO_FLUSH, 0, NULL, 0);
+    return err;
+}
+
 static void file_run(void *arg) {
     struct file_job j = *(struct file_job *)arg;
     free(arg);
     int fd = j.f->fd, err = 0;
+    if (j.f->host.transfer) {
+        err = host_run(&j.f->host, j.op);
+        j.f->ev.op_done(j.f->ev.ctx, j.op, err);
+        return;
+    }
     switch (j.op->kind) {
     case VPHONE_BLKIO_READ:
         err = file_io_vec(fd, j.op, false);
@@ -223,8 +273,29 @@ static uint64_t file_reconnects(blkio_backend_t *be) { (void)be; return 0ULL; }
 static void file_destroy(blkio_backend_t *be) {
     struct file_backend *f = (struct file_backend *)be;
     blkio_pool_destroy(f->pool);
-    close(f->fd);
+    if (f->fd >= 0) close(f->fd);
     free(f);
+}
+
+static blkio_backend_t *local_open(int fd, uint64_t size, vphone_blkio_host_t host,
+                                   bool read_only, char *err, size_t err_cap) {
+    struct file_backend *f = blkio_xcalloc(sizeof(*f));
+    f->fd = fd;
+    f->host = host;
+    f->pool = blkio_pool_create(8U);
+    if (!f->pool) {
+        snprintf(err, err_cap, "cannot start I/O threads");
+        if (fd >= 0) close(fd);
+        free(f);
+        return NULL;
+    }
+    f->base = (blkio_backend_t){
+        .submit = file_submit, .start = file_start, .closing = file_closing,
+        .reconnects = file_reconnects, .destroy = file_destroy,
+        .size = size, .max_io = 32U << 20, .nconn = 1U, .read_only = read_only,
+        .can_flush = true, .can_fua = true, .can_trim = true, .can_zero = true,
+    };
+    return &f->base;
 }
 
 blkio_backend_t *blkio_file_open(const char *path, bool read_only, char *err, size_t err_cap) {
@@ -235,20 +306,13 @@ blkio_backend_t *blkio_file_open(const char *path, bool read_only, char *err, si
         if (fd >= 0) close(fd);
         return NULL;
     }
-    struct file_backend *f = blkio_xcalloc(sizeof(*f));
-    f->fd = fd;
-    f->pool = blkio_pool_create(8U);
-    if (!f->pool) {
-        snprintf(err, err_cap, "cannot start I/O threads");
-        close(fd);
-        free(f);
+    return local_open(fd, (uint64_t)st.st_size, (vphone_blkio_host_t){0}, read_only, err, err_cap);
+}
+
+blkio_backend_t *blkio_host_open(vphone_blkio_host_t host, bool read_only, char *err, size_t err_cap) {
+    if (!host.transfer || !host.size || host.size % 512U) {
+        snprintf(err, err_cap, "missing host disk or invalid disk size");
         return NULL;
     }
-    f->base = (blkio_backend_t){
-        .submit = file_submit, .start = file_start, .closing = file_closing,
-        .reconnects = file_reconnects, .destroy = file_destroy,
-        .size = (uint64_t)st.st_size, .max_io = 32U << 20, .nconn = 1U, .read_only = read_only,
-        .can_flush = true, .can_fua = true, .can_trim = true, .can_zero = true,
-    };
-    return &f->base;
+    return local_open(-1, host.size, host, read_only, err, err_cap);
 }

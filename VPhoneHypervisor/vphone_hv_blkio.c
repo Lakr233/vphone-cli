@@ -116,7 +116,8 @@ static void ev_failed(void *ctx, int error) { blkio_engine_fail(ctx, error); }
 /* ---- Public interface ---- */
 
 bool vphone_blkio_is_url(const char *path) {
-    return path && (!strncmp(path, "nbd://", 6) || !strncmp(path, "nbd+unix://", 11) || !strncmp(path, "file://", 7));
+    return path && (!strncmp(path, "nbd://", 6) || !strncmp(path, "nbd+unix://", 11) ||
+                    !strncmp(path, "file://", 7) || !strcmp(path, "host://root"));
 }
 
 uint64_t vphone_blkio_size(const vphone_blkio_t *e) { return e->size; }
@@ -206,8 +207,10 @@ vphone_blkio_t *vphone_blkio_open(const char *url, bool read_only, const vphone_
     static const vphone_blkio_options_t k_defaults;
     const vphone_blkio_options_t *o = opts ? opts : &k_defaults;
     char msg[512] = { 0 };
-    blkio_backend_t *be = !strncmp(url, "file://", 7) ? blkio_file_open(url + 7, read_only, msg, sizeof(msg))
-                                                      : blkio_nbd_open(url, read_only, o, msg, sizeof(msg));
+    blkio_backend_t *be;
+    if (!strcmp(url, "host://root")) be = blkio_host_open(o->host, read_only, msg, sizeof(msg));
+    else if (!strncmp(url, "file://", 7)) be = blkio_file_open(url + 7, read_only, msg, sizeof(msg));
+    else be = blkio_nbd_open(url, read_only, o, msg, sizeof(msg));
     if (!be) {
         if (err) snprintf(err, err_cap, "%s", msg);
         return NULL;
@@ -275,11 +278,16 @@ vphone_blkio_t *vphone_blkio_open(const char *url, bool read_only, const vphone_
             BLKIO_LOG("no cache file: the boot set is recorded but not prefetched\n");
         }
     }
-    e->pool = blkio_pool_create(POOL_THREADS);
+    /* Only the optional cache file and boot-set recorder post jobs here.
+     * Disk transfers already run on the backend's own workers. */
+    if (ok && (e->cache || e->boot_path)) {
+        e->pool = blkio_pool_create(POOL_THREADS);
+        if (!e->pool) ok = false;
+    }
     bool delays = delay_start(e, &e->delay_rd, o->inject_read_us);
     if (!delay_start(e, &e->delay_wr, o->inject_write_us)) delays = false;
     if (o->trace_path && o->trace_path[0]) e->trace = vphone_blktrace_open(o->trace_path, e->size);
-    if (!ok || !e->pool || !delays) {
+    if (!ok || !delays) {
         if (err) snprintf(err, err_cap, "%s", msg[0] ? msg : "out of resources");
         e->failed = ECANCELED; /* Nothing was started; skip the write-back */
         (void)vphone_blkio_close(e);
