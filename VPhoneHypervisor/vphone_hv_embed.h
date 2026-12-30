@@ -211,6 +211,14 @@ void                 vphone_hv_session_set_frame_callback(vphone_hv_session_t *s
  * returns. Publish it only on success, after GPU completion. */
 #define VPHONE_RENDER_IOSURFACE_API 1
 bool                 vphone_hv_session_render_iosurface(vphone_hv_session_t *s, IOSurfaceRef dst);
+
+/* Same contract as vphone_hv_session_render_iosurface, with one caller-owned
+ * MTLTexture cache slot per IOSurface. The caller must serialize accesses to
+ * *slot, pass a zero-initialized CFTypeRef or the value from a previous call,
+ * and CFRelease(*slot) if non-NULL when retiring the surface. Passing slot ==
+ * NULL disables texture reuse. */
+#define VPHONE_RENDER_SLOT_API 1
+bool                 vphone_hv_session_render_slot(vphone_hv_session_t *s, IOSurfaceRef dst, CFTypeRef *slot);
 void                 vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h);
 uint64_t             vphone_hv_session_get_frame_count(vphone_hv_session_t *s);
 void                 vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down);

@@ -239,7 +239,24 @@ static void test_render_iosurface_device_guards(uint8_t *ram) {
     IOSurfaceRef good = make_test_surface(w, h, aligned_bpr, (uint32_t)'BGRA');
     CHECK(good != NULL);
     CHECK(vphone_pg_render_iosurface(pg, good));
+    CFTypeRef slot = NULL;
+    CHECK(vphone_pg_render_slot(pg, good, &slot));
+    CHECK(slot != NULL && ((__bridge id<MTLTexture>)slot).iosurface == good);
+    CFTypeRef first = CFRetain(slot);
+    CHECK(vphone_pg_render_slot(pg, good, &slot));
+    CHECK(slot == first);
+    CHECK(!vphone_pg_render_slot(pg, NULL, &slot));
+    CHECK(slot == first);
+
+    /* Another slot can have identical dimensions and usage on a distinct IOSurface. */
+    IOSurfaceRef next = make_test_surface(w, h, aligned_bpr, (uint32_t)'BGRA');
+    CHECK(next != NULL);
+    CHECK(vphone_pg_render_slot(pg, next, &slot));
+    CHECK(slot != NULL && slot != first && ((__bridge id<MTLTexture>)slot).iosurface == next);
+    CFRelease(first);
     CFRelease(good);
+    CFRelease(slot);
+    CFRelease(next);
 
     vphone_pg_destroy(pg);
 }

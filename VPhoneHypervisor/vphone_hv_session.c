@@ -567,11 +567,15 @@ void vphone_hv_session_set_frame_callback(vphone_hv_session_t *s, vphone_hv_fram
 }
 
 bool vphone_hv_session_render_iosurface(vphone_hv_session_t *s, IOSurfaceRef dst) {
+    return vphone_hv_session_render_slot(s, dst, NULL);
+}
+
+bool vphone_hv_session_render_slot(vphone_hv_session_t *s, IOSurfaceRef dst, CFTypeRef *slot) {
     pthread_rwlock_rdlock(&g_pg_lock);
     vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
     pthread_rwlock_unlock(&g_pg_lock);
     if (!pg) return false;
-    bool ok = vphone_pg_render_iosurface(pg, dst);
+    bool ok = vphone_pg_render_slot(pg, dst, slot);
     vphone_pg_release(pg);
     if (ok) vphone_hv_qos_note_preview();
     return ok;
