@@ -433,7 +433,8 @@ void vphone_hv_vcpu_leave_remap_trap(void);
 void vphone_hv_vcpu_pause_peers_for_remap(void);
 void vphone_hv_vcpu_resume_peers_after_remap(void);
 const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void);
-void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1, uint64_t pac_bits);
+void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1,
+                                  uint64_t nopac_vbar_va, uint64_t pac_bits);
 
 /* vphone_hv_boot.c */
 bool vphone_hv_boot_ensure_ram_writable(uint64_t gpa, size_t len);

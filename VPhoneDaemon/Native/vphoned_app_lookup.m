@@ -17,6 +17,7 @@ typedef int (*vp_proc_listpids_fn)(uint32_t type, uint32_t typeinfo, void *buffe
 enum { VP_PROC_ALL_PIDS = 1 };
 // Already linked through IcliKit; returns IcliLaunchResult.
 extern int icli_launch_app(const char *bundle_id, char **reason);
+extern NSDictionary *icli_ls_app_dictionary(id proxy);
 
 @interface NSObject (VPhonedAppLookup)
 + (id)applicationProxyForIdentifier:(NSString *)identifier;
@@ -33,7 +34,7 @@ static id value_for_key(id object, NSString *key) {
 
 // MARK: - Installed
 
-NSDictionary<NSString *, NSString *> *vp_app_record(NSString *bundleID) {
+static NSDictionary *vp_installed_record(NSString *bundleID, BOOL details) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
@@ -54,9 +55,21 @@ NSDictionary<NSString *, NSString *> *vp_app_record(NSString *bundleID) {
         NSString *folder = url.path.stringByDeletingLastPathComponent;
         if (![folder.lastPathComponent isEqualToString:@"Applications"] && ![folder containsString:@"/containers/Bundle/Application/"]) return nil;
         if (![NSFileManager.defaultManager fileExistsAtPath:url.path]) return nil;
+        if (details) {
+            if (![folder containsString:@"/containers/Bundle/Application/"]) return nil;
+            return icli_ls_app_dictionary(proxy);
+        }
         NSString *name = value_for_key(proxy, @"localizedName");
         return @{@"bundle_path": url.path, @"name": [name isKindOfClass:NSString.class] ? name : @""};
     }
+}
+
+NSDictionary<NSString *, NSString *> *vp_app_record(NSString *bundleID) {
+    return vp_installed_record(bundleID, NO);
+}
+
+NSDictionary<NSString *, id> *vp_app_details(NSString *bundleID) {
+    return vp_installed_record(bundleID, YES);
 }
 
 // MARK: - Running
@@ -104,17 +117,17 @@ static pid_t *vp_copy_all_pids(size_t *count_out) {
         pid_t *pids = calloc(capacity, sizeof(pid_t));
         if (!pids) return NULL;
         int filled = listpids(VP_PROC_ALL_PIDS, 0, pids, bufferSize);
-        if (filled < 0) {
+        if (filled <= 0 || (size_t)filled % sizeof(pid_t) != 0) {
             free(pids);
             return NULL;
         }
-        if (filled >= bufferSize && attempt < 3) {
+        // A truncated list cannot establish that a PID is unique.
+        if (filled >= bufferSize) {
             free(pids);
             capacity *= 2;
             continue;
         }
-        size_t usable = (size_t)filled > (size_t)bufferSize ? (size_t)bufferSize : (size_t)filled;
-        *count_out = usable / sizeof(pid_t);
+        *count_out = (size_t)filled / sizeof(pid_t);
         return pids;
     }
     return NULL;

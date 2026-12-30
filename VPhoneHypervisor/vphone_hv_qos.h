@@ -59,12 +59,13 @@ typedef struct vphone_hv_qos_activity {
     struct vphone_hv_qos_activity *next;
     pthread_t thread;
     pthread_override_t override;
+    bool dense;
 } vphone_hv_qos_activity_t;
 
 /* Owned by a single restored vCPU. The idle budget is independent of guest
  * clocks and never changes the guest's CPU topology or the VMM's timers. */
 typedef struct {
-    unsigned percent;
+    unsigned permille;
     uint64_t frame_count, frame_time, frame_check;
     bool sustained;
     int64_t debt_ns;

@@ -164,7 +164,7 @@ static void vpLayoutApplicationScenes(id layout, NSString *bundle, NSMutableDict
     row[@"application_scenes"] = scenes;
 }
 
-static NSDictionary *vpLayoutRow(id monitor, NSString *bundle, NSMutableDictionary *failures) {
+static NSDictionary *vpLayoutRow(id monitor, NSString *bundle, BOOL semantic, NSMutableDictionary *failures) {
     NSMutableDictionary *row = [@{@"monitor_source": @"default_main", @"geometry_available": @NO} mutableCopy];
     id layout = vpLayoutObject(monitor, @"currentLayout", failures);
     BOOL available = layout != nil;
@@ -179,12 +179,14 @@ static NSDictionary *vpLayoutRow(id monitor, NSString *bundle, NSMutableDictiona
     if (bounds) row[@"bounds"] = bounds;
     if (reference) row[@"reference_bounds"] = reference;
     if (orientation) row[@"interface_orientation"] = orientation;
-    NSNumber *displayType = vpLayoutNumber(layout, @"displayType", failures);
-    if (displayType) row[@"display_type"] = displayType;
     id configuration = vpLayoutValue(layout, @"displayConfiguration", failures);
-    for (NSString *key in @[@"name", @"deviceName"]) {
-        NSString *name = vpLayoutString(configuration, key, 128, failures);
-        if (name) row[[key isEqual:@"name"] ? @"display_name" : @"device_name"] = name;
+    if (!semantic) {
+        NSNumber *displayType = vpLayoutNumber(layout, @"displayType", failures);
+        if (displayType) row[@"display_type"] = displayType;
+        for (NSString *key in @[@"name", @"deviceName"]) {
+            NSString *name = vpLayoutString(configuration, key, 128, failures);
+            if (name) row[[key isEqual:@"name"] ? @"display_name" : @"device_name"] = name;
+        }
     }
     id uuid = vpLayoutUUID(configuration, @"hardwareIdentifier", failures);
     if (uuid) row[@"hardware_identifier"] = uuid;
@@ -225,6 +227,99 @@ static NSDictionary *vpLayoutResponse(NSDictionary *report) {
              @"observation": observation, @"capability_failures": failures};
 }
 
+@interface VPLayoutQuery ()
+@property(nonatomic, strong) id monitor;
+- (id)takeMonitor;
+@end
+
+// A reader may borrow one live subscription for the same process on main.
+// No coordinates, scenes, layouts, or foreground results are cached. Input
+// operations always subscribe afresh, even when a reader is already active.
+static id vpIdleMonitor;
+static int32_t vpIdlePID;
+static NSString *vpIdleBundle;
+static dispatch_source_t vpIdleTimer;
+
+static void vpLayoutInvalidate(id monitor, NSMutableDictionary *failures, NSMutableDictionary *report);
+
+static void vpReleaseIdleMonitor(void) {
+    id monitor = vpIdleMonitor;
+    vpIdleMonitor = nil;
+    vpIdleBundle = nil;
+    vpIdlePID = 0;
+    if (monitor) vpLayoutInvalidate(monitor, nil, nil);
+}
+
+static id vpTakeIdleMonitor(NSString *bundle, int32_t pid) {
+    if (pid <= 1 || !vpIdleMonitor) return nil;
+    if (vpIdlePID != pid || ![vpIdleBundle isEqualToString:bundle]) {
+        vpReleaseIdleMonitor();
+        return nil;
+    }
+    id monitor = vpIdleMonitor;
+    vpIdleMonitor = nil;
+    vpIdleBundle = nil;
+    vpIdlePID = 0;
+    return monitor;
+}
+
+static void vpStoreIdleMonitor(id monitor, NSString *bundle, int32_t pid) {
+    if (!monitor) return;
+    if (!vpIdleTimer) {
+        vpIdleTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        if (!vpIdleTimer) {
+            vpLayoutInvalidate(monitor, nil, nil);
+            return;
+        }
+        dispatch_source_set_event_handler(vpIdleTimer, ^{ vpReleaseIdleMonitor(); });
+        dispatch_resume(vpIdleTimer);
+    }
+    vpReleaseIdleMonitor();
+    vpIdleMonitor = monitor;
+    vpIdlePID = pid;
+    vpIdleBundle = [bundle copy];
+    dispatch_source_set_timer(vpIdleTimer, dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC),
+                              DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
+}
+
+// AX only needs CADisplay id, type and bounds for the unoriented scene
+// fallback. Read every display again on confirmation, including dormant ones.
+static NSArray *vpLayoutInventory(id displays, BOOL application, BOOL semantic, NSMutableDictionary *failures) {
+    NSMutableArray *inventory = [NSMutableArray array];
+    if ([displays isKindOfClass:NSArray.class]) {
+        for (id display in displays) {
+            NSMutableDictionary *item = [NSMutableDictionary dictionary];
+            for (NSString *key in @[@"displayId", @"displayType"]) {
+                NSNumber *value = vpLayoutNumber(display, key, failures);
+                if (value) item[key] = value;
+            }
+            BOOL emptyBounds = NO;
+            NSDictionary *bounds = vpLayoutRect(display, @"bounds", failures, &emptyBounds);
+            if (bounds) item[@"bounds"] = bounds;
+            // Dormant wireless outputs report CGRectZero. An unreadable
+            // getter leaves the number of usable displays unknown.
+            if (application && emptyBounds) item[@"empty_bounds"] = @YES;
+            if (!semantic) {
+                NSNumber *scale = vpLayoutNumber(display, @"pointScale", failures);
+                if (scale) item[@"pointScale"] = scale;
+                for (NSString *key in @[@"name", @"deviceName"]) {
+                    NSString *value = vpLayoutString(display, key, 128, failures);
+                    if (value) item[key] = value;
+                }
+                for (NSString *key in @[@"currentOrientation", @"nativeOrientation"]) {
+                    id value = vpLayoutNumber(display, key, failures) ?: vpLayoutString(display, key, 32, failures);
+                    if (value) item[key] = value;
+                }
+                id uuid = vpLayoutUUID(display, @"uniqueId", failures);
+                if (uuid) item[@"uniqueId"] = uuid;
+            }
+            [inventory addObject:item];
+            if (inventory.count == 16) break;
+        }
+    }
+    return inventory;
+}
+
 static NSDictionary *vpLayoutCapture(NSMutableDictionary *capture) {
     // The worker runs RunLoop.main in main.swift; one-shot scripting sessions
     // exit before that startup and cannot safely observe an initial layout.
@@ -235,54 +330,37 @@ static NSDictionary *vpLayoutCapture(NSMutableDictionary *capture) {
     NSMutableDictionary *failures = capture[@"capability_failures"];
     @try {
         if (!failures) {
-            dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY | RTLD_LOCAL);
-            dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY | RTLD_LOCAL);
+            // Main-only. Avoid incrementing dyld reference counts on every
+            // sample, but retry a failed load on a later observation.
+            static void *quartz, *frontBoard;
+            if (!quartz) quartz = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY | RTLD_LOCAL);
+            if (!frontBoard) frontBoard = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY | RTLD_LOCAL);
             failures = [NSMutableDictionary dictionary];
             capture[@"capability_failures"] = failures;
             id displays = vpLayoutObject(objc_lookUpClass("CADisplay"), @"displays", failures);
-            NSMutableArray *inventory = [NSMutableArray array];
-            if ([displays isKindOfClass:NSArray.class]) {
-                for (id display in displays) {
-                    NSMutableDictionary *item = [NSMutableDictionary dictionary];
-                    for (NSString *key in @[@"displayId", @"displayType", @"pointScale"]) {
-                        NSNumber *value = vpLayoutNumber(display, key, failures);
-                        if (value) item[key] = value;
-                    }
-                    for (NSString *key in @[@"name", @"deviceName"]) {
-                        NSString *value = vpLayoutString(display, key, 128, failures);
-                        if (value) item[key] = value;
-                    }
-                    for (NSString *key in @[@"currentOrientation", @"nativeOrientation"]) {
-                        id value = vpLayoutNumber(display, key, failures) ?: vpLayoutString(display, key, 32, failures);
-                        if (value) item[key] = value;
-                    }
-                    BOOL emptyBounds = NO;
-                    NSDictionary *bounds = vpLayoutRect(display, @"bounds", failures, &emptyBounds);
-                    id uuid = vpLayoutUUID(display, @"uniqueId", failures);
-                    if (bounds) item[@"bounds"] = bounds;
-                    // Dormant wireless outputs report CGRectZero. An unreadable
-                    // getter leaves the number of usable displays unknown.
-                    if (capture[@"application_bundle"] && emptyBounds) item[@"empty_bounds"] = @YES;
-                    if (uuid) item[@"uniqueId"] = uuid;
-                    [inventory addObject:item];
-                    if (inventory.count == 16) break;
-                }
-            }
-            capture[@"cadisplays"] = inventory;
+            VPLayoutQuery *query = capture[@"query"];
+            capture[@"cadisplays"] = vpLayoutInventory(displays, capture[@"application_bundle"] != nil,
+                                                       query != nil, failures);
             // The CADisplay and FrontBoard display-type enums differ. The
             // default-main monitor independently selects the active display.
-            id configuration = vpLayoutObject(objc_lookUpClass("FBSDisplayLayoutMonitorConfiguration"),
-                                               @"configurationForDefaultMainDisplayMonitor", failures);
-            Class monitorClass = objc_lookUpClass("FBSDisplayLayoutMonitor");
-            if (configuration
-                && vpLayoutSignature(monitorClass, @"monitorWithConfiguration:", @encode(id), @[@(@encode(id))], failures)
-                && vpLayoutMethodSignature(monitorClass, NO, @"invalidate", @encode(void), @[], failures)) {
-                id monitor = ((id (*)(id, SEL, id))objc_msgSend)(monitorClass,
-                    sel_registerName("monitorWithConfiguration:"), configuration);
-                if (monitor) capture[@"owned_monitor"] = monitor;
+            id monitor = [query takeMonitor];
+            if (!monitor && ![capture[@"confirming"] boolValue])
+                monitor = vpTakeIdleMonitor(capture[@"application_bundle"], query.readerPID);
+            if (!monitor) {
+                id configuration = vpLayoutObject(objc_lookUpClass("FBSDisplayLayoutMonitorConfiguration"),
+                                                   @"configurationForDefaultMainDisplayMonitor", failures);
+                Class monitorClass = objc_lookUpClass("FBSDisplayLayoutMonitor");
+                if (configuration
+                    && vpLayoutSignature(monitorClass, @"monitorWithConfiguration:", @encode(id), @[@(@encode(id))], failures)
+                    && vpLayoutMethodSignature(monitorClass, NO, @"invalidate", @encode(void), @[], failures)) {
+                    monitor = ((id (*)(id, SEL, id))objc_msgSend)(monitorClass,
+                        sel_registerName("monitorWithConfiguration:"), configuration);
+                }
             }
+            if (monitor) capture[@"owned_monitor"] = monitor;
         }
-        NSDictionary *row = vpLayoutRow(capture[@"owned_monitor"], capture[@"application_bundle"], failures);
+        NSDictionary *row = vpLayoutRow(capture[@"owned_monitor"], capture[@"application_bundle"],
+                                       capture[@"query"] != nil, failures);
         return @{@"available": row[@"available"], @"geometry_available": row[@"geometry_available"],
                  @"reason": row[@"reason"] ?: @"", @"monitors": @[row],
                  @"cadisplays": capture[@"cadisplays"] ?: @[], @"capability_failures": failures,
@@ -301,12 +379,10 @@ static double vpLayoutMonotonicTime(void) {
     return now.tv_sec + now.tv_nsec / 1e9;
 }
 
-static void vpLayoutFinish(NSMutableDictionary *capture, NSMutableDictionary *report,
-                           void (^completion)(NSDictionary *)) {
-    id monitor = capture[@"owned_monitor"];
+static void vpLayoutInvalidate(id monitor, NSMutableDictionary *failures, NSMutableDictionary *report) {
     @try {
         if (monitor) {
-            if (!vpLayoutSignature(monitor, @"invalidate", @encode(void), @[], capture[@"capability_failures"])) {
+            if (!vpLayoutSignature(monitor, @"invalidate", @encode(void), @[], failures)) {
                 report[@"available"] = @NO;
                 report[@"geometry_available"] = @NO;
                 report[@"monitors"] = @[];
@@ -320,10 +396,21 @@ static void vpLayoutFinish(NSMutableDictionary *capture, NSMutableDictionary *re
         report[@"geometry_available"] = @NO;
         report[@"monitors"] = @[];
         report[@"reason"] = exception.reason ?: @"Owned monitor cleanup failed";
-    } @finally {
-        [capture removeObjectForKey:@"owned_monitor"];
-        monitor = nil;
     }
+}
+
+static void vpLayoutFinish(NSMutableDictionary *capture, NSMutableDictionary *report,
+                           void (^completion)(NSDictionary *)) {
+    id monitor = capture[@"owned_monitor"];
+    VPLayoutQuery *query = capture[@"query"];
+    if (query && (![capture[@"confirming"] boolValue] || query.readerPID > 1) && [report[@"available"] boolValue]) {
+        // Keep only the live subscription. Never reuse the layout, inventory,
+        // scene or foreground PID in the check after the AX call.
+        query.monitor = monitor;
+    } else {
+        vpLayoutInvalidate(monitor, capture[@"capability_failures"], report);
+    }
+    [capture removeObjectForKey:@"owned_monitor"];
     completion(report);
 }
 
@@ -338,7 +425,10 @@ static void vpLayoutSample(NSMutableDictionary *capture, BOOL (^cancelled)(void)
     double elapsed = vpLayoutMonotonicTime() - [capture[@"started_at"] doubleValue];
     NSUInteger samples = [capture[@"sample_count"] unsignedIntegerValue];
     NSMutableDictionary *report;
-    if (samples > 0 && elapsed >= 1.2) {
+    // A queued callback can be the first turn on which FrontBoard has
+    // supplied the scene. Take a final live sample for an AX query while
+    // its response is still pending. Never schedule another after 1.2s.
+    if (samples > 0 && elapsed >= 1.2 && !capture[@"query"]) {
         report = [capture[@"last_report"] mutableCopy];
     } else {
         report = [vpLayoutCapture(capture) mutableCopy];
@@ -348,21 +438,32 @@ static void vpLayoutSample(NSMutableDictionary *capture, BOOL (^cancelled)(void)
     }
     BOOL available = [report[@"available"] boolValue];
     BOOL canObserve = capture[@"owned_monitor"] && ![capture[@"failed"] boolValue];
+    BOOL application = capture[@"application_bundle"] != nil;
     if (!available && canObserve && elapsed < 1.2 && !cancelled()) {
-        int64_t delay = (int64_t)(fmin(0.05, 1.2 - elapsed) * NSEC_PER_SEC);
+        // A semantic query takes a fresh layout both before and after AX.
+        // Give FrontBoard a turn on the main loop, then check an application
+        // monitor early. Keep the public display probe and deadlines unchanged.
+        double interval = 0.05;
+        if (application && samples > 0 && samples <= 3) {
+            interval = 0.004 * (1U << (samples - 1));
+        }
+        int64_t delay = (int64_t)(fmin(interval, 1.2 - elapsed) * NSEC_PER_SEC);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), dispatch_get_main_queue(), ^{
             @autoreleasepool { vpLayoutSample(capture, cancelled, completion); }
         });
         return;
     }
-    report[@"observation"] = @{@"state": available ? @"available" : canObserve ? @"initial_layout_deadline" : @"unavailable",
-                               @"sample_count": @(samples), @"elapsed_ms": @(elapsed * 1000),
-                               @"limit_ms": @1200, @"sample_interval_ms": @50};
+    NSMutableDictionary *observation = [@{
+        @"state": available ? @"available" : canObserve ? @"initial_layout_deadline" : @"unavailable",
+        @"sample_count": @(samples), @"elapsed_ms": @(elapsed * 1000), @"limit_ms": @1200,
+        @"sample_interval_ms": @50,
+    } mutableCopy];
+    report[@"observation"] = observation;
     if (!available && canObserve) report[@"reason"] = @"No initial FrontBoard layout observed before the observation deadline";
     vpLayoutFinish(capture, report, completion);
 }
 
-static NSDictionary<NSString *, id> *vpDisplayLayoutForApplication(NSString *bundle) {
+static NSDictionary<NSString *, id> *vpDisplayLayoutForApplication(NSString *bundle, VPLayoutQuery *query, BOOL confirming) {
     dispatch_time_t entered = dispatch_time(DISPATCH_TIME_NOW, 0);
     dispatch_time_t deadline = dispatch_time(entered, 1500 * NSEC_PER_MSEC);
     if (NSThread.isMainThread) {
@@ -391,6 +492,10 @@ static NSDictionary<NSString *, id> *vpDisplayLayoutForApplication(NSString *bun
         @autoreleasepool {
             NSMutableDictionary *capture = [NSMutableDictionary dictionaryWithObject:@(vpLayoutMonotonicTime()) forKey:@"started_at"];
             if (bundle) capture[@"application_bundle"] = bundle;
+            if (query) {
+                capture[@"query"] = query;
+                capture[@"confirming"] = @(confirming);
+            }
             vpLayoutSample(capture, ^BOOL {
                 [lock lock];
                 BOOL value = cancelled;
@@ -425,15 +530,50 @@ static NSDictionary<NSString *, id> *vpDisplayLayoutForApplication(NSString *bun
 }
 
 NSDictionary<NSString *, id> *vp_display_layout(void) {
-    return vpDisplayLayoutForApplication(nil);
+    return vpDisplayLayoutForApplication(nil, nil, NO);
 }
 
-NSDictionary<NSString *, id> *vp_display_layout_for_application(NSString *bundle) {
+static NSDictionary *vpLayoutRead(NSString *bundle, VPLayoutQuery *query, BOOL confirming) {
     if (!bundle.length || bundle.length > 255) {
         return vpLayoutResponse(vpLayoutUnavailable(@"An application bundle identifier is required", @"invalid_application"));
     }
-    return vpDisplayLayoutForApplication([bundle copy]);
+    return vpDisplayLayoutForApplication([bundle copy], query, confirming);
 }
+
+NSDictionary<NSString *, id> *vp_display_layout_for_application(NSString *bundle) {
+    return vpLayoutRead(bundle, nil, NO);
+}
+
+@implementation VPLayoutQuery
+- (id)takeMonitor {
+    id monitor = _monitor;
+    _monitor = nil;
+    return monitor;
+}
+
+- (NSDictionary<NSString *, id> *)readBundle:(NSString *)bundle confirming:(BOOL)confirming {
+    return vpLayoutRead(bundle, self, confirming);
+}
+
+- (void)finishReading:(NSString *)bundle {
+    // Only a successful post-AX scene and PID comparison reaches this call.
+    // A failed query keeps ownership and invalidates its subscription in dealloc.
+    if (_readerPID <= 1) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        vpStoreIdleMonitor([self takeMonitor], bundle, self.readerPID);
+    });
+}
+
+- (void)dealloc {
+    // An AX error or cancelled RPC may skip confirmation. The pending
+    // capture owns the query until main has finished using its monitor.
+    id monitor = _monitor;
+    if (monitor) {
+        if (NSThread.isMainThread) vpLayoutInvalidate(monitor, nil, nil);
+        else dispatch_async(dispatch_get_main_queue(), ^{ vpLayoutInvalidate(monitor, nil, nil); });
+    }
+}
+@end
 
 static NSDictionary *vpModeDescription(id mode) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];

@@ -30,15 +30,15 @@ static void test_idle_budget(void) {
     unsetenv(key);
     assert(setenv(preview, "1700", 1) == 0);
     assert(!vphone_hv_qos_init_idle(&b));
-    const char *bad[] = {"", "0", "5", "-1", "51", "6.5", "7%", " 6", "18446744073709551616"};
+    const char *bad[] = {"", "0", "1", "1.5", "2.50", "3.4", "5.5x", "-1", "51", "6.5", "7%", " 6", "18446744073709551616"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
         assert(setenv(key, bad[i], 1) == 0);
         assert(!vphone_hv_qos_init_idle(&b));
     }
     assert(setenv(key, "50", 1) == 0);
-    assert(vphone_hv_qos_init_idle(&b) && b.percent == 50);
+    assert(vphone_hv_qos_init_idle(&b) && b.permille == 500);
     assert(setenv(key, "6", 1) == 0);
-    assert(vphone_hv_qos_init_idle(&b) && b.percent == 6);
+    assert(vphone_hv_qos_init_idle(&b) && b.permille == 60);
     unsetenv(preview);
     assert(!vphone_hv_qos_init_idle(&b));
     unsetenv(key);
@@ -79,6 +79,49 @@ static void test_idle_budget(void) {
     assert(!b.debt_ns);
     assert(!vphone_hv_qos_idle_delay(&b, start + 5000000000ULL, 300000000));
     assert(!b.sustained && !b.last_sample);
+}
+
+static void test_dense_idle_budget(void) {
+    const char *key = "VPHONE_HV_VPHONED_IDLE_CPU_PERCENT";
+    const char *preview = "VPHONE_HV_VPHONED_PREVIEW_MS";
+    vphone_hv_idle_budget_t b;
+    const char *values[] = {"2", "3", "4.5", "5", "5.5", "2.5"};
+    const unsigned rates[] = {20, 30, 45, 50, 55, 25};
+    for (unsigned i = 0; i < sizeof(rates) / sizeof(*rates); i++) {
+        assert(setenv(key, values[i], 1) == 0);
+        unsetenv(preview);
+        assert(!vphone_hv_qos_init_idle(&b));
+        assert(setenv(preview, "1700", 1) == 0);
+        assert(vphone_hv_qos_init_idle(&b) && b.permille == rates[i]);
+    }
+    unsetenv(preview);
+    unsetenv(key);
+
+    vphone_hv_idle_budget_t watch = b;
+    uint64_t now = watch.next_sample;
+    assert(!vphone_hv_qos_idle_motion(&watch, now, 88));
+    assert(!vphone_hv_qos_idle_motion(&watch, watch.next_sample, 88));
+    assert(!watch.last_sample && !watch.frame_time);
+    now = watch.next_sample;
+    assert(vphone_hv_qos_idle_motion(&watch, now, 89));
+    assert(vphone_hv_qos_idle_motion(&watch, now + 3200000000ULL, 89));
+    watch.debt_ns = 100000;
+    watch.last_sample = now;
+    assert(!vphone_hv_qos_idle_motion(&watch, now + 3800000000ULL, 89));
+    assert(!watch.last_sample && !watch.debt_ns);
+    assert(vphone_hv_qos_idle_motion(&watch, watch.next_sample, 90));
+
+    /* 2.5% allows 250 us in 10 ms. The excess 150 us needs a 6 ms wait. */
+    now = b.next_sample;
+    assert(!vphone_hv_qos_idle_delay(&b, now, 1000000));
+    now += 1000000000;
+    assert(!vphone_hv_qos_idle_delay(&b, now, 9000000) && !b.sustained);
+    now += 1000000000;
+    assert(!vphone_hv_qos_idle_delay(&b, now, 34000000) && b.sustained);
+    assert(vphone_hv_qos_idle_delay(&b, now + 10000000, 34400000) == 6000000);
+    assert(!vphone_hv_qos_idle_delay(&b, now + 16000000, 34400000) && !b.debt_ns);
+    assert(vphone_hv_qos_idle_delay(&b, now + 18000000, 36400000) == 12000000);
+    assert(!vphone_hv_qos_idle_delay(&b, now + 900000000, 36400000) && !b.debt_ns);
 }
 
 static void *test_activity(void *arg) {
@@ -148,7 +191,7 @@ static void *test_activity(void *arg) {
     // A real request cancels computed debt even before another frame arrives.
     uint64_t current = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     vphone_hv_idle_budget_t idle = {
-        .percent = 6, .sustained = true, .debt_ns = 1000000,
+        .permille = 60, .sustained = true, .debt_ns = 1000000,
         .window_start = current, .last_sample = current,
         .last_cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID),
     };
@@ -157,6 +200,36 @@ static void *test_activity(void *arg) {
     assert(vphone_hv_qos_poll_timeout(-1, 0, true) == -1 && !activity.override);
     vphone_hv_qos_note_preview();
     assert(read(chan[0], buf, sizeof(buf)) < 0 && !activity.override);
+    vphone_hv_qos_unregister_vcpu(&activity);
+    activity.dense = true;
+    vphone_hv_qos_register_vcpu(&activity);
+    /* Without a wakeup channel a small target cannot shorten RPC boosts. */
+    vphone_hv_qos_note_request(1339);
+    assert(vphone_hv_qos_poll_timeout(-1, 0, false) > 120);
+    assert(vphone_hv_qos_poll_timeout(-1, 0, true) == -1 && !activity.override);
+    assert(setenv(preview, "1700", 1) == 0);
+    vphone_hv_qos_register_preview(chan[1]);
+    deadline = vphone_hv_qos_note_request(1339);
+    remaining = vphone_hv_qos_poll_timeout(-1, deadline, false);
+    assert(remaining > 0 && remaining <= 25 && activity.override);
+    /* An immediate RPC reply must leave enough time for the guest to
+     * process the input and present a frame after the override expires. */
+    current = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    idle = (vphone_hv_idle_budget_t) {
+        .permille = 25, .frame_check = current, .frame_count = 8, .frame_time = current,
+        .sustained = true, .debt_ns = 500000, .window_start = current,
+        .last_sample = current, .last_cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID),
+    };
+    vphone_hv_qos_pace_idle(&idle, 9);
+    assert(idle.next_sample == deadline - 5800000000ULL + 275000000ULL);
+    assert(!idle.debt_ns && !idle.last_sample);
+    usleep(155000);
+    /* The worker renews a pending request after its first window. */
+    remaining = vphone_hv_qos_poll_timeout(-1, deadline, false);
+    assert(remaining > 0 && remaining <= 25 && activity.override);
+    vphone_hv_qos_note_preview();
+    assert(vphone_hv_qos_poll_timeout(-1, 0, false) > 120);
+    assert(vphone_hv_qos_poll_timeout(-1, 0, true) == -1 && !activity.override);
     close(chan[0]);
     close(chan[1]);
     unsetenv(preview);
@@ -166,6 +239,7 @@ static void *test_activity(void *arg) {
 
 int main(void) {
     test_idle_budget();
+    test_dense_idle_budget();
     /* 1. Apple M3 Ultra: 20P + 8E */
     const vphone_hv_qos_topology_t m3u = { .total_cpus = 28, .n_levels = 2, .n_super = 0, .n_perf = 20, .n_eff = 8 };
     for (uint32_t c = 0; c < 8; c++)
