@@ -18,7 +18,7 @@ donors/<id>/
   manifest.json      the donor kernelcache and the IPSW it is read from
   symbols.json.gz    symbol map, for a stripped donor
 kernels/<id>/
-  manifest.json      a kernelcache a guest boots unmixed (below)
+  manifest.json      a vphone600 kernelcache (below)
   symbols.json.gz    its symbol map
 ```
 
@@ -48,10 +48,18 @@ a segment, so a map address is carried over as segment plus offset. The watch
 and HomePod bases share the kernel of `26.4_23E246` and `26.5_23F77` and do not
 repeat it.
 
-`kernels/` holds the vphone600 kernels that a guest of the beta cloudOS 26.2 and
-26.3 boots as shipped, without a mix. They are not used to build anything; they
-are there so that the host can read a running guest's kernel. Their manifests
-have the donors' keys (`cloudOSSource`: the cloudOS the kernelcache comes from).
+`kernels/` holds the vphone600 kernels that a guest boots without a mix. Their
+manifests have the donors' keys (`cloudOSSource`: the cloudOS the kernelcache
+comes from), and there are two kinds:
+
+- `<id>_research`, one per cloudOS with vphone600 components: the
+  `kernelcache.research.vphone600` a VM boots. `KernelCacheMixer.injectKexts` links
+  a kext into it (`vm create --krw`). It holds the same kernel as the release
+  kernelcache, at other addresses, so its map is that one's, moved segment by
+  segment, with the names of the kernel alone. It repeats no `kernelUUID`.
+- the release kernelcaches of the beta cloudOS 26.2 and 26.3, which are not used to
+  build anything; they are there so that the host can read a running guest's kernel.
+
 The 26.2 map is the earlier BinDiff symbolication of that kernelcache. The 26.3
 one is carried over by function alignment from the 26.2, 26.1 and 26.4 beta maps,
 as described under [Adding a base](#adding-a-base).
@@ -168,7 +176,7 @@ A recipe comes from research, not from this repository:
    checks that each map with a `kernelUUID` places `_kernproc` and
    `_kernel_pmap` inside those segments. The mixer reads neither key.
 
-A kernel under `kernels/` is not mixed, so steps 2 to 5 do not apply; it needs
+A release kernel under `kernels/` is not mixed, so steps 2 to 5 do not apply; it needs
 a map with `_kernproc` and `_kernel_pmap` right, and step 6. When no symbolicated
 KDK of its family exists, as for the vphone600 26.3 kernel, the map can be carried
 over from neighbouring builds by function alignment:

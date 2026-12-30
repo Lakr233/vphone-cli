@@ -178,12 +178,12 @@ struct KDKBaseVTableSymbolsTests {
         let metaRetainTarget: UInt64 = 0x2240
         let startTarget: UInt64 = 0x2300
 
-        // __ZTV9IOService at 0x4000 (+16: PMinit, +24: start, +32: 0 terminator)
+        // __ZTV9IOService at 0x4000 (+16: start, +24: PMinit with a wrong name in the map, +32: 0 terminator)
         // __ZTV11OSMetaClass at 0x4100 (+16: retain signed with OSMetaClassBase::retain 0x2E4A)
         let kc = try Self.syntheticKernelCollection(
             vtableSlots: [
-                (0x4010, Self.authKernelPointer(targetOffset: pmInitTarget, diversity: 0xE8DE)),
-                (0x4018, Self.authKernelPointer(targetOffset: startTarget, diversity: KDKBaseVTableSymbols.vtableDiscriminator(forMachOSymbol: alreadyKnown))),
+                (0x4010, Self.authKernelPointer(targetOffset: startTarget, diversity: KDKBaseVTableSymbols.vtableDiscriminator(forMachOSymbol: alreadyKnown))),
+                (0x4018, Self.authKernelPointer(targetOffset: pmInitTarget, diversity: 0xE8DE)),
                 (0x4110, Self.authKernelPointer(targetOffset: metaRetainTarget, diversity: 0x2E4A)),
             ],
             kpiSymbols: [pmInit, metaRetain, alreadyKnown],
@@ -192,6 +192,7 @@ struct KDKBaseVTableSymbolsTests {
         let collection = try KDKKernelCollection(kc)
         let initialKnown: [UInt64: [String]] = [
             Self.kcBase + 0x4000: ["__ZTV9IOService"],
+            Self.kcBase + 0x4018: ["__ZTV12IOUserServer"],
             Self.kcBase + 0x4100: ["__ZTV11OSMetaClass"],
             Self.kcBase + startTarget: [alreadyKnown],
         ]

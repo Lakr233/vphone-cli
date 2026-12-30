@@ -1,0 +1,12 @@
+{
+  "id": "vphone600_26.2_23C55_research",
+  "description": "research vphone600 kernelcache of cloudOS 26.2 (23C55), which a VM paired with it boots; names of the kernel alone, carried over from vphone600_26.2_23C55",
+  "kernel": {
+    "file": "kernelcache.research.vphone600",
+    "sha256": "9411fb0eba4b195948de39a4441487326ed6c7e8fc412bd594c9b9831184a89c",
+    "decompressedSHA256": "5a97317f296c99d67e9e34a04819db7896712e9ab941d6576c380c5e6bd07266",
+    "kdk": "KDK_26.2_23C50.kdk"
+  },
+  "cloudOSSource": "https://updates.cdn-apple.com/private-cloud-compute/0cb00f22e0f7a8b33995b49b2bdca77f781ed6093a09c570ac21b0f012bab908",
+  "symbols": "symbols.json.gz"
+}

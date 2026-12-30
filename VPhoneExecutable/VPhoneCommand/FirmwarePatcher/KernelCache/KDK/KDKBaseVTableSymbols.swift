@@ -122,11 +122,12 @@ enum KDKBaseVTableSymbols {
     /// Walk `com.apple.kernel`'s vtable starting at `vtableAddress` (`+16` onwards)
     /// and decode all contiguous `DYLD_CHAINED_PTR_64_KERNEL_CACHE` authenticated IA
     /// (`addrDiv == 1`, `key == 0`, `cacheLevel == 0`) pointers targeting kernel code.
+    /// The next vtable begins with two empty words, which end the walk. A name inside
+    /// the table does not: the maps of 26.1 to 26.3 have a wrong one in IOUserClient's.
     static func readVTableSlots(
         at vtableAddress: UInt64,
         in collection: KDKKernelCollection,
         kernel: KDKImage,
-        knownAddresses: Set<UInt64>,
     ) throws -> [VTableSlot] {
         let codeSegments = kernel.segments.filter {
             $0.name == "__TEXT_EXEC" || $0.name == "__TEXT_BOOT_EXEC"
@@ -138,10 +139,6 @@ enum KDKBaseVTableSymbols {
         var slots: [VTableSlot] = []
         var cursor = vtableAddress &+ 16
         while cursor + 8 <= endAddress {
-            // Stop if another known symbol begins here (next vtable or global).
-            if cursor > vtableAddress &+ 16, knownAddresses.contains(cursor) {
-                break
-            }
             let offset = try Int(collection.offset(of: cursor))
             let raw = try collection.bytes.u64(offset)
             // DYLD_CHAINED_PTR_64_KERNEL_CACHE:
@@ -343,12 +340,9 @@ enum KDKBaseVTableSymbols {
             }
         }
 
-        // Index already-known names and kernel addresses.
+        // Index already-known names.
         var knownByName: [String: UInt64] = [:]
-        var knownAddresses = Set<UInt64>()
-        knownAddresses.reserveCapacity(known.count)
         for (address, names) in known {
-            knownAddresses.insert(address)
             for name in names where !name.isEmpty {
                 if knownByName[name] == nil {
                     knownByName[name] = address
@@ -382,7 +376,6 @@ enum KDKBaseVTableSymbols {
                 at: vtableAddr,
                 in: collection,
                 kernel: kernel,
-                knownAddresses: knownAddresses,
             )
             vtableCache[vtableName] = decoded
             return decoded

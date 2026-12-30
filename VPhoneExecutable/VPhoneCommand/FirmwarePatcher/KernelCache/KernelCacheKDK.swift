@@ -191,11 +191,16 @@ enum KernelCacheKDK {
             try copyFile(extensions.appending(path: entry.infoPath), to: outExtensions.appending(path: entry.infoPath))
             if let executable = entry.plist["CFBundleExecutable"] as? String {
                 let infoDir = (entry.infoPath as NSString).deletingLastPathComponent
-                for candidate in ["\(infoDir)/MacOS/\(executable)", "\(infoDir)/\(executable)"] {
+                // A research kernelcache has AMFI's research variant, which kmutil
+                // looks for under the plain name when no variant is asked for.
+                let candidates = [executable, "\(executable)_research"].flatMap { name in
+                    ["\(infoDir)/MacOS", infoDir].map { (folder: $0, name: name) }
+                }
+                for candidate in candidates {
                     var isDirectory: ObjCBool = false
-                    let source = extensions.appending(path: candidate)
+                    let source = extensions.appending(path: "\(candidate.folder)/\(candidate.name)")
                     if fm.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue {
-                        try copyFile(source, to: outExtensions.appending(path: candidate))
+                        try copyFile(source, to: outExtensions.appending(path: "\(candidate.folder)/\(executable)"))
                         break
                     }
                 }
