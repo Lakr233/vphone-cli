@@ -8,7 +8,7 @@
 
 int main() {
     static_assert(sizeof(vmapplekrw_link_anchor_t) == 56, "anchor size");
-    static_assert(sizeof(vmapplekrw_info_t) == 288, "info size");
+    static_assert(sizeof(vmapplekrw_info_t) == 480, "info size");
 
     assert(vmapplekrw_tcr_tg1_page_shift(1ULL << 30) == 14U);
     assert(vmapplekrw_tcr_tg1_page_shift(2ULL << 30) == 12U);

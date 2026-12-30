@@ -51,7 +51,7 @@ static void test_abi_layouts(void) {
     assert(offsetof(vmapplekrw_link_anchor_t, unslid_kc_base) == 0x20);
     assert(offsetof(vmapplekrw_link_anchor_t, kernel_uuid) == 0x28);
 
-    assert(sizeof(vmapplekrw_info_t) == 288);
+    assert(sizeof(vmapplekrw_info_t) == 480);
     assert(offsetof(vmapplekrw_info_t, linear) == 96);
     assert(VMAPPLEKRW_ANCHOR_MAGIC == 0x57524B4E45504F4FULL);
 }
@@ -197,7 +197,7 @@ static const vmapplekrw_linear_t mock_runs[] = {
     {0xFFFFFFF090004000ULL, 0x00000008485CC000ULL, 0x00000000A91BC000ULL},
 };
 #define MOCK_ROOT_PA 0x0000000807F20000ULL
-#define MOCK_ZONES 12ULL
+#define MOCK_ZONES 20ULL
 #define MOCK_ZONE_SIZE 0x100000ULL
 
 static uint32_t mock_translate(void *ctx, uint64_t va, uint64_t *out_pa) {

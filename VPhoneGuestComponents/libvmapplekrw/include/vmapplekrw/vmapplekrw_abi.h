@@ -7,7 +7,7 @@
 #define VMAPPLEKRW_ABI_VERSION  2U
 #define VMAPPLEKRW_SERVICE_NAME "VMAppleKRWService"
 #define VMAPPLEKRW_ENTITLEMENT  "dev.owngoal.libvmapplekrw.allow"
-#define VMAPPLEKRW_LINEAR_RUNS  8U
+#define VMAPPLEKRW_LINEAR_RUNS  16U
 
 typedef enum vmapplekrw_selector {
     kVMAppleKRWSelectorGetInfo = 0, /* in: vmapplekrw_pac_key_t, context; structure out: vmapplekrw_info_t */
@@ -50,9 +50,9 @@ typedef struct vmapplekrw_info {
 } vmapplekrw_info_t;
 
 #ifdef __cplusplus
-static_assert(sizeof(vmapplekrw_info_t) == 288, "vmapplekrw_info_t must be 288 bytes");
+static_assert(sizeof(vmapplekrw_info_t) == 480, "vmapplekrw_info_t must be 480 bytes");
 #else
-_Static_assert(sizeof(vmapplekrw_info_t) == 288, "vmapplekrw_info_t must be 288 bytes");
+_Static_assert(sizeof(vmapplekrw_info_t) == 480, "vmapplekrw_info_t must be 480 bytes");
 #endif
 
 #endif /* VMAPPLEKRW_ABI_H */
