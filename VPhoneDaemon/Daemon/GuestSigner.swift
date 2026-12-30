@@ -43,6 +43,9 @@ func vpGuestSignBinary(
                 ),
                 password: "",
             )
+        } else {
+            // Safari checks the containing app's signature when discovering web extensions.
+            options.style = .appleAdHoc
         }
         try VPhoneSigner.sign(fileAt: fileURL, options: options)
         return nil

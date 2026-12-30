@@ -51,12 +51,24 @@ struct GuestSignerTests {
             exit(1)
         }
 
+        func verifySignature(_ url: URL) throws {
+            let verify = Process()
+            verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            verify.arguments = ["--verify", "--strict", url.path]
+            try verify.run()
+            verify.waitUntilExit()
+            expect(verify.terminationStatus == 0, "codesign verification failed for \(url.lastPathComponent)")
+        }
+
         // 1. Explicit identifier is written to CodeDirectory instead of executable basename.
         let demo = try copyFixture(named: "DemoExec")
         sign(demo, identifier: "com.example.demo")
         let demoID = try VPhoneSigner.identifier(ofFileAt: demo)
         expect(demoID == "com.example.demo", "expected explicit identifier com.example.demo, got \(demoID ?? "nil")")
         print("ok   explicit identifier is written to CodeDirectory")
+
+        try verifySignature(demo)
+        print("ok   codesign verifies the default guest signature")
 
         // 2. Passing nil or empty string preserves an existing CodeDirectory identifier.
         let helper = try copyFixture(named: "HelperExec")
@@ -83,5 +95,17 @@ struct GuestSignerTests {
         let plainID = try VPhoneSigner.identifier(ofFileAt: plain)
         expect(plainID == "PlainHelper", "expected unsigned fallback PlainHelper, got \(plainID ?? "nil")")
         print("ok   unsigned binary falls back to executable basename")
+
+        // 4. The installer's second pass signs framework binaries without an explicit identifier.
+        let dylib = fixture.deletingLastPathComponent().appendingPathComponent("hello-dylib")
+        let framework = tempDir.appendingPathComponent("ExampleKit")
+        try fm.copyItem(at: dylib, to: framework)
+        let frameworkID = "com.example.ExampleKit"
+        _ = try VPhoneSigner.sign(fileAt: framework, options: .init(identifier: frameworkID, style: .ldid))
+        sign(framework, identifier: nil)
+        let signedID = try VPhoneSigner.identifier(ofFileAt: framework)
+        expect(signedID == frameworkID, "expected framework signing to preserve \(frameworkID)")
+        try verifySignature(framework)
+        print("ok   codesign verifies the re-signed framework binary with its original identifier")
     }
 }
