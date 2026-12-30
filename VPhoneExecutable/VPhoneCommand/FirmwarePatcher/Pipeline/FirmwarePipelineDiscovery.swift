@@ -60,6 +60,16 @@ extension FirmwarePipeline {
         )
     }
 
+    /// The `vphone600` kernelcache of a VM whose cloudOS has one, as shipped:
+    /// from the originals once `fw patch` has put it aside.
+    public func nativeKernelcache() throws -> Data {
+        let restoreDir = try findRestoreDirectory()
+        let path = (try? Self.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
+        let file = restoreDir.appending(path: path)
+        let stashed = originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        return try Data(contentsOf: stashed ?? file, options: .mappedIfSafe)
+    }
+
     /// The guest family the preserved iPhone manifest names (iPhone when none).
     static func guestFamily(restoreDir: URL) -> String {
         let manifest = restoreDir.appendingPathComponent("iPhone-BuildManifest.plist")

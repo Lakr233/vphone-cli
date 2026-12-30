@@ -425,6 +425,19 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
             }
         }
 
+        // So is a vphone600 kernelcache with OpenKRW linked in.
+        if geteuid() == 0, selection.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
+           !selection.blockedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
+           case let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb),
+           case _ = try pipeline.findRestoreDirectory(),
+           try pipeline.researchBoardKernelcache() == nil,
+           try KernelCacheMixer(recipes: .locate()).injectionState(
+               for: pipeline.nativeKernelcache(), extraKexts: [KernelCacheMixer.resolveOpenKRWKext()],
+           ) == .missing
+        {
+            throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
+        }
+
         let pipeline = FirmwarePipeline(
             vmDirectory: directory,
             variant: .jb,
@@ -856,11 +869,8 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         let mixer = try KernelCacheMixer(recipes: .locate())
         guard let input = try FirmwarePipeline(vmDirectory: machineDir, variant: .jb).researchBoardKernelcache() else {
             if wantsOpenKRW {
-                let pipeline = FirmwarePipeline(vmDirectory: machineDir, variant: .jb)
-                let restoreDir = try pipeline.findRestoreDirectory()
-                let kernelPath = (try? FirmwarePipeline.manifestComponentPath("KernelCache", in: restoreDir)) ?? "kernelcache.research.vphone600"
-                let shipped = try Data(contentsOf: restoreDir.appending(path: kernelPath), options: .mappedIfSafe)
-                guard geteuid() != 0 else {
+                let shipped = try FirmwarePipeline(vmDirectory: machineDir, variant: .jb).nativeKernelcache()
+                guard try geteuid() != 0 || mixer.injectionState(for: shipped, extraKexts: extraKexts) != .missing else {
                     throw ValidationError("\(name)'s OpenKRW kernelcache is not built, and root does not build it. Run this as yourself: vphone-cli fw kernelcache \(name)")
                 }
                 _ = try mixer.injectKexts(into: shipped, extraKexts: extraKexts)

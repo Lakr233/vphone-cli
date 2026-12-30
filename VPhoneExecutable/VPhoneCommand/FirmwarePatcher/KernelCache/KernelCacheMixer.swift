@@ -396,13 +396,11 @@ public final class KernelCacheMixer {
         let baseIdentifiers = try Self.prelinkKextIdentifiers(of: payload)
         let allIdentifiers = Self.mergedIdentifiers(baseIdentifiers, extraKexts: parsedExtras)
         let key = try nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras)
-        let mixedURL = cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
+        let mixedURL = nativeInjectURL(key: key)
         let stagedURL = cacheDirectory.appending(path: "staged/vphone600-krw/\(key)")
 
         log("  [kc] native \(recipe.id), extra \(parsedExtras.map(\.bundleIdentifier).joined(separator: ", "))")
-        if let data = try cachedMix(at: mixedURL), !data.isEmpty,
-           (try? Self.isMix(data, of: shipped, kexts: allIdentifiers)) == true
-        {
+        if let data = try cachedInjection(of: shipped, identifiers: allIdentifiers, at: mixedURL) {
             log("  [kc] using the cached native kernelcache \(mixedURL.path)")
             return data
         }
@@ -468,19 +466,33 @@ public final class KernelCacheMixer {
     /// Under root, delegates the link to the invoking user when not yet cached.
     public func injectKextsKept(into shipped: Data, kernelcache: URL, extraKexts: [URL]) throws -> Data {
         guard !extraKexts.isEmpty else { return shipped }
-        if geteuid() == 0 {
-            let parsedExtras = try Self.parseExtraKexts(extraKexts)
-            let payload = try Self.payload(of: shipped)
-            if let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) {
-                let allIdentifiers = Self.mergedIdentifiers(try Self.prelinkKextIdentifiers(of: payload), extraKexts: parsedExtras)
-                let key = try nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras)
-                let mixedURL = cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
-                if (try? cachedMix(at: mixedURL)).flatMap({ (try? Self.isMix($0, of: shipped, kexts: allIdentifiers)) == true ? $0 : nil }) == nil {
-                    try injectKextsAsInvokingUser(kernelcache: kernelcache, extraKexts: extraKexts)
-                }
-            }
+        if geteuid() == 0, try injectionState(for: shipped, extraKexts: extraKexts) == .missing {
+            try injectKextsAsInvokingUser(kernelcache: kernelcache, extraKexts: extraKexts)
         }
         return try injectKexts(into: shipped, extraKexts: extraKexts)
+    }
+
+    /// Whether the cache holds a native `vphone600` kernelcache with
+    /// `extraKexts` linked in: what root asks before it needs one, because root
+    /// never links. Nil when no recipe matches `shipped`; ``injectKexts`` says so.
+    public func injectionState(for shipped: Data, extraKexts: [URL]) throws -> State? {
+        let parsedExtras = try Self.parseExtraKexts(extraKexts)
+        let payload = try Self.payload(of: shipped)
+        guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else { return nil }
+        let identifiers = Self.mergedIdentifiers(try Self.prelinkKextIdentifiers(of: payload), extraKexts: parsedExtras)
+        let url = try nativeInjectURL(key: nativeInjectCacheKey(recipe: recipe, extraKexts: parsedExtras))
+        return try cachedInjection(of: shipped, identifiers: identifiers, at: url) == nil ? .missing : .mixed
+    }
+
+    private func nativeInjectURL(key: String) -> URL {
+        cacheDirectory.appending(path: "mix/vphone600-krw/\(key).im4p")
+    }
+
+    private func cachedInjection(of shipped: Data, identifiers: [String], at url: URL) throws -> Data? {
+        guard let data = try cachedMix(at: url), !data.isEmpty,
+              (try? Self.isMix(data, of: shipped, kexts: identifiers)) == true
+        else { return nil }
+        return data
     }
 
     /// All kext bundle identifiers listed in the kernel collection's `__PRELINK_INFO`,
