@@ -3,15 +3,17 @@ import Foundation
 import VphonedNative
 
 /// Drops libMobileGestalt's cache when it is older than the device tree the
-/// guest booted.
+/// guest booted or when its cached main-screen pitch disagrees with the live
+/// display.
 ///
-/// libMobileGestalt works most of its answers out from the device tree, and at
-/// first boot it writes them to a cache on the Data volume. Every process
-/// answers from that file from then on, so a guest whose Preboot device tree
-/// was changed later keeps answering as the old tree did: after `cfw
-/// update-environment` removed `/product/haptics`, Settings still showed the
-/// Haptics row and tones stayed silent. With the file gone, the answers are
-/// worked out again from the tree the guest booted.
+/// libMobileGestalt works most of its answers out from the device tree and
+/// display driver, and at first boot it writes them to a cache on the Data
+/// volume. Every process answers from that file from then on, so a guest whose
+/// Preboot device tree was changed later — or whose host display descriptor
+/// previously reported a shifted dot pitch (e.g. `25.4` vs `25.46f`, caching
+/// `main-screen-pitch` off by `+1` and `main-screen-class = -1`) — keeps
+/// answering with the stale values. With the file gone, the answers are worked
+/// out again from the tree and display the guest booted.
 ///
 /// The host cannot do this. The Data volume is a FileVault volume whose keys
 /// are in the guest's SEP; a host that attaches the disk sees it locked and
@@ -57,17 +59,37 @@ enum GuestMobileGestaltCache {
         let trees = (try? FileManager.default.contentsOfDirectory(atPath: preboot))?
             .map { "\(preboot)/\($0)/usr/standalone/firmware/devicetree.img4" }
             .filter { modificationTime($0) != nil } ?? []
-        guard trees.count == 1, let tree = modificationTime(trees[0]) else {
-            NSLog("vphoned: MobileGestalt cache: found %ld device trees in %@, left the cache alone", trees.count, preboot)
-            return
+        if trees.count == 1, let tree = modificationTime(trees[0]) {
+            if isEarlier(cache, than: tree) {
+                dropCache(reason: "MobileGestalt cache predates the device tree")
+                return
+            }
+        } else {
+            NSLog("vphoned: MobileGestalt cache: found %ld device trees in %@, skipped device tree age check", trees.count, preboot)
         }
-        guard isEarlier(cache, than: tree) else { return }
+        let livePitch = vp_main_display_dot_pitch()
+        if livePitch > 0,
+           let data = FileManager.default.contents(atPath: cachePath),
+           let cachedPitch = GuestMobileGestaltAnswers.cachedMainScreenPitch(in: data),
+           cachedPitch != livePitch
+        {
+            dropCache(
+                reason: String(
+                    format: "MobileGestalt cache main-screen pitch (%u) does not match display (%u)",
+                    cachedPitch,
+                    livePitch,
+                ),
+            )
+        }
+    }
+
+    private static func dropCache(reason: String) {
         guard unlink(cachePath) == 0 || errno == ENOENT else {
             NSLog("vphoned: MobileGestalt cache: cannot remove %@: %@", cachePath, String(cString: strerror(errno)))
             return
         }
         markRestartPending()
-        NSLog("vphoned: MobileGestalt cache predates the device tree, removed it; a restart makes the new answers take effect")
+        NSLog("vphoned: %@, removed it; a restart makes the new answers take effect", reason)
     }
 
     // MARK: - Always On display

@@ -217,6 +217,20 @@ bool vphone_pg_set_cache_path(PGDeviceDescriptor *descriptor, const char *cache_
     return true;
 }
 
+NSSize vphone_pg_display_size_mm(uint32_t width, uint32_t height, uint32_t ppi) {
+    if (width == 0 || width > 0xffffU) width = 1488U;
+    if (height == 0 || height > 0xffffU) height = 2266U;
+    uint32_t resolved_ppi = (ppi >= 72U && ppi <= 1000U) ? ppi : 326U;
+    /* AppleParavirtDisplay::get_dot_pitch multiplies pixels/mm by 25.46 (0x403975c28f5c28f6)
+     * before +0.5 integer truncation, and com.apple.Virtualization.VirtualMachine divides PPI
+     * by 25.46f (0x41cbae14) when populating PGDisplayDescriptor.sizeInMillimeters. Using 25.4
+     * shifts 264/326/458/460 PPI displays up by +1 PPI in the guest and breaks MobileGestalt
+     * and watchOS ClockFace screen-class matching. */
+    float px_per_mm = (float)resolved_ppi / 25.46f;
+    return NSMakeSize((double)((float)width / px_per_mm),
+                      (double)((float)height / px_per_mm));
+}
+
 #if defined(__aarch64__)
 /* The guest kernel's graphics, and all of them without the service, run in-process: with
  * PGMemoryMapDescriptor, _PGDevice creates PGLocalTask instances. On macOS 26.x, PGLocalTask implements
@@ -282,7 +296,6 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
     if (width == 0 || width > 0xffffU) width = 1488U;
     if (height == 0 || height > 0xffffU) height = 2266U;
-    double dpi = (ppi >= 72U && ppi <= 1000U) ? (double)ppi : 326.0;
     uint32_t scale_factor = (scale >= 1U && scale <= 4U) ? scale : 2U;
 
     @autoreleasepool {
@@ -376,7 +389,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
 
         PGDisplayDescriptor *dispDesc = [[PGDisplayDescriptor alloc] init];
         dispDesc.name = @"Apple Virtual Display";
-        dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / dpi, (double)height * 25.4 / dpi);
+        dispDesc.sizeInMillimeters = vphone_pg_display_size_mm(width, height, ppi);
         if ([dispDesc respondsToSelector:NSSelectorFromString(@"setScaleFactor:")])
             [dispDesc setValue:@(scale_factor) forKey:@"scaleFactor"];
         dispDesc.queue = obj->_displayQueue;
