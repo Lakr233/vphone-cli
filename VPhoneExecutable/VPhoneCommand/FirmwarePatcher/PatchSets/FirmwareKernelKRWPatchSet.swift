@@ -35,14 +35,23 @@ public enum FirmwareKernelKRWPatchSet {
         return "libvmapplekrw's tools are built for iOS and iPadOS; a \(family.osName) guest cannot run them. Leave out --krw, or turn off \(patches.joined(separator: " and "))."
     }
 
+    /// Which of them a VM with this preset and these choices of its own gets. A
+    /// preset file may turn them on without `--krw`.
+    public static func requested(preset: VPhonePatchPreset, blocked: [String] = [], allowed: [String] = []) -> Set<String> {
+        guard preset.patchSets.contains(.bundled(identifier)) else { return [] }
+        let selection = preset.selection.allowing(Set(allowed)).blocking(Set(blocked))
+        return Set(patches.filter(selection.includes))
+    }
+
     /// Why a machine cannot be cloned from a template built with `enabled`, or
     /// nil: a clone has libvmapplekrw exactly when its template does, so it is said both
     /// when it is missing and when nobody asked for it.
-    public static func templateConflict(isRequested: Bool, enabled: Set<String>) -> String? {
-        if isRequested {
-            return enabled.isSuperset(of: patches) ? nil : "--krw: the template was built without libvmapplekrw"
-        }
-        return enabled.isDisjoint(with: patches) ? nil : "the template was built with libvmapplekrw, and --krw was not given"
+    public static func templateConflict(requested: Set<String>, enabled: Set<String>) -> String? {
+        let built = enabled.intersection(patches)
+        guard built != requested else { return nil }
+        return requested.isSubset(of: built)
+            ? "the template was built with libvmapplekrw, and --krw was not given"
+            : "--krw: the template was built without libvmapplekrw"
     }
 
     /// Bundle identifier of the libvmapplekrw kext inside the kernel collection.

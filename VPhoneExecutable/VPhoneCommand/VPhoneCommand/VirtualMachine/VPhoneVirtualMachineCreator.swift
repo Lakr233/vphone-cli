@@ -129,8 +129,8 @@ public struct VPhoneVirtualMachineCreator {
             try createIndependent(options, outputs: outputs)
         case let .identifier(identifier):
             var template = try VPhoneMachineTemplates.template(identifier, in: library)
-            let conflicts = options.templateRequest.conflicts(with: template.key)
-                + [Self.krwConflict(options, template: template)].compactMap(\.self)
+            let conflicts = try options.templateRequest.conflicts(with: template.key)
+                + [krwConflict(options, template: template)].compactMap(\.self)
             guard conflicts.isEmpty else {
                 throw VPhoneMachineTemplateError.conflicts(identifier: template.identifier, options: conflicts)
             }
@@ -161,7 +161,7 @@ public struct VPhoneVirtualMachineCreator {
             }
             let template = try templateForCreate(options, outputs: outputs)
             // The key holds the kernel's patches, not the guest's.
-            if let conflict = Self.krwConflict(options, template: template) {
+            if let conflict = try krwConflict(options, template: template) {
                 throw VPhoneMachineTemplateError.conflicts(identifier: template.identifier, options: [conflict])
             }
             try cloneFromTemplate(template, options: options, outputs: outputs)
@@ -178,9 +178,10 @@ public struct VPhoneVirtualMachineCreator {
         }
     }
 
-    private static func krwConflict(_ options: Options, template: VPhoneMachineTemplate) -> String? {
-        FirmwareKernelKRWPatchSet.templateConflict(
-            isRequested: options.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
+    private func krwConflict(_ options: Options, template: VPhoneMachineTemplate) throws -> String? {
+        let preset = try options.patchPresetFile ?? VPhonePatchPresetStore.resolve(options.patchPreset).preset
+        return FirmwareKernelKRWPatchSet.templateConflict(
+            requested: FirmwareKernelKRWPatchSet.requested(preset: preset, allowed: options.allowedPatches),
             enabled: Set(VPhonePatchPresetStore.plan(forVM: template.url)?.enabledPatches ?? []),
         )
     }

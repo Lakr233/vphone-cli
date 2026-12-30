@@ -1321,14 +1321,35 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
-    func `a template with libvmapplekrw serves only --krw, and one without it only the rest`() {
-        let with = Set(FirmwareKernelKRWPatchSet.patches), half: Set = [FirmwareKernelKRWPatchSet.kernelKext]
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: with) == nil)
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: []) == nil)
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: []) != nil)
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: with) != nil)
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: half) != nil)
-        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: half) != nil)
+    func `a template with libvmapplekrw serves only those who ask for it, and one without it only the rest`() {
+        let both = Set(FirmwareKernelKRWPatchSet.patches), half: Set = [FirmwareKernelKRWPatchSet.kernelKext]
+        for wanted in [[], half, both] {
+            for built in [[], half, both] {
+                let conflict = FirmwareKernelKRWPatchSet.templateConflict(requested: wanted, enabled: built.union(["kernel-other"]))
+                #expect((conflict == nil) == (wanted == built))
+            }
+        }
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(requested: both, enabled: [])?.contains("without") == true)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(requested: [], enabled: both)?.contains("was not given") == true)
+    }
+
+    @Test
+    func `libvmapplekrw is asked for by --krw or by a preset that turns it on`() throws {
+        let patches = FirmwareKernelKRWPatchSet.patches, kext = FirmwareKernelKRWPatchSet.kernelKext
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            var own = preset
+            own.selection = own.selection.allowing([kext])
+            for (preset, blocked, allowed) in [(preset, [], []), (preset, [], patches), (preset, [kext], patches), (own, [], []), (own, [kext], [])] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion("26.4"), cloudOS: VPhoneVersion("26.4"),
+                    blocked: Set(blocked), allowed: Set(allowed),
+                )
+                #expect(FirmwareKernelKRWPatchSet.requested(preset: preset, blocked: blocked, allowed: allowed) == plan.enabled.intersection(patches))
+            }
+        }
+        var without = FirmwarePatchSetCatalog.standardPreset
+        without.patchSets.removeAll { $0 == .bundled(FirmwareKernelKRWPatchSet.identifier) }
+        #expect(FirmwareKernelKRWPatchSet.requested(preset: without, allowed: patches).isEmpty)
     }
 
     @Test

@@ -415,7 +415,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
             let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb)
             // There is nothing to patch without the restore tree: say that first.
             _ = try pipeline.findRestoreDirectory()
-            let extraKexts = try VPhoneFirmwareKernelcacheCommand.extraKexts(for: selection)
+            let extraKexts = try VPhoneFirmwareKernelcacheCommand.extraKexts(preset: resolved, selection: selection)
             let isReady = if !extraKexts.isEmpty, let native = try pipeline.nativeKernelcache() {
                 try KernelCacheMixer(recipes: .locate()).hasInjected(extraKexts, into: Data(contentsOf: native, options: .mappedIfSafe))
             } else if !selection.blockedPatches.contains(FirmwareResearchBoardPatchSet.kernelMix),
@@ -828,9 +828,11 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
     var krw = false
 
     /// What a VM with this selection links besides the kexts of its recipe.
-    static func extraKexts(for selection: VPhoneVirtualMachinePatchSelection) throws -> [URL] {
-        let kext = FirmwareKernelKRWPatchSet.kernelKext
-        guard selection.allowedPatches.contains(kext), !selection.blockedPatches.contains(kext) else { return [] }
+    static func extraKexts(preset: VPhonePatchPreset?, selection: VPhoneVirtualMachinePatchSelection) throws -> [URL] {
+        let requested = preset.map {
+            FirmwareKernelKRWPatchSet.requested(preset: $0, blocked: selection.blockedPatches, allowed: selection.allowedPatches)
+        }
+        guard requested?.contains(FirmwareKernelKRWPatchSet.kernelKext) == true else { return [] }
         return try [KernelCacheMixer.resolveVMAppleKRWKext()]
     }
 
@@ -860,9 +862,10 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         defer { try? workspace?.remove() }
         let directory = workspace?.machine ?? bundle.url
         let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb)
+        let selection = VPhonePatchPresetStore.selection(forVM: directory)
         let extraKexts = try krw
             ? [KernelCacheMixer.resolveVMAppleKRWKext()]
-            : Self.extraKexts(for: VPhonePatchPresetStore.selection(forVM: directory))
+            : Self.extraKexts(preset: VPhonePatchPresetStore.preset(named: selection.presetIdentifier, forVM: directory), selection: selection)
         let mixer = try KernelCacheMixer(recipes: .locate())
         if !extraKexts.isEmpty, let native = try pipeline.nativeKernelcache() {
             _ = try mixer.injectKexts(into: Data(contentsOf: native, options: .mappedIfSafe), extraKexts: extraKexts)
