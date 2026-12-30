@@ -1150,24 +1150,12 @@ int vphone_hv_snapshot_save_impl_with_ram_cb(const char *snap_dir, bool overwrit
         if (fd < 0) { fail_reason = "open ram.base failed"; rc = -1; }
         else if (ftruncate(fd, (off_t)vphone_hv_g_dram_size) != 0) { fail_reason = "ftruncate ram.base failed"; rc = -1; close(fd); }
         else {
-            const size_t pg_sz = VPHONE_PAGE_SZ;
-            for (uint64_t off = 0; off < vphone_hv_g_dram_size; off += pg_sz) {
-                const uint64_t *qw = (const uint64_t *)(vphone_hv_g_ram + off);
-                uint64_t acc = 0ULL;
-                for (size_t i = 0; i < pg_sz / 8U; i += 4U) {
-                    acc |= qw[i] | qw[i + 1U] | qw[i + 2U] | qw[i + 3U];
-                    if (acc != 0ULL) break;
-                }
-                if (acc != 0ULL) {
-                    if (pwrite(fd, vphone_hv_g_ram + off, pg_sz, (off_t)off) != (ssize_t)pg_sz) {
-                        fail_reason = "pwrite ram.base failed";
-                        rc = -1;
-                        break;
-                    }
-                }
+            if (!vphone_snap_write_sparse_ram(fd, 0, vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size)) {
+                fail_reason = "pwrite ram.base failed";
+                rc = -1;
             }
             if (rc == 0 && fsync(fd) != 0) { fail_reason = "fsync ram.base failed"; rc = -1; }
-            close(fd);
+            if (close(fd) != 0 && rc == 0) { fail_reason = "close ram.base failed"; rc = -1; }
         }
     }
 
