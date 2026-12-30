@@ -3,12 +3,16 @@
  * 1. Without the service in the framework, the descriptor keeps them in this process.
  * 2. Setting a shader cache path forwards it onto PGDeviceDescriptor and into PGRemoteTask.
  * 3. The device that vphone makes runs the kernel's graphics here and those of the guest's
- *    processes in the service, on the macOS of this Mac. */
+ *    processes in the service, on the macOS of this Mac.
+ * 4. Display physical size in millimeters round-trips through _PGDisplayNub float32 shared
+ *    state and AppleParavirtDisplay::get_dot_pitch's 25.46 multiplier to the exact guest PPI. */
 #import "../vphone_hv_embed.h"
 #import "../vphone_hv_gpu_internal.h"
 
 #import <limits.h>
+#import <math.h>
 #import <objc/runtime.h>
+#import <stdint.h>
 #import <stdlib.h>
 #import <sys/mman.h>
 
@@ -24,6 +28,7 @@
 - (void)createTaskID:(uint32_t)task taskRoot:(uint32_t)root length:(uint64_t)length restoring:(bool)restoring;
 - (nullable NSString *)cachePath;
 - (void)setBinaryVersion:(int)version;
+- (nullable void *)sharedState;
 @end
 
 @interface TestDescriptor : NSObject
@@ -63,6 +68,102 @@ static void test_cache_path_descriptor(void) {
 
     /* A descriptor without setCachePath:. */
     CHECK(!vphone_pg_set_cache_path((PGDeviceDescriptor *)[NSObject new], "/tmp/vphone-shader-cache-test"));
+}
+
+/* Matches AppleParavirtDisplay::get_dot_pitch(unsigned int *):
+ *   d0 = (double)((float)mode0_width / shared_width_mm);
+ *   return (uint32_t)fma(d0, 25.46, 0.5); */
+static uint32_t guest_paravirt_dot_pitch_from_shared_width(uint16_t mode_w, float shared_width_mm) {
+    const union { uint64_t bits; double value; } k25_46 = { 0x403975c28f5c28f6ULL };
+    float ratio = (float)mode_w / shared_width_mm;
+    return (uint32_t)fma((double)ratio, k25_46.value, 0.5);
+}
+
+static void test_display_size_dot_pitch(void) {
+    static const struct {
+        uint32_t w;
+        uint32_t h;
+        uint32_t ppi;
+    } presets[] = {
+        { 416U, 496U, 326U },   /* Watch7,18 (Apple Watch Series 11) */
+        { 750U, 1334U, 326U },  /* iPhone14,6 (iPhone SE 3) */
+        { 1179U, 2556U, 460U }, /* iPhone17,3 (iPhone 16) */
+        { 1170U, 2532U, 460U }, /* iPhone14,5 / 17,5 / 18,5 */
+        { 1206U, 2622U, 460U }, /* iPhone17,1 / 18,1 / 18,3 / 19,2 */
+        { 1320U, 2868U, 460U }, /* iPhone17,2 / 18,2 (Pro Max) */
+        { 1290U, 2796U, 460U }, /* iPhone17,4 (iPhone 16 Plus) */
+        { 1260U, 2736U, 460U }, /* iPhone18,4 (iPhone Air) */
+        { 1398U, 2034U, 460U }, /* iPhone19,4 (iPhone Duo cover) */
+        { 1242U, 2688U, 458U }, /* iPhone11,6 (iPhone XS Max) */
+        { 1488U, 2266U, 326U }, /* iPad16,1 / 16,2 (iPad mini) */
+        { 1640U, 2360U, 264U }, /* iPad15,3 / 15,4 / 15,7 / 15,8 */
+        { 2048U, 2732U, 264U }, /* iPad15,5 / 15,6 (iPad Air 13-inch) */
+        { 1668U, 2420U, 264U }, /* iPad16,3 / 16,4 / 17,1 / 17,2 */
+        { 2064U, 2752U, 264U }, /* iPad16,5 / 16,6 / 17,3 / 17,4 */
+        { 1920U, 1080U, 72U },  /* AppleTV5,3 (Apple TV HD) */
+        { 3840U, 2160U, 144U }, /* AppleTV14,1 (Apple TV 4K) */
+        { 1088U, 1088U, 264U }, /* HomeAccessory17,1 (HomeView) */
+        { 320U, 320U, 72U },    /* AudioAccessory5,1 (HomePod) */
+        { 2732U, 2048U, 326U }, /* RealityDevice14,1 (Vision Pro) */
+    };
+    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+        NSSize mm = vphone_pg_display_size_mm(presets[i].w, presets[i].h, presets[i].ppi);
+        CHECK(mm.width > 0.0 && mm.height > 0.0);
+        CHECK(guest_paravirt_dot_pitch_from_shared_width((uint16_t)presets[i].w, (float)mm.width) == presets[i].ppi);
+        CHECK(guest_paravirt_dot_pitch_from_shared_width((uint16_t)presets[i].h, (float)mm.height) == presets[i].ppi);
+    }
+
+    /* Out-of-range dimensions and PPI fall back to 1488x2266 @ 326 PPI. */
+    NSSize fallback_low = vphone_pg_display_size_mm(0U, 0U, 0U);
+    NSSize fallback_high = vphone_pg_display_size_mm(0x10000U, 0x10000U, 2000U);
+    NSSize expected_default = vphone_pg_display_size_mm(1488U, 2266U, 326U);
+    CHECK(fallback_low.width == expected_default.width && fallback_low.height == expected_default.height);
+    CHECK(fallback_high.width == expected_default.width && fallback_high.height == expected_default.height);
+    CHECK(guest_paravirt_dot_pitch_from_shared_width(1488U, (float)fallback_low.width) == 326U);
+}
+
+static void test_live_display_shared_state_dot_pitch(uint8_t *ram) {
+    static const struct {
+        uint32_t w;
+        uint32_t h;
+        uint32_t ppi;
+        uint32_t scale;
+    } cases[] = {
+        { 416U, 496U, 326U, 2U },   /* Watch7,18 */
+        { 1260U, 2736U, 460U, 3U }, /* iPhone18,4 */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        vphone_pg_bridge_t *pg = vphone_pg_create_ex(ram, RAM_BASE, RAM_PAGES * PAGE,
+                                                     cases[i].w, cases[i].h, cases[i].ppi, cases[i].scale,
+                                                     60U, NULL, NULL, NULL);
+        CHECK(pg);
+        id<PGDisplay> disp = pg_obj(pg)->_pgDisplay;
+        CHECK(disp != nil);
+        NSSize expected = vphone_pg_display_size_mm(cases[i].w, cases[i].h, cases[i].ppi);
+        NSSize dispMM = disp.sizeInMillimeters;
+        CHECK(dispMM.width == expected.width && dispMM.height == expected.height);
+        CHECK(guest_paravirt_dot_pitch_from_shared_width((uint16_t)cases[i].w, (float)dispMM.width) == cases[i].ppi);
+
+        Ivar nubIvar = class_getInstanceVariable(object_getClass(disp), "_nub");
+        if (nubIvar) {
+            id nub = object_getIvar(disp, nubIvar);
+            if (nub && [nub respondsToSelector:@selector(sharedState)]) {
+                const uint8_t *state = (const uint8_t *)[nub sharedState];
+                if (state) {
+                    uint16_t modeCount = 0;
+                    uint16_t modeWidth = 0;
+                    float sharedWidthMM = 0.0f;
+                    memcpy(&modeCount, state + 0x208, sizeof(modeCount));
+                    memcpy(&modeWidth, state + 0x210, sizeof(modeWidth));
+                    memcpy(&sharedWidthMM, state + 0x24, sizeof(sharedWidthMM));
+                    CHECK(modeCount == 1U);
+                    CHECK(modeWidth == (uint16_t)cases[i].w);
+                    CHECK(guest_paravirt_dot_pitch_from_shared_width(modeWidth, sharedWidthMM) == cases[i].ppi);
+                }
+            }
+        }
+        vphone_pg_destroy(pg);
+    }
 }
 
 static void test_device(uint8_t *ram) {
@@ -248,6 +349,7 @@ int main(void) {
     @autoreleasepool {
         test_framework_without_service();
         test_cache_path_descriptor();
+        test_display_size_dot_pitch();
         test_render_iosurface_null_guards();
         if (!MTLCreateSystemDefaultDevice()) {
             printf("GpuTaskTests: no GPU here, the device was not tested\n");
@@ -256,6 +358,7 @@ int main(void) {
         uint8_t *ram = mmap(NULL, RAM_PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
         CHECK(ram != MAP_FAILED);
         test_device(ram);
+        test_live_display_shared_state_dot_pitch(ram);
         test_device_shader_cache(ram);
         test_render_iosurface_device_guards(ram);
     }

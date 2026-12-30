@@ -46,6 +46,9 @@ bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framew
 extern const void *const k_vphone_pg_display_queue_key;
 /* Sets the private PGDeviceDescriptor.cachePath when cache_path is non-empty and supported. */
 bool vphone_pg_set_cache_path(PGDeviceDescriptor *descriptor, const char *cache_path);
+/* Computes PGDisplayDescriptor.sizeInMillimeters matching Virtualization.framework and
+ * AppleParavirtDisplay::get_dot_pitch, both of which use 25.46 mm/inch rather than 25.4. */
+NSSize vphone_pg_display_size_mm(uint32_t width, uint32_t height, uint32_t ppi);
 /* Holds or releases an App Nap / latency-critical activity assertion while vCPUs are running. */
 void vphone_hv_set_process_activity(bool active);
 
