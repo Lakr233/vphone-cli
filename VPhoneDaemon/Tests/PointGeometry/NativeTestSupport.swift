@@ -7,6 +7,17 @@ public enum LayoutWitness {
     nonisolated(unsafe) public static var onSemanticRead: (() -> Void)?
 }
 public func vp_display_layout() -> [String: Any] { LayoutWitness.reads += 1; return LayoutWitness.layout }
+public final class VPLayoutQuery {
+    private var started = false
+    public var readerPID: Int32 = 0
+    public func finishReading(_ bundle: String) { precondition(started && !bundle.isEmpty) }
+    public init() {}
+    public func read(_ bundle: String, confirming: Bool) -> [String: Any] {
+        precondition(confirming == started, "one live monitor per query, read before and after AX")
+        started = true
+        return vp_display_layout_for_application(bundle)
+    }
+}
 public func vp_display_layout_for_application(_ bundle: String) -> [String: Any] {
     LayoutWitness.application = bundle
     LayoutWitness.semanticReads += 1

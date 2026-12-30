@@ -317,6 +317,14 @@ NSDictionary<NSString *, id> * _Nonnull vp_display_layout(void);
 /// supplied bundle. The caller must verify foreground process ownership.
 /// An unreadable or capped scene inventory cannot establish uniqueness.
 NSDictionary<NSString *, id> * _Nonnull vp_display_layout_for_application(NSString * _Nonnull bundle);
+/// Each AX query owns its monitor for both live layout and CADisplay reads.
+/// Only a successful read-only query may return it for the same foreground PID.
+@interface VPLayoutQuery : NSObject
+@property(nonatomic) int32_t readerPID;
+- (void)finishReading:(NSString * _Nonnull)bundle NS_SWIFT_NAME(finishReading(_:));
+- (NSDictionary<NSString *, id> * _Nonnull)readBundle:(NSString * _Nonnull)bundle
+                                          confirming:(BOOL)confirming NS_SWIFT_NAME(read(_:confirming:));
+@end
 /// Raw pixels for a uniquely bound active display, without resizing or rotation.
 /// The response deadline does not release admission while a private call runs.
 /// Matching metadata is not an atomic epoch or proof of content/color fidelity.
