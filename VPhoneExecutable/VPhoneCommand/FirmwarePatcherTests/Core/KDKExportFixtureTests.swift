@@ -110,6 +110,75 @@ struct KDKExportFixtureTests {
         #expect(try second.export() == output)
     }
 
+    /// FairPlay loads a page in one function and uses it, with the low bits in an
+    /// instruction, in another one that a signed table leads to. Only what keeps its
+    /// place in a page is right there.
+    @Test func imageWithUnfoundPageUsesKeepsPagePositions() throws {
+        let text: UInt64 = 0xFFFF_FE00_0712_AC70, code: UInt64 = 0xFFFF_FE00_0822_45B0
+        func writer(_ references: [KDKReference], in name: String = "com.test.kext") throws -> KDKImageExport {
+            func segment(_ name: String, _ address: UInt64, _ size: UInt64, file: UInt64, section: String?, at start: UInt64 = 0) -> KDKMachO.Segment {
+                let sections = section.map {
+                    [KDKMachO.Section(name: $0, segmentName: name, address: address + start, size: size - start, offset: UInt32(file + start), align: 4,
+                                      relocationOffset: 0, relocationCount: 0, flags: 0, reserved1: 0, reserved2: 0, reserved3: 0)]
+                } ?? []
+                return .init(command: KDKMachO.lcSegment64, commandSize: UInt32(72 + 80 * sections.count), name: name, address: address, memorySize: size,
+                             fileOffset: file, fileSize: size, maxProtection: 5, initialProtection: 5, sectionCount: UInt32(sections.count), flags: 0, sections: sections)
+            }
+            func image(_ type: UInt32, _ loads: [UInt8], count: Int) -> [UInt8] {
+                KDKMachO.Header(magic: KDKMachO.magic64, cpuType: 0x0100_000C, cpuSubtype: 2, fileType: type,
+                                commandCount: UInt32(count), commandsSize: UInt32(loads.count), flags: 0, reserved: 0).bytes + loads
+            }
+            var outer: [UInt8] = [], inner: [UInt8] = []
+            KDKMachO.write(segment("__TEXT", text, 0x1000, file: 0x1000, section: nil), to: &outer)
+            KDKMachO.write(segment("__TEXT_EXEC", code, 0x100, file: 0x2000, section: nil), to: &outer)
+            KDKMachO.write(segment("__TEXT", text, 0x1000, file: 0x1000, section: "__const", at: 0x700), to: &inner)
+            KDKMachO.write(segment("__TEXT_EXEC", code, 0x100, file: 0x2000, section: "__text"), to: &inner)
+            outer.appendLE(KDKMachO.lcFilesetEntry)
+            outer.appendLE(UInt32(64))
+            outer.appendLE(text)
+            outer.appendLE(UInt64(0x1000))
+            outer.appendLE(UInt32(32))
+            outer.appendLE(UInt32(0))
+            outer += Array(name.utf8)
+            outer.padTo(144 + 64)
+            var bytes = image(0xC, outer, count: 3)
+            bytes.padTo(0x1000)
+            bytes += image(0xB, inner, count: 2)
+            bytes.padTo(0x1700)
+            bytes += [UInt8](repeating: 0xC0, count: 0x900)
+            for (pc, page) in [(code, text + 0x1000), (code + 4, code)] {
+                try bytes += #require(ARM64Encoder.encodeADRP(rd: 8, pc: pc, target: page))
+            }
+            bytes += [UInt8](repeating: 0xCE, count: 0xF8)
+            let collection = try KDKKernelCollection(Data(bytes))
+            return try .init(collection: collection, image: collection.image(name), baseAddress: 0, symbols: [], references: references, addressOnlyBinds: true)
+        }
+        // The second page of __TEXT begins in the header and has contents too.
+        let pages = [KDKReference(kind: 5, source: code, target: (text + 0x1000) & ~0xFFF), KDKReference(kind: 5, source: code + 4, target: code & ~0xFFF)]
+        let uses = pages.map { KDKReference(kind: 6, source: $0.source + 8, target: $0.target, extra: $0.source) }
+        var kept = try writer(pages), packed = try writer(pages + uses), kernel = try writer(pages, in: KDKKernelCollection.kernelIdentifier)
+        let output = try [UInt8](kept.export())
+        try packed.layout()
+        try kernel.layout()
+        for address in [text + 0x700, text + 0xFF0, code, code + 8] {
+            #expect(try kept.remap(address) & 0xFFF == address & 0xFFF)
+        }
+        #expect(try kept.remap(text) == 0)
+        #expect(kept.sections.map(\.align) == [12, 12])
+        #expect(try kept.sections.map { UInt64($0.offset) } == [kept.remap(text + 0x700), kept.remap(code)])
+        #expect(kept.sections.map { output[Int($0.offset) + 0x10] } == [0xC0, 0xCE])
+        #expect(kept.segments.map(\.fileSize) == [0x4000, 0x4000])
+        try kept.adjustReferences()
+        let start = try Int(kept.remap(code))
+        #expect(try KDKInstruction.adrp(kept.data.le(UInt32.self, start), UInt64(start)) == kept.remap(text + 0x700) & ~0xFFF)
+        #expect(KDKInstruction.adrp(kept.data.le(UInt32.self, start + 4), UInt64(start + 4)) == UInt64(start) & ~0xFFF)
+        for other in [packed, kernel] {
+            #expect(try other.remap(text + 0x700) == 0x700)
+            #expect(try other.remap(code) & 0xFFF == 0)
+            #expect(other.sections.map(\.align) == [4, 4])
+        }
+    }
+
     @Test func cacheAddressExportKeepsVMAddresses() throws {
         let (collection, image, symbols, _) = try Self.fixture()
         var writer = try KDKImageExport(collection: collection, image: image, baseAddress: 0, symbols: symbols, references: [], addressOnlyBinds: true)

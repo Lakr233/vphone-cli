@@ -50,10 +50,14 @@ extension KDKImageExport {
             }
             let target = ref.kind == 5 ? exactADRP[ref.source]?.target ?? ref.target : ref.target
             var mapped = try? remap(target)
-            if mapped == nil, ref.kind == 5 {
+            // Only the page is known of an ADRP without a use. In an image that keeps
+            // page positions it moved with the contents, even where the old one began
+            // in the header, which did not.
+            if ref.kind == 5, mapped == nil || (keepsPagePositions && exactADRP[ref.source] == nil) {
                 let page = target & ~UInt64(0xFFF)
                 if let m = mappings.first(where: { page <= $0.original.address + $0.original.memorySize && page + 0xFFF >= $0.original.address }) {
-                    mapped = m.start & ~UInt64(0xFFF)
+                    let moved = keepsPagePositions ? page &- (m.original.address & ~UInt64(0xFFF)) : 0
+                    mapped = (m.start & ~UInt64(0xFFF)) &+ moved
                 }
             }
             if let mapped {
