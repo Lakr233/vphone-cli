@@ -68,6 +68,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
     private lazy var preset = VPhonePopUp<String> { [weak self] in self?.choosePreset($0) }
     private let spinner = NSProgressIndicator.spinner(.small)
     private let featureStack = VPhoneStackView.horizontal([])
+    private let noFeaturesLabel = VPhoneLabel(String(localized: "This preset has no options"), .secondary)
     private var features: [(feature: VPhoneLaunchpadPatchCatalog.Feature, box: VPhoneCheckbox)] = []
 
     private lazy var searchField = VPhoneSearchField(
@@ -78,10 +79,19 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         let title = VPhoneLabel(String(localized: "Preset"))
         title.fixedWidth()
         preset.setAccessibilityLabel(title.text)
-        let header = VPhoneStackView.horizontal(
-            insets: NSEdgeInsets(horizontal: 16, vertical: 12),
-            [title, preset, spinner, featureStack, VPhoneSpacer(), searchField.width(220)],
+        let topRow = VPhoneStackView.horizontal(
+            [title, preset, spinner, VPhoneSpacer(), searchField.width(220)],
         )
+        let optionsRow = VPhoneStackView.horizontal(
+            [featureStack, noFeaturesLabel, VPhoneSpacer()],
+        ).height(18)
+        let header = VPhoneStackView.vertical(
+            spacing: 8,
+            insets: NSEdgeInsets(horizontal: 16, vertical: 12),
+            [],
+        )
+        header.addFullWidth(topRow)
+        header.addFullWidth(optionsRow)
         // More than the list, and less than the label, which it would stretch.
         header.setHuggingPriority(.init(500), for: .vertical)
         return header
@@ -96,6 +106,8 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         spinner.alphaValue = editor.isLoading ? 1 : 0
         spinner.setAccessibilityElement(editor.isLoading)
         setFeatures(catalog?.offeredFeatures ?? [])
+        featureStack.isHidden = features.isEmpty
+        noFeaturesLabel.isHidden = catalog == nil || !features.isEmpty
         for (feature, box) in features {
             box.isOn = catalog.map { editor.selection.isOn(feature, in: $0) } ?? false
             box.isEnabled = isEditable && editor.listed != nil
@@ -108,7 +120,6 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
             (feature, VPhoneCheckbox(feature.title, help: feature.summary) { [editor] in editor.set(feature, on: $0) })
         }
         featureStack.setViews(features.map(\.box))
-        featureStack.isHidden = features.isEmpty
     }
 
     private func choosePreset(_ identifier: String) {

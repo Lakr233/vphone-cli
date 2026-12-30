@@ -2669,6 +2669,40 @@
         }
       }
     },
+    "Advanced" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고급"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nâng cao"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高级"
+          }
+        }
+      }
+    },
     "Advanced Options" : {
       "localizations" : {
         "en" : {
@@ -8831,6 +8865,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实验性"
+          }
+        }
+      }
+    },
+    "Enable before starting to let guest tools (vmapplephyrw) read and write physical memory through HVC #0 for this boot only. Not saved to config.plist." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable before starting to let guest tools (vmapplephyrw) read and write physical memory through HVC #0 for this boot only. Not saved to config.plist."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起動前にオンにすると、この起動中のみゲストツール（vmapplephyrw）が HVC #0 経由で物理メモリを読み書きできます。config.plist には保存されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시작하기 전에 켜면 이번 부팅 동안에만 게스트 도구(vmapplephyrw)가 HVC #0을 통해 물리 메모리를 읽고 쓸 수 있습니다. config.plist에는 저장되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật trước khi khởi động để cho phép công cụ máy khách (vmapplephyrw) đọc và ghi bộ nhớ vật lý qua HVC #0 chỉ trong lần khởi động này. Không lưu vào config.plist."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动前开启后，允许访客工具（vmapplephyrw）在本次启动期间通过 HVC #0 读写物理内存。不会写入 config.plist。"
           }
         }
       }
@@ -16069,6 +16137,40 @@
         }
       }
     },
+    "Unable to determine whether Physical Memory Access is enabled for this running machine." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to determine whether Physical Memory Access is enabled for this running machine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のこのマシンで物理メモリアクセスが有効かどうかを確認できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중인 이 머신에서 물리 메모리 접근이 켜져 있는지 확인할 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể xác định liệu Truy cập bộ nhớ vật lý có đang bật cho máy ảo đang chạy này hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确定当前运行中的虚拟机是否已开启物理内存访问。"
+          }
+        }
+      }
+    },
     "Unable to extract the downloaded archive. Download it again." : {
       "localizations" : {
         "en" : {
@@ -20231,6 +20333,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实体 Mac"
+          }
+        }
+      }
+    },
+    "Physical Memory Access" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Physical Memory Access"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "物理メモリアクセス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "물리 메모리 접근"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Truy cập bộ nhớ vật lý"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "物理内存访问"
           }
         }
       }

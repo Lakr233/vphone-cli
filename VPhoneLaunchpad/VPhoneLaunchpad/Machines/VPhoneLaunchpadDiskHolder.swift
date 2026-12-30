@@ -63,6 +63,66 @@ nonisolated struct VPhoneLaunchpadDiskHolder: Hashable, Sendable, CustomStringCo
         return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Reads `argv` of `pid` via `KERN_PROCARGS2`, or nil when the process
+    /// cannot be inspected (gone, different user, or kernel refused).
+    static func processArguments(of pid: pid_t) -> [String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+            return nil
+        }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+            return nil
+        }
+        return parseProcArgs2(Data(buffer.prefix(size)))
+    }
+
+    /// Parses a `KERN_PROCARGS2` buffer (`argc`, `exec_path`, NUL padding, `argv[0..<argc]`).
+    static func parseProcArgs2(_ data: Data) -> [String]? {
+        guard data.count >= MemoryLayout<Int32>.size else { return nil }
+        let argc = data.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+        guard argc > 0 else { return nil }
+        var index = MemoryLayout<Int32>.size
+        while index < data.count, data[index] != 0 { index += 1 }
+        while index < data.count, data[index] == 0 { index += 1 }
+        var arguments: [String] = []
+        arguments.reserveCapacity(min(argc, 64))
+        while index < data.count, arguments.count < argc {
+            let start = index
+            while index < data.count, data[index] != 0 { index += 1 }
+            arguments.append(String(decoding: data[start ..< index], as: UTF8.self))
+            index += 1
+        }
+        return arguments.count == argc ? arguments : nil
+    }
+
+    /// Whether `arguments` enables the `phyrw` feature via `--enable-feature phyrw`,
+    /// `--enable-feature=phyrw`, or a comma-separated feature list.
+    static func enablesPhysRW(in arguments: [String]) -> Bool {
+        func hasPhysRW(_ value: String) -> Bool {
+            value.split(separator: ",").contains {
+                $0.trimmingCharacters(in: .whitespaces).lowercased() == "phyrw"
+            }
+        }
+        var index = 0
+        while index < arguments.count {
+            let arg = arguments[index]
+            if arg == "--enable-feature", index + 1 < arguments.count {
+                if hasPhysRW(arguments[index + 1]) { return true }
+                index += 2
+                continue
+            }
+            if arg.hasPrefix("--enable-feature="),
+               hasPhysRW(String(arg.dropFirst("--enable-feature=".count)))
+            {
+                return true
+            }
+            index += 1
+        }
+        return false
+    }
+
     /// The processes `lsof -F pn` lists for each disk in `diskOwners`, by the
     /// owner of that disk and in PID order. Launchpad itself (`excluding`)
     /// holds a disk only while its meter maps the extents, and is left out.

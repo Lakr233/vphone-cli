@@ -483,6 +483,7 @@
             let frida = active == "experimental"
             // Minimal leaves the kernel stock and offers userspace debugging.
             let minimal = active == "minimal"
+            let krwAvailable = !["tvos", "tvos-4k", "homepod-mini", "homeview", "watchos", "visionos"].contains(active)
             let blocked = machine ? #"["kernel-cfw-debugger","dyld-cfw-camera","ibss-cfw-serial_label"]"# : "[]"
             let records = machine ? #""installed":true,"receiptRecorded":true,"pendingPatches":3,"# : ""
             func pending(_ part: String, _ value: Bool = false) -> String {
@@ -500,13 +501,14 @@
             let json = """
             {"activePreset":"\(active)","blockedPatches":\(blocked),"allowedPatches":[],\(records)
              "presets":[
-               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.guest.system"]},
-               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.kernel.frida","com.vphone.patchset.guest.system"]},
-               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.restore.image","com.vphone.patchset.guest.system"]}
+               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.guest.system","com.vphone.patchset.krw"]},
+               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.kernel.frida","com.vphone.patchset.guest.system","com.vphone.patchset.krw"]},
+               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.restore.image","com.vphone.patchset.guest.system","com.vphone.patchset.krw"]}
              ],
              "features":[
                {"identifier":"userspace-debugging","title":"Userspace debugging","summary":"Binary patches to the kernel and TXM, and a re-signed debugserver, so it attaches to any process in the guest, Apple's daemons and platform binaries included. Developer Mode alone debugs only apps that allow it.","patches":["filesystem-exp-debugserver","kernel-cfw-debugger"],"available":\(minimal)},
-               {"identifier":"trusted-darwinos","title":"Trusted darwinOS environment","summary":"Restores the guest in the environment cloudOS runs in, which lets cryptexes be installed and mounted while it runs instead of restoring for every change to the system. Developer Mode does not work in it: TXM runs only platform code there, so apps built with Xcode do not launch. Leave it off for app development.","patches":["filesystem-exp-trusted_darwinos"],"available":\(minimal)}
+               {"identifier":"trusted-darwinos","title":"Trusted darwinOS environment","summary":"Restores the guest in the environment cloudOS runs in, which lets cryptexes be installed and mounted while it runs instead of restoring for every change to the system. Developer Mode does not work in it: TXM runs only platform code there, so apps built with Xcode do not launch. Leave it off for app development.","patches":["filesystem-exp-trusted_darwinos"],"available":\(minimal)},
+               {"identifier":"libvmapplekrw","title":"Kernel read and write (libvmapplekrw)","summary":"Links the libvmapplekrw kernel extension into the kernelcache and installs /usr/bin/vmapplekrw and its libkrw plugin, without disabling kernel protections.","patches":["kernel-exp-vmapplekrw_kext","system-vmapplekrw-exp-tools"],"available":\(krwAvailable)}
              ],
              "patches":[
                {"identifier":"avpbooter-boot-dgst_bypass","title":"AVPBooter digest bypass","summary":"Accepts the resealed boot images instead of the stock digests.","patchSet":"com.vphone.patchset.bootchain","patchSetName":"Boot Chain","target":"AVPBooter","applicability":"any","bootEssential":true,"inPreset":true,"enabled":true\(pending("AVPBooter"))},
@@ -518,7 +520,9 @@
                {"identifier":"kernel-exp-frida_thread_set_state_entitlement_flag","title":"Frida thread state entitlement","summary":"Lets Stalker set thread state without the entitlement the kernel asks for.","patchSet":"com.vphone.patchset.kernel.frida","patchSetName":"Frida Stalker","target":"kernelcache","applicability":"cloudOS 26.4+","bootEssential":false,"inPreset":\(frida),"enabled":\(frida)\(pending("kernelcache"))},
                {"identifier":"kernel-exp-frida_vm_map_delete_immutable_code","title":"Frida immutable code unmap","summary":"Allows Stalker to unmap the immutable code it rewrote.","patchSet":"com.vphone.patchset.kernel.frida","patchSetName":"Frida Stalker","target":"kernelcache","applicability":"cloudOS 26.4+","bootEssential":false,"inPreset":\(frida),"enabled":\(frida)\(pending("kernelcache"))},
                {"identifier":"system-vphoned-boot-install","title":"Guest vphoned","summary":"Installs vphoned and its launch daemon into the guest.","patchSet":"com.vphone.patchset.guest.system","patchSetName":"Guest System","target":"Guest filesystem","applicability":"any","bootEssential":true,"inPreset":true,"enabled":true\(pending("Guest"))},
-               {"identifier":"dyld-cfw-camera","title":"Camera in the shared cache","summary":"Points the camera stack at the virtual camera.","patchSet":"com.vphone.patchset.guest.system","patchSetName":"Guest System","target":"dyld shared cache","applicability":"any","bootEssential":false,"inPreset":true,"enabled":true\(pending("Guest", true))}
+               {"identifier":"dyld-cfw-camera","title":"Camera in the shared cache","summary":"Points the camera stack at the virtual camera.","patchSet":"com.vphone.patchset.guest.system","patchSetName":"Guest System","target":"dyld shared cache","applicability":"any","bootEssential":false,"inPreset":true,"enabled":true\(pending("Guest", true))},
+               {"identifier":"kernel-exp-vmapplekrw_kext","title":"libvmapplekrw kernel extension","summary":"Links dev.owngoal.libvmapplekrw into the guest kernelcache and stamps its anchor.","patchSet":"com.vphone.patchset.krw","patchSetName":"libvmapplekrw","target":"kernelcache","applicability":"any","bootEssential":false,"inPreset":false,"enabled":false\(pending("kernelcache"))},
+               {"identifier":"system-vmapplekrw-exp-tools","title":"libvmapplekrw guest tools","summary":"Installs /usr/bin/vmapplekrw and /usr/lib/libkrw/libkrw-vmapplekrw.dylib into the guest.","patchSet":"com.vphone.patchset.krw","patchSetName":"libvmapplekrw","target":"/usr/bin/vmapplekrw","applicability":"any","bootEssential":false,"inPreset":false,"enabled":false\(pending("Guest"))}
              ]}
             """
             return try? JSONDecoder().decode(VPhoneLaunchpadPatchCatalog.self, from: Data(json.utf8))

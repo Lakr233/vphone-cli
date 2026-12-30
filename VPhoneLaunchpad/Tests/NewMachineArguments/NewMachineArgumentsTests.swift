@@ -69,6 +69,7 @@ final class NewMachineArgumentsRun {
             await refuse(name, setUp)
         }
         try await names()
+        try await physRWLaunch()
         try await repairs()
 
         try write()
@@ -212,7 +213,9 @@ final class NewMachineArgumentsRun {
         try FileManager.default.removeItem(at: refuse)
 
         try list([renamed, neighbour])
+        library.setPhysRWEnabled(true, for: machine)
         await library.rename(machine, to: renamed.name)
+        expect(!library.isPhysRWEnabled(machine) && library.isPhysRWEnabled(renamed), "the renamed machine lost its phyrw toggle")
         expect(library.creations[machine] == nil && library.maintenance[machine] == nil, "the old name keeps its results")
         for suffix in ["-create", "-dfu", "-maintenance", "-usb"] {
             expect(text(log(machine, suffix)) == nil, "the old name keeps its log \(suffix)")
@@ -226,6 +229,7 @@ final class NewMachineArgumentsRun {
 
         try list([neighbour])
         await library.delete(renamed)
+        expect(!library.isPhysRWEnabled(renamed), "a deleted machine keeps its phyrw toggle")
         expect(library.maintenance[renamed] == nil, "a deleted machine keeps its maintenance")
         for suffix in ["-create", "-patch", "-dfu", "-maintenance", "-usb"] {
             expect(text(log(renamed, suffix)) == nil, "a deleted machine keeps its log \(suffix)")
@@ -234,6 +238,89 @@ final class NewMachineArgumentsRun {
         expect(text(log(machine))?.hasPrefix("console") == true, "the console log is gone")
         expect(text(log(neighbour)) == "neighbour", "the deletion took a log of another machine")
         expect(library.actionError == nil, "\(library.actionError?.message ?? "") \(library.actionError?.detail ?? "")")
+    }
+
+    // MARK: - Physical Memory Access
+
+    /// `--enable-feature phyrw` is passed only when toggled on for a machine
+    /// whose bound Core Bundle advertises `--enable-feature`, applies to that
+    /// single boot only, does not lock the cache on failed `--help` probes, and
+    /// is never written to `config.plist`.
+    private func physRWLaunch() async throws {
+        let files = FileManager.default
+        let folder = work.appendingPathComponent("phyrw")
+        let calls = folder.appendingPathComponent("calls")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: calls)
+        let supported = versions[0]
+        let unsupported = versions[1]
+        let helpFailMarker = VPhoneLaunchpadBundleStore.root.appendingPathComponent("\(supported)-help-fail")
+        try Data().write(to: VPhoneLaunchpadBundleStore.root.appendingPathComponent("\(unsupported)-no-feature"))
+        model.bundles.applyPreview(launchFeatureSupport: [:])
+
+        let machine = VPhoneLaunchpadMachinePath(libraryRoot: folder.path, name: "phyrw-vm")
+        try files.createDirectory(at: machine.url, withIntermediateDirectories: true)
+        try library.bind(machine, VPhoneLaunchpadMachineBinding(bundle: supported))
+
+        func expect(_ isTrue: Bool, _ what: String) {
+            if !isTrue {
+                failures.append("phyrw: \(what)")
+            }
+        }
+        func callLines() throws -> [String] {
+            try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
+
+        // A failing --help probe (e.g. before execution policy registration)
+        // must return false without caching so a subsequent probe can succeed.
+        try Data().write(to: helpFailMarker)
+        expect(await model.bundles.probeLaunchFeatureSupport(supported) == false, "failing --help probe returned true")
+        expect(model.bundles.supportsLaunchFeature(supported) == nil, "failing --help probe locked cache to false")
+        try files.removeItem(at: helpFailMarker)
+        expect(await model.bundles.probeLaunchFeatureSupport(supported) == true, "retry after --help failure did not succeed")
+        expect(model.bundles.supportsLaunchFeature(supported) == true, "successful probe did not cache true")
+
+        await library.start(machine)
+        try await Task.sleep(for: .milliseconds(200))
+        expect(try callLines().last == "\(supported) vm launch phyrw-vm --library-root \(folder.path)", "off passed unexpected args: \(try callLines().last ?? "")")
+
+        // Enabling phyrw applies to the next single launch only and clears
+        // after launch so a second start does not carry --enable-feature phyrw.
+        library.setPhysRWEnabled(true, for: machine)
+        await library.start(machine)
+        try await Task.sleep(for: .milliseconds(200))
+        expect(try callLines().last == "\(supported) vm launch phyrw-vm --library-root \(folder.path) --enable-feature phyrw", "on did not pass --enable-feature phyrw: \(try callLines().last ?? "")")
+        expect(!library.isPhysRWEnabled(machine), "one-shot phyrw toggle was not cleared after start")
+        expect(library.runningPhysRWState(machine) == nil, "activePhysRW stayed set after process exited")
+
+        await library.start(machine)
+        try await Task.sleep(for: .milliseconds(200))
+        expect(try callLines().last == "\(supported) vm launch phyrw-vm --library-root \(folder.path)", "second launch still passed --enable-feature phyrw: \(try callLines().last ?? "")")
+
+        // Unsupported Core Bundle: does not pass --enable-feature phyrw even if toggled on.
+        try library.bind(machine, VPhoneLaunchpadMachineBinding(bundle: unsupported))
+        library.setPhysRWEnabled(true, for: machine)
+        await library.start(machine)
+        try await Task.sleep(for: .milliseconds(200))
+        expect(try callLines().last == "\(unsupported) vm launch phyrw-vm --library-root \(folder.path)", "unsupported bundle received --enable-feature phyrw: \(try callLines().last ?? "")")
+        expect(model.bundles.supportsLaunchFeature(unsupported) == false, "unsupported bundle probe cached true")
+        expect(!files.fileExists(atPath: machine.url.appendingPathComponent("config.plist").path), "phyrw wrote config.plist")
+
+        // External process argv parsing (KERN_PROCARGS2 format and flag variants).
+        var procArgs = Data()
+        var argc = Int32(4)
+        withUnsafeBytes(of: &argc) { procArgs.append(contentsOf: $0) }
+        procArgs.append(contentsOf: "/usr/local/bin/vphone-hv\0\0\0".utf8)
+        procArgs.append(contentsOf: "vphone-hv\0--config\0--enable-feature\0phyrw\0".utf8)
+        let parsed = VPhoneLaunchpadDiskHolder.parseProcArgs2(procArgs)
+        expect(parsed == ["vphone-hv", "--config", "--enable-feature", "phyrw"], "parseProcArgs2 returned \(String(describing: parsed))")
+        expect(VPhoneLaunchpadDiskHolder.enablesPhysRW(in: parsed ?? []), "enablesPhysRW missed --enable-feature phyrw")
+        expect(VPhoneLaunchpadDiskHolder.enablesPhysRW(in: ["vphone-hv", "--enable-feature=phyrw"]), "enablesPhysRW missed =phyrw")
+        expect(VPhoneLaunchpadDiskHolder.enablesPhysRW(in: ["vphone-hv", "--enable-feature", "other,phyrw"]), "enablesPhysRW missed comma list")
+        expect(!VPhoneLaunchpadDiskHolder.enablesPhysRW(in: ["vphone-hv", "--config", "/tmp/phyrw/config.plist"]), "enablesPhysRW falsely matched path")
+
+        library.setPhysRWEnabled(false, for: machine)
+        model.bundles.applyPreview(launchFeatureSupport: Dictionary(uniqueKeysWithValues: versions.map { ($0, true) }))
     }
 
     // MARK: - Repairs

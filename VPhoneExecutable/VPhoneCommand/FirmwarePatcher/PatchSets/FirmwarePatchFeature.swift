@@ -41,6 +41,19 @@ public struct FirmwarePatchFeature: Sendable, Hashable, Identifiable {
             guard let patch = part.first(where: declared.contains) else { return nil }
             result.insert(patch)
         }
+        let nonIOSFamilyPresets: Set<String> = [
+            VPhonePatchPreset.homePodMiniIdentifier,
+            VPhonePatchPreset.homeViewIdentifier,
+            VPhonePatchPreset.tvOSIdentifier,
+            VPhonePatchPreset.tvOS4KIdentifier,
+            VPhonePatchPreset.watchOSIdentifier,
+            VPhonePatchPreset.visionOSIdentifier,
+        ]
+        if !result.isDisjoint(with: FirmwareKernelKRWPatchSet.patches),
+           nonIOSFamilyPresets.contains(preset.identifier)
+        {
+            return nil
+        }
         let refused: [String] = switch preset.identifier {
         case VPhonePatchPreset.homePodMiniIdentifier:
             FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: result)
@@ -146,6 +159,21 @@ extension FirmwarePatchSetCatalog {
         parts: [[FirmwareRestoreImagePatchSet.trustedDarwinOS]],
     )
 
+    /// Opt-in `libvmapplekrw` kernel extension and guest userspace tools for
+    /// kernel read and write on iPhone and iPad guests. Links
+    /// `dev.owngoal.libvmapplekrw` into the kernelcache via `kmutil` and
+    /// installs `/usr/bin/vmapplekrw` and its `libkrw` plugin without disabling
+    /// kernel protections.
+    public static let kernelReadWrite = FirmwarePatchFeature(
+        identifier: "libvmapplekrw",
+        title: "Kernel read and write (libvmapplekrw)",
+        summary: "Links the libvmapplekrw kernel extension into the kernelcache and installs /usr/bin/vmapplekrw and its libkrw plugin, without disabling kernel protections.",
+        parts: [
+            [FirmwareKernelKRWPatchSet.kernelKext],
+            [FirmwareKernelKRWPatchSet.guestTools],
+        ],
+    )
+
     /// The features the bundle offers.
-    public static let features: [FirmwarePatchFeature] = [userspaceDebugging, trustedDarwinOS]
+    public static let features: [FirmwarePatchFeature] = [userspaceDebugging, trustedDarwinOS, kernelReadWrite]
 }

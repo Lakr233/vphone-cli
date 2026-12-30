@@ -42,6 +42,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         observe { $0.updateState() }
         observe { $0.summary.message = $0.message }
         observe { $0.updateUSB() }
+        observe { $0.updatePhysRW() }
         observe { $0.updateFirmware() }
         observe { $0.updateCoreBundle() }
         observe { $0.updateHardware() }
@@ -87,7 +88,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     }()
 
     private lazy var pagesView = VPhoneFormPagesView<Page>([
-        (.general, [firmware, coreBundle, identity]),
+        (.general, [firmware, coreBundle, identity, advanced]),
         (.hardware, [hardware, network]),
         (.patches, [VPhoneLaunchpadMachinePatchesView(model: model, inspector: state)]),
     ], selected: state.page)
@@ -238,6 +239,65 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         }
         usbButton.isHidden = state == .unsupported || state == .connecting || state == .disconnecting
         usbButton.title = state == .connected ? String(localized: "Disconnect") : String(localized: "Connect")
+    }
+
+    // MARK: - Advanced
+
+    private lazy var advanced = VPhoneFormSection(
+        String(localized: "Advanced"),
+        [physRWRow],
+    )
+
+    private static var physRWHelp: String {
+        String(localized: "Enable before starting to let guest tools (vmapplephyrw) read and write physical memory through HVC #0 for this boot only. Not saved to config.plist.")
+    }
+
+    private static var physRWUnknownHelp: String {
+        String(localized: "Unable to determine whether Physical Memory Access is enabled for this running machine.")
+    }
+
+    private lazy var physRWSwitch = VPhoneSwitch { [state, model] isOn in
+        model.machines.setPhysRWEnabled(isOn, for: state.machine.path)
+    }
+
+    private lazy var physRWRow = VPhoneFormRow.toggle(
+        String(localized: "Physical Memory Access"),
+        physRWSwitch,
+        help: Self.physRWHelp,
+    )
+
+    private func updatePhysRW() {
+        let path = state.machine.path
+        let version = library.bundleVersion(for: path)
+        let isInstalled = version.map(model.bundles.selectableVersions.contains) ?? false
+        let supported: Bool? = if let version, isInstalled {
+            model.bundles.supportsLaunchFeature(version)
+        } else {
+            false
+        }
+        if let version, isInstalled, supported == nil {
+            model.bundles.probeLaunchFeatureSupportIfNeeded(version)
+        }
+        let runState = library.state(of: path)
+        if runState == .running {
+            let active = library.runningPhysRWState(path)
+            physRWSwitch.isOn = active == true
+            physRWRow.isEnabled = false
+            physRWRow.toolTip = if active == nil {
+                Self.physRWUnknownHelp
+            } else if supported == false, isInstalled {
+                String(localized: "Needs a Newer Core Bundle")
+            } else {
+                Self.physRWHelp
+            }
+        } else {
+            let isSupported = supported == true
+            physRWSwitch.isOn = isSupported && library.isPhysRWEnabled(path)
+            physRWRow.isEnabled = runState == .stopped && isSupported
+            physRWRow.toolTip = supported == false && isInstalled
+                ? String(localized: "Needs a Newer Core Bundle")
+                : Self.physRWHelp
+        }
     }
 
     // MARK: - Firmware

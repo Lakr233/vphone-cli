@@ -29,6 +29,14 @@ final class VPhoneLaunchpadMachineLibrary {
     /// Machines whose console printed a panic since Launchpad last started
     /// them. The console text itself stays in the log file.
     private(set) var panicked: Set<Path> = []
+    /// Machines opted in to `--enable-feature phyrw` for their next launch.
+    /// Consumed once started so it applies to that single boot only; never
+    /// persisted to `config.plist`.
+    private(set) var physRWEnabled: Set<Path> = []
+    /// Actual `phyrw` state of each running machine when known (`true`/`false`),
+    /// either from this session's launch or inspected from the running
+    /// `vphone-hv` process's arguments; absent when stopped or unreadable.
+    private(set) var activePhysRW: [Path: Bool] = [:]
     private(set) var creations: [Path: VPhoneLaunchpadCreationPipeline] = [:]
     /// Each listed machine's Core Bundle, read from its `launchpad.json`.
     private(set) var bindings: [Path: VPhoneLaunchpadMachineBinding] = [:]
@@ -145,6 +153,25 @@ final class VPhoneLaunchpadMachineLibrary {
         launched[machine]
     }
 
+    func isPhysRWEnabled(_ machine: Path) -> Bool {
+        physRWEnabled.contains(machine)
+    }
+
+    /// Actual `phyrw` state of a running machine, or nil when unknown (for
+    /// example, an externally launched VM whose process arguments could not be
+    /// inspected).
+    func runningPhysRWState(_ machine: Path) -> Bool? {
+        activePhysRW[machine]
+    }
+
+    func setPhysRWEnabled(_ enabled: Bool, for machine: Path) {
+        if enabled {
+            physRWEnabled.insert(machine)
+        } else {
+            physRWEnabled.remove(machine)
+        }
+    }
+
     /// The creation of a machine, or the one building a template in it.
     func creation(for machine: Path) -> VPhoneLaunchpadCreationPipeline? {
         creations[machine] ?? creations.values.first { $0.buildMachine == machine }
@@ -246,7 +273,39 @@ final class VPhoneLaunchpadMachineLibrary {
             selection = [first.id]
         }
         let paths = machines.map(\.path)
-        diskHolders = await Task.detached { Self.diskHolders(paths) }.value
+        let inspected = await Task.detached {
+            let found = Self.diskHolders(paths)
+            var physRW: [Path: Bool] = [:]
+            for (path, holders) in found {
+                let vmHolders = holders.filter(\.runsMachine)
+                guard !vmHolders.isEmpty else { continue }
+                var inspectedAny = false
+                var enabled = false
+                for holder in vmHolders {
+                    if let args = VPhoneLaunchpadDiskHolder.processArguments(of: holder.pid) {
+                        inspectedAny = true
+                        if VPhoneLaunchpadDiskHolder.enablesPhysRW(in: args) {
+                            enabled = true
+                            break
+                        }
+                    }
+                }
+                if inspectedAny {
+                    physRW[path] = enabled
+                }
+            }
+            return (found, physRW)
+        }.value
+        diskHolders = inspected.0
+        var updatedActive: [Path: Bool] = [:]
+        for path in paths where state(of: path) == .running {
+            if launched[path]?.isRunning == true, let known = activePhysRW[path] {
+                updatedActive[path] = known
+            } else if let external = inspected.1[path] {
+                updatedActive[path] = external
+            }
+        }
+        activePhysRW = updatedActive
         // A stopped machine's guest boots afresh when it starts again.
         pendingGuestRestarts = pendingGuestRestarts.filter { state(of: $0.key) != .stopped }
         noteLateFirstBoots()
@@ -540,6 +599,11 @@ final class VPhoneLaunchpadMachineLibrary {
         if headless {
             arguments.append("--headless")
         }
+        var usesPhysRW = false
+        if physRWEnabled.contains(machine), await bundles.probeLaunchFeatureSupport(version) {
+            usesPhysRW = true
+            arguments += ["--enable-feature", "phyrw"]
+        }
         panicked.remove(machine)
         do {
             let child = try commandLine.start(arguments, logFile: Self.consoleLog(machine)) { [weak self] line in
@@ -549,11 +613,15 @@ final class VPhoneLaunchpadMachineLibrary {
             }
             launched[machine] = child
             startedAt[machine] = Date()
+            activePhysRW[machine] = usesPhysRW
+            // One-shot per boot: consume the next-launch opt-in once started.
+            physRWEnabled.remove(machine)
             Task {
                 let status = await child.wait()
                 if launched[machine] === child {
                     launched[machine] = nil
                     startedAt[machine] = nil
+                    activePhysRW[machine] = nil
                     appendConsoleLog(machine, "vm launch exited with status \(status)")
                 }
                 if status != 0 {
@@ -889,7 +957,9 @@ final class VPhoneLaunchpadMachineLibrary {
     /// so both machines can run at once; a plain clone is the same device.
     func clone(_ machine: Path, as newName: String, newIdentity: Bool) async {
         if await perform(String(localized: "Cloning…"), on: machine, machine.cloneArguments(as: newName, newIdentity: newIdentity)) {
-            selection = [Path(libraryRoot: machine.libraryRoot, name: newName)]
+            let cloned = Path(libraryRoot: machine.libraryRoot, name: newName)
+            physRWEnabled.remove(cloned)
+            selection = [cloned]
         }
     }
 
@@ -947,6 +1017,8 @@ final class VPhoneLaunchpadMachineLibrary {
         discardCreation(machine)
         maintenance[machine] = nil
         panicked.remove(machine)
+        physRWEnabled.remove(machine)
+        activePhysRW[machine] = nil
         for log in ownLogs(of: machine).values {
             try? FileManager.default.removeItem(at: log)
         }
@@ -960,6 +1032,10 @@ final class VPhoneLaunchpadMachineLibrary {
         if panicked.remove(machine) != nil {
             panicked.insert(renamed)
         }
+        if physRWEnabled.remove(machine) != nil {
+            physRWEnabled.insert(renamed)
+        }
+        activePhysRW[renamed] = activePhysRW.removeValue(forKey: machine)
         let files = FileManager.default
         let before = ownLogs(of: machine, sharedWith: renamed)
         let after = ownLogs(of: renamed, sharedWith: machine)
@@ -1593,6 +1669,8 @@ final class VPhoneLaunchpadMachineLibrary {
 #if DEBUG
     extension VPhoneLaunchpadMachineLibrary {
         func applyPreview(creation: VPhoneLaunchpadCreationPipeline) {
+            physRWEnabled = []
+            activePhysRW = [VPhoneLaunchpadPreview.path("research-01"): false]
             machines = VPhoneLaunchpadPreview.machines
             hasListed = true
             diskHolders = [VPhoneLaunchpadPreview.path("research-01"): [
@@ -1651,11 +1729,17 @@ final class VPhoneLaunchpadMachineLibrary {
             machines += more
         }
 
+        func applyPreview(activePhysRW: [Path: Bool]) {
+            self.activePhysRW = activePhysRW
+        }
+
         /// The mock list without one machine, as a refresh leaves it after
         /// the machine is deleted.
         func applyPreview(removing machine: Path) {
             machines.removeAll { $0.path == machine }
             selection.remove(machine)
+            physRWEnabled.remove(machine)
+            activePhysRW[machine] = nil
         }
     }
 #endif

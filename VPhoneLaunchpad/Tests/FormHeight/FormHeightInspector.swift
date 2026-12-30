@@ -47,8 +47,30 @@ extension FormHeightRun {
                 choose(page)
                 view.machine = lab
                 await stage.check("stopped", dark: true)
+                if page == 0 {
+                    library.setPhysRWEnabled(true, for: lab.path)
+                    await stage.check("stopped-phyrw-on", dark: true)
+                    let version = library.bundleVersion(for: lab.path)!
+                    model.bundles.applyPreview(launchFeatureSupport: [version: false])
+                    await stage.check("stopped-phyrw-unsupported")
+                    expectToolTip(String(localized: "Needs a Newer Core Bundle"), on: String(localized: "Physical Memory Access"), in: stage)
+                    model.bundles.applyPreview(launchFeatureSupport: Dictionary(uniqueKeysWithValues: model.bundles.installed.map { ($0.version, true) }))
+                    library.setPhysRWEnabled(false, for: lab.path)
+                }
                 view.machine = research
                 await stage.check("running", dark: page == 0)
+                if page == 0 {
+                    library.applyPreview(activePhysRW: [research.path: true])
+                    await stage.check("running-phyrw-on", dark: true)
+                    library.applyPreview(activePhysRW: [:])
+                    await stage.check("running-phyrw-unknown")
+                    expectToolTip(
+                        String(localized: "Unable to determine whether Physical Memory Access is enabled for this running machine."),
+                        on: String(localized: "Physical Memory Access"),
+                        in: stage,
+                    )
+                    library.applyPreview(activePhysRW: [research.path: false])
+                }
                 for (name, state) in [
                     ("connecting", VPhoneLaunchpadUSBConnections.State.connecting), ("connected", .connected),
                     ("not-connected", .disconnected), ("needs-bundle", .unsupported),

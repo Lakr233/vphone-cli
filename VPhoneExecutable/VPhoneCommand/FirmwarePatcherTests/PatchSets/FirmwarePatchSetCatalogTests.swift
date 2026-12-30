@@ -1403,6 +1403,45 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
+    func `libvmapplekrw feature is offered on iPhone and iPad presets only and resolves when allowed`() throws {
+        let feature = FirmwarePatchSetCatalog.kernelReadWrite
+        #expect(FirmwarePatchSetCatalog.features.contains(feature))
+        let declared = Set(FirmwarePatchSetCatalog.allDeclarations.map(\.identifier))
+        #expect(feature.allPatches.isSubset(of: declared))
+        let expected = Set(FirmwareKernelKRWPatchSet.patches)
+        let allowedPresets: Set<String> = [
+            VPhonePatchPreset.standardIdentifier,
+            FirmwarePatchSetCatalog.experimentalPreset.identifier,
+            VPhonePatchPreset.minimalIdentifier,
+        ]
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            if allowedPresets.contains(preset.identifier) {
+                let patches = try #require(feature.patches(in: preset), "\(preset.identifier)")
+                #expect(patches == expected, "\(preset.identifier)")
+                #expect(feature.isAvailable(in: preset), "\(preset.identifier)")
+                let defaultPlan = try VPhonePatchPlan.resolve(
+                    preset: preset,
+                    patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion("26.4"),
+                    cloudOS: VPhoneVersion("26.4"),
+                )
+                #expect(defaultPlan.enabled.isDisjoint(with: patches), "\(preset.identifier) should leave libvmapplekrw off by default")
+                let enabledPlan = try VPhonePatchPlan.resolve(
+                    preset: preset,
+                    patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion("26.4"),
+                    cloudOS: VPhoneVersion("26.4"),
+                    allowed: patches,
+                )
+                #expect(enabledPlan.enabled.isSuperset(of: patches), "\(preset.identifier) did not enable libvmapplekrw when allowed")
+            } else {
+                #expect(feature.patches(in: preset) == nil, "\(preset.identifier) should not offer libvmapplekrw")
+                #expect(!feature.isAvailable(in: preset), "\(preset.identifier)")
+            }
+        }
+    }
+
+    @Test
     func `Standard comes first in a picker`() {
         #expect(FirmwarePatchSetCatalog.builtInPresets.first?.isStandard == true)
     }
