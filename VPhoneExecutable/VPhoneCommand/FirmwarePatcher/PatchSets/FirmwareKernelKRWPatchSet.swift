@@ -7,9 +7,13 @@
 //
 // Both declarations are strictly opt-in: every shipped preset leaves them off by
 // default, so default firmware outputs remain unchanged unless explicitly allowed
-// (for example, `fw set-patches <vm> --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools`).
+// (`vm create --krw`, or `fw set-patches <vm> --allow kernel-exp-vmapplekrw_kext --allow system-vmapplekrw-exp-tools`).
+//
+// Neither turns off a protection of the kernel: no kernel code is patched for them,
+// and a write to a page the kernel may not write panics as on a phone.
 
 import Foundation
+import VPhoneCoreKit
 import VPhonePatchKit
 
 public enum FirmwareKernelKRWPatchSet {
@@ -20,6 +24,26 @@ public enum FirmwareKernelKRWPatchSet {
 
     /// Install `/usr/bin/vmapplekrw` and `/usr/lib/libkrw/libkrw-vmapplekrw.dylib` into the guest.
     public static let guestTools = "system-vmapplekrw-exp-tools"
+
+    /// Both patches. `vm create --krw` allows them for the new VM, as
+    /// `fw set-patches --allow` would.
+    public static let patches = [kernelKext, guestTools]
+
+    /// Why a guest of this family cannot have what `enabled` turns on, or nil.
+    public static func guestRefusal(enabled: Set<String>, family: VPhoneGuestDevice.Family) -> String? {
+        guard !enabled.isDisjoint(with: patches), family != .iPhone, family != .iPad else { return nil }
+        return "libvmapplekrw's tools are built for iOS and iPadOS; a \(family.osName) guest cannot run them. Leave out --krw, or turn off \(patches.joined(separator: " and "))."
+    }
+
+    /// Why a machine cannot be cloned from a template built with `enabled`, or
+    /// nil: a clone has libvmapplekrw exactly when its template does, so it is said both
+    /// when it is missing and when nobody asked for it.
+    public static func templateConflict(isRequested: Bool, enabled: Set<String>) -> String? {
+        if isRequested {
+            return enabled.isSuperset(of: patches) ? nil : "--krw: the template was built without libvmapplekrw"
+        }
+        return enabled.isDisjoint(with: patches) ? nil : "the template was built with libvmapplekrw, and --krw was not given"
+    }
 
     /// Bundle identifier of the libvmapplekrw kext inside the kernel collection.
     public static let kextBundleIdentifier = VMAppleKRWAnchorStamper.bundleIdentifier

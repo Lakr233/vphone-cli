@@ -130,6 +130,7 @@ public struct VPhoneVirtualMachineCreator {
         case let .identifier(identifier):
             var template = try VPhoneMachineTemplates.template(identifier, in: library)
             let conflicts = options.templateRequest.conflicts(with: template.key)
+                + [Self.krwConflict(options, template: template)].compactMap(\.self)
             guard conflicts.isEmpty else {
                 throw VPhoneMachineTemplateError.conflicts(identifier: template.identifier, options: conflicts)
             }
@@ -159,6 +160,10 @@ public struct VPhoneVirtualMachineCreator {
                     + "a template build always removes it")
             }
             let template = try templateForCreate(options, outputs: outputs)
+            // The key holds the kernel's patches, not the guest's.
+            if let conflict = Self.krwConflict(options, template: template) {
+                throw VPhoneMachineTemplateError.conflicts(identifier: template.identifier, options: [conflict])
+            }
             try cloneFromTemplate(template, options: options, outputs: outputs)
         }
 
@@ -171,6 +176,13 @@ public struct VPhoneVirtualMachineCreator {
                 ? "CFW VM created; vphoned connected. Guest user environment is untouched."
                 : "CFW VM created; vphoned connected and the \(options.bootstrapLayout!) bootstrap and its packages installed.")
         }
+    }
+
+    private static func krwConflict(_ options: Options, template: VPhoneMachineTemplate) -> String? {
+        FirmwareKernelKRWPatchSet.templateConflict(
+            isRequested: options.allowedPatches.contains(FirmwareKernelKRWPatchSet.kernelKext),
+            enabled: Set(VPhonePatchPresetStore.plan(forVM: template.url)?.enabledPatches ?? []),
+        )
     }
 
     // MARK: - Without a template
@@ -260,14 +272,14 @@ public struct VPhoneVirtualMachineCreator {
         // tool), so the preset has to be on record before it runs.
         try VPhonePatchPresetStore.writePresetFile(options.patchPresetFile, forVM: bundleURL)
         try VPhonePatchPresetStore.write(
-            VPhoneVirtualMachinePatchSelection(presetIdentifier: options.patchPreset),
+            VPhoneVirtualMachinePatchSelection(presetIdentifier: options.patchPreset, allowedPatches: options.allowedPatches),
             forVM: bundleURL,
         )
         print("\n=== fw prepare ===")
         try runFWPrepare(options: options, bundleURL: bundleURL)
 
         print("\n=== fw patch ===")
-        try runFWPatch(presetIdentifier: options.patchPreset, bundleURL: bundleURL, verbosity: v)
+        try runFWPatch(bundleURL: bundleURL, verbosity: v)
 
         print("\n=== Restore phase ===")
         try runRestorePhase(bundleURL: bundleURL, verbosity: v)
@@ -344,6 +356,7 @@ public struct VPhoneVirtualMachineCreator {
                 ios: builds.ios,
                 cloudOS: builds.cloudOS,
                 preset: preset,
+                allowed: options.allowedPatches,
                 diskSizeGB: options.diskSizeGB,
                 slimming: slimming,
             )
@@ -375,6 +388,7 @@ public struct VPhoneVirtualMachineCreator {
             ios: .init(version: sources.phone.version, build: sources.phone.build),
             cloudOS: .init(version: sources.cloud.version, build: sources.cloud.build),
             preset: preset,
+            allowed: options.allowedPatches,
             diskSizeGB: options.diskSizeGB,
             slimming: slimming,
         )
@@ -611,11 +625,10 @@ public struct VPhoneVirtualMachineCreator {
         print("[+] Firmware prepared (iPhone + cloudOS merged into bundle).")
     }
 
-    private func runFWPatch(
-        presetIdentifier: String,
-        bundleURL: URL,
-        verbosity v: VPhoneVerbosity,
-    ) throws {
+    /// Patches with the selection `buildGuest` put on record.
+    private func runFWPatch(bundleURL: URL, verbosity v: VPhoneVerbosity) throws {
+        let selection = VPhonePatchPresetStore.selection(forVM: bundleURL)
+        let presetIdentifier = selection.presetIdentifier
         trace("in-process FirmwarePipeline.patchAll variant=jb preset=\(presetIdentifier)", v)
         guard let preset = VPhonePatchPresetStore.preset(named: presetIdentifier, forVM: bundleURL) else {
             let available = VPhonePatchPresetStore.availablePresets().map(\.identifier)
@@ -629,16 +642,14 @@ public struct VPhoneVirtualMachineCreator {
             verbose: v.showsToolDetail,
             noBinpack: true,
             preset: preset,
+            blockedPatches: Set(selection.blockedPatches),
+            allowedPatches: Set(selection.allowedPatches),
         )
         let records = try pipeline.patchAll()
 
         // A new VM records its choice and its plan, so `cfw install` and any later
         // re-patch agree without the preset being named again.
         if let plan = pipeline.resolvedPlan {
-            try VPhonePatchPresetStore.write(
-                VPhoneVirtualMachinePatchSelection(presetIdentifier: presetIdentifier),
-                forVM: bundleURL,
-            )
             try VPhonePatchPresetStore.write(
                 VPhoneVirtualMachinePatchPlan(
                     plan: plan,

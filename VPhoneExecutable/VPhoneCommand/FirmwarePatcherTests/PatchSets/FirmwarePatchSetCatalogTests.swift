@@ -1309,6 +1309,29 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
+    func `only an iPhone or iPad guest takes libvmapplekrw`() {
+        let enabled: Set = [FirmwareKernelKRWPatchSet.guestTools]
+        for family in [VPhoneGuestDevice.Family.iPhone, .iPad] {
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: enabled, family: family) == nil)
+        }
+        for family in [VPhoneGuestDevice.Family.watch, .appleTV, .homePod, .vision, .homeView] {
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: enabled, family: family)?.contains("--krw") == true)
+            #expect(FirmwareKernelKRWPatchSet.guestRefusal(enabled: [FirmwareResearchBoardPatchSet.kernelMix], family: family) == nil)
+        }
+    }
+
+    @Test
+    func `a template with libvmapplekrw serves only --krw, and one without it only the rest`() {
+        let with = Set(FirmwareKernelKRWPatchSet.patches), half: Set = [FirmwareKernelKRWPatchSet.kernelKext]
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: with) == nil)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: []) == nil)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: []) != nil)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: with) != nil)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: true, enabled: half) != nil)
+        #expect(FirmwareKernelKRWPatchSet.templateConflict(isRequested: false, enabled: half) != nil)
+    }
+
+    @Test
     func `Standard comes first in a picker`() {
         #expect(FirmwarePatchSetCatalog.builtInPresets.first?.isStandard == true)
     }

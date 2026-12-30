@@ -33,6 +33,8 @@ public extension VPhoneVirtualMachineCreator {
         public var patchPreset: String
         /// The preset when `--preset` named a file; kept in the machine.
         public var patchPresetFile: VPhonePatchPreset?
+        /// Patches the preset leaves off that the new VM turns on.
+        public var allowedPatches: [String]
         public var cpuCount: UInt
         public var memoryMB: UInt64
         public var diskSizeGB: UInt64
@@ -70,6 +72,7 @@ public extension VPhoneVirtualMachineCreator {
             otaKey: String? = nil,
             patchPreset: String = VPhonePatchPreset.standardIdentifier,
             patchPresetFile: VPhonePatchPreset? = nil,
+            allowedPatches: [String] = [],
             cpuCount: UInt = 8,
             memoryMB: UInt64 = 8192,
             diskSizeGB: UInt64 = 64,
@@ -95,6 +98,7 @@ public extension VPhoneVirtualMachineCreator {
             self.otaKey = otaKey
             self.patchPreset = patchPreset
             self.patchPresetFile = patchPresetFile
+            self.allowedPatches = allowedPatches
             self.cpuCount = cpuCount
             self.memoryMB = memoryMB
             self.diskSizeGB = diskSizeGB
