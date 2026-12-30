@@ -31,6 +31,13 @@ if iPhoneStartup {
 GuestProcessSpool.shared.sweepAll()
 
 let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
+// Keep the dedicated control-plane I/O threads at the same priority as
+// the accept queue. A busy foreground JS loop can occupy the only vCPU.
+for loop in group.makeIterator() {
+    loop.execute {
+        _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
+    }
+}
 let filePool = NIOThreadPool(numberOfThreads: 2)
 filePool.start()
 let fileIO = NonBlockingFileIO(threadPool: filePool)

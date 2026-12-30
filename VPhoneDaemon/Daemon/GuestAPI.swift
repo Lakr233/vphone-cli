@@ -287,9 +287,14 @@ enum GuestAPI {
     /// The LaunchServices records `apps.list` reports: those with a bundle
     /// identifier. `setup.settle` counts this list, not icli's `count`, which
     /// was one higher than `apps.list` on an iOS 27 guest.
-    static func listedApps() throws -> [[String: Any]] {
-        try (listApps()["apps"] as? [[String: Any]] ?? []).filter {
-            !(($0["bundle_id"] as? String) ?? "").isEmpty
+    static func listedApps(bundleID: String? = nil) throws -> [[String: Any]] {
+        if let bundleID, let app = vp_app_details(bundleID), app["bundle_id"] as? String == bundleID {
+            return [app]
+        }
+        // Keep unregistered and system apps on the same path as the full list.
+        return try (listApps()["apps"] as? [[String: Any]] ?? []).filter {
+            guard let id = $0["bundle_id"] as? String, !id.isEmpty else { return false }
+            return bundleID == nil || id == bundleID
         }
     }
 
