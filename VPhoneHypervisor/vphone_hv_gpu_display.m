@@ -173,6 +173,10 @@ static IOSurfaceRef create_export_iosurface(uint32_t w, uint32_t h) {
  * on the normal serial render queue. The private screenshot texture and its
  * dirty flag still belong to renderCurrentFrameLocked. */
 bool vphone_pg_render_iosurface(vphone_pg_bridge_t *pg, IOSurfaceRef dst) {
+    return vphone_pg_render_slot(pg, dst, NULL);
+}
+
+bool vphone_pg_render_slot(vphone_pg_bridge_t *pg, IOSurfaceRef dst, CFTypeRef *slot) {
     VPhonePGBridgeObj *obj = pg_obj(pg);
     if (!obj || !dst || IOSurfaceGetPixelFormat(dst) != (uint32_t)'BGRA' ||
         IOSurfaceGetBytesPerElement(dst) != 4U || IOSurfaceGetPlaneCount(dst) != 0U) return false;
@@ -191,11 +195,20 @@ bool vphone_pg_render_iosurface(vphone_pg_bridge_t *pg, IOSurfaceRef dst) {
             return false;
         }
 
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                                      width:w height:h mipmapped:NO];
-        td.usage = obj->_pgDisplay.minimumTextureUsage | MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModeShared;
-        id<MTLTexture> tex = [obj->_mtlDevice newTextureWithDescriptor:td iosurface:dst plane:0];
+        MTLTextureUsage usage = obj->_pgDisplay.minimumTextureUsage | MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        id<MTLTexture> tex = slot ? (__bridge id<MTLTexture>)*slot : nil;
+        if (!tex || tex.iosurface != dst || tex.device != obj->_mtlDevice ||
+            tex.width != w || tex.height != h || (tex.usage & usage) != usage) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                          width:w height:h mipmapped:NO];
+            td.usage = usage;
+            td.storageMode = MTLStorageModeShared;
+            tex = [obj->_mtlDevice newTextureWithDescriptor:td iosurface:dst plane:0];
+            if (slot && tex) {
+                if (*slot) CFRelease(*slot);
+                *slot = CFBridgingRetain(tex);
+            }
+        }
         id<MTLCommandBuffer> cb = tex ? [obj->_cmdQueue commandBuffer] : nil;
         bool encoded = cb && [obj->_pgDisplay encodeCurrentFrameToCommandBuffer:cb
                                                                        texture:tex

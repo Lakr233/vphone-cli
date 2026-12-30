@@ -112,6 +112,7 @@ void     vphone_pg_present_existing_frame(vphone_pg_bridge_t *pg);
 CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg);
 IOSurfaceRef vphone_pg_copy_iosurface(vphone_pg_bridge_t *pg);
 bool vphone_pg_render_iosurface(vphone_pg_bridge_t *pg, IOSurfaceRef dst);
+bool vphone_pg_render_slot(vphone_pg_bridge_t *pg, IOSurfaceRef dst, CFTypeRef *slot);
 vphone_pg_bridge_t *vphone_pg_retain(vphone_pg_bridge_t *pg);
 void vphone_pg_release(vphone_pg_bridge_t *pg);
 typedef void (*vphone_pg_frame_cb_t)(uint64_t frame_count, uint32_t width, uint32_t height, void *ctx);
