@@ -250,14 +250,14 @@ VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
 ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(PRODUCTTYPE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(MEMORY_WARNING) $(CELLULAR) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(HOMEVIEW) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
-ifneq ($(wildcard OpenKRW/Makefile),)
-OPENKRW_BUILD := $(OUT)/openkrw-build
-OPENKRW_STAGE := $(STAGE)/openkrw
-OPENKRW_KEXT := $(OPENKRW_STAGE)/OpenKRW.kext
-OPENKRW_CLI := $(OPENKRW_STAGE)/openkrw
-OPENKRW_LIBKRW := $(OPENKRW_STAGE)/libkrw-openkrw.dylib
-OPENKRW_ARTIFACTS := $(OPENKRW_KEXT) $(OPENKRW_CLI) $(OPENKRW_LIBKRW) $(OPENKRW_STAGE)/LICENSE $(OPENKRW_STAGE)/README.md
-ARTIFACTS += $(OPENKRW_ARTIFACTS)
+ifneq ($(wildcard libvmapplekrw/Makefile),)
+VMAPPLEKRW_BUILD := $(OUT)/libvmapplekrw-build
+VMAPPLEKRW_STAGE := $(STAGE)/libvmapplekrw
+VMAPPLEKRW_KEXT := $(VMAPPLEKRW_STAGE)/libvmapplekrw.kext
+VMAPPLEKRW_CLI := $(VMAPPLEKRW_STAGE)/vmapplekrw
+VMAPPLEKRW_LIBKRW := $(VMAPPLEKRW_STAGE)/libkrw-vmapplekrw.dylib
+VMAPPLEKRW_ARTIFACTS := $(VMAPPLEKRW_KEXT) $(VMAPPLEKRW_CLI) $(VMAPPLEKRW_LIBKRW) $(VMAPPLEKRW_STAGE)/LICENSE $(VMAPPLEKRW_STAGE)/README.md
+ARTIFACTS += $(VMAPPLEKRW_ARTIFACTS)
 endif
 PLISTS := $(STAGE)/camfix/libcamfix.plist $(STAGE)/vcamcaptured/libvcamcaptured.plist \
 	$(STAGE)/misfix/libmisfix.plist
@@ -1132,22 +1132,22 @@ $(IOS16DESKTOP): IOS16Desktop/libvphoneios16desktop.m ../VPhoneDaemon/Native/Inc
 	$(CLANG) $(COMMON_FLAGS) -I../VPhoneDaemon/Native/Include -dynamiclib -install_name /usr/lib/libvphoneios16desktop.dylib -o $@ $< -framework Foundation -lobjc -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
 
-ifneq ($(wildcard OpenKRW/Makefile),)
-OPENKRW_INPUTS := $(sort $(shell find OpenKRW -type f))
+ifneq ($(wildcard libvmapplekrw/Makefile),)
+VMAPPLEKRW_INPUTS := $(sort $(shell find libvmapplekrw -type f))
 
-$(OPENKRW_STAGE)/.built: $(OPENKRW_INPUTS)
-	@mkdir -p $(OPENKRW_BUILD) $(OPENKRW_STAGE)
-	$(MAKE) -C OpenKRW BUILD_DIR="$(abspath $(OPENKRW_BUILD))" kext guest
-	@rm -rf $(OPENKRW_KEXT)
-	@cp -R "$(OPENKRW_BUILD)/OpenKRW.kext" "$(OPENKRW_KEXT)"
-	@codesign --force --sign - "$(OPENKRW_KEXT)"
-	@cp "$(OPENKRW_BUILD)/guest/openkrw" "$(OPENKRW_CLI)"
-	@cp "$(OPENKRW_BUILD)/guest/libkrw-openkrw.dylib" "$(OPENKRW_LIBKRW)"
-	@cp OpenKRW/LICENSE "$(OPENKRW_STAGE)/LICENSE"
-	@cp OpenKRW/README.md "$(OPENKRW_STAGE)/README.md"
+$(VMAPPLEKRW_STAGE)/.built: $(VMAPPLEKRW_INPUTS)
+	@mkdir -p $(VMAPPLEKRW_BUILD) $(VMAPPLEKRW_STAGE)
+	$(MAKE) -C libvmapplekrw BUILD_DIR="$(abspath $(VMAPPLEKRW_BUILD))" kext guest
+	@rm -rf $(VMAPPLEKRW_KEXT)
+	@cp -R "$(VMAPPLEKRW_BUILD)/libvmapplekrw.kext" "$(VMAPPLEKRW_KEXT)"
+	@codesign --force --sign - "$(VMAPPLEKRW_KEXT)"
+	@cp "$(VMAPPLEKRW_BUILD)/guest/vmapplekrw" "$(VMAPPLEKRW_CLI)"
+	@cp "$(VMAPPLEKRW_BUILD)/guest/libkrw-vmapplekrw.dylib" "$(VMAPPLEKRW_LIBKRW)"
+	@cp libvmapplekrw/LICENSE "$(VMAPPLEKRW_STAGE)/LICENSE"
+	@cp libvmapplekrw/README.md "$(VMAPPLEKRW_STAGE)/README.md"
 	@touch $@
 
-$(OPENKRW_ARTIFACTS): $(OPENKRW_STAGE)/.built
+$(VMAPPLEKRW_ARTIFACTS): $(VMAPPLEKRW_STAGE)/.built
 	@:
 endif
 

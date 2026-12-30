@@ -289,7 +289,7 @@ struct KernelCacheMixerTests {
             return kext
         }
 
-        let kextA = try makeKext(name: "OpenKRW", id: OpenKRWAnchorStamper.bundleIdentifier, execBytes: Data("v1".utf8))
+        let kextA = try makeKext(name: "libvmapplekrw", id: VMAppleKRWAnchorStamper.bundleIdentifier, execBytes: Data("v1".utf8))
         let parsedA = try KernelCacheMixer.parseExtraKexts([kextA])
 
         let base = try #require(try Self.recipes.bases().first)
@@ -301,7 +301,7 @@ struct KernelCacheMixerTests {
         #expect(keyA != plainKey)
 
         // Mutating the Mach-O executable invalidates the cache key.
-        try Data("v2".utf8).write(to: kextA.appending(path: "Contents/MacOS/OpenKRW"))
+        try Data("v2".utf8).write(to: kextA.appending(path: "Contents/MacOS/libvmapplekrw"))
         let parsedB = try KernelCacheMixer.parseExtraKexts([kextA])
         let keyB = try mixer.cacheKey(base: base, donors: donors, extraKexts: parsedB)
         #expect(keyB != keyA)

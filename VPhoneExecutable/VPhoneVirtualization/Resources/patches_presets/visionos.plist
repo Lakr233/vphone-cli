@@ -298,8 +298,8 @@
 			<string>system-watchdogd-exp-hv_vmm_cache</string>
 			<string>system-wallpaper-cfw-ios17_image_assets</string>
 			<string>txm-exp-precheck_admission</string>
-			<string>kernel-exp-openkrw_kext</string>
-			<string>system-openkrw-exp-tools</string>
+			<string>kernel-exp-vmapplekrw_kext</string>
+			<string>system-vmapplekrw-exp-tools</string>
 		</array>
 	</dict>
 	<key>Summary</key>

@@ -152,8 +152,8 @@
 			<string>kernel-exp-frida_tss_clause_audit</string>
 			<string>kernel-exp-frida_tss_clause_debug_flavors</string>
 			<string>llb-exp-nvram_scrub_bypass</string>
-			<string>kernel-exp-openkrw_kext</string>
-			<string>system-openkrw-exp-tools</string>
+			<string>kernel-exp-vmapplekrw_kext</string>
+			<string>system-vmapplekrw-exp-tools</string>
 		</array>
 	</dict>
 </dict>

@@ -132,18 +132,18 @@ public struct VPhoneResources: Sendable {
         guestResources.appendingPathComponent("libAppleParavirtCompilerPluginIOGPUFamily.dylib")
     }
 
-    /// Bundled OpenKRW kernel extension (`Contents/Resources/OpenKRW/OpenKRW.kext`),
+    /// Bundled libvmapplekrw kernel extension (`Contents/Resources/libvmapplekrw/libvmapplekrw.kext`),
     /// with a source-tree fallback for local Xcode builds.
-    public var openKRWKext: URL {
-        let bundled = base.appendingPathComponent("OpenKRW/OpenKRW.kext")
+    public var vmAppleKRWKext: URL {
+        let bundled = base.appendingPathComponent("libvmapplekrw/libvmapplekrw.kext")
         if FileManager.default.fileExists(atPath: bundled.path) {
             return bundled
         }
-        let staged = base.appendingPathComponent(".build/guest-components/stage/openkrw/OpenKRW.kext")
+        let staged = base.appendingPathComponent(".build/guest-components/stage/libvmapplekrw/libvmapplekrw.kext")
         if FileManager.default.fileExists(atPath: staged.path) {
             return staged
         }
-        return base.appendingPathComponent("VPhoneExecutable/VPhoneVirtualization/Resources/OpenKRW/OpenKRW.kext")
+        return base.appendingPathComponent("VPhoneExecutable/VPhoneVirtualization/Resources/libvmapplekrw/libvmapplekrw.kext")
     }
 
     // MARK: - Cache dirs

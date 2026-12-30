@@ -4,7 +4,7 @@
 // A stripped kernelcache's `symbols.json.gz` names every symbol referenced by
 // Apple's own kexts plus the kernel's base vtables (`__ZTV11OSMetaClass`,
 // `__ZTV15OSMetaClassBase`, `__ZTV8OSObject`, `__ZTV15IORegistryEntry`,
-// `__ZTV9IOService`, `__ZTV12IOUserClient`). An extra kext (such as OpenKRW)
+// `__ZTV9IOService`, `__ZTV12IOUserClient`). An extra kext (such as libvmapplekrw)
 // subclassing `IOService` / `IOUserClient` may reference inherited KPI virtual
 // methods that no shipped kext referenced directly and that therefore never
 // entered `com.apple.kernel`'s synthesized `LC_SYMTAB`.

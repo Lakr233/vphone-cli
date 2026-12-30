@@ -1236,12 +1236,12 @@ struct VPhoneCustomFirmwareInstaller {
             let iOSBase = recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init)
             let cloudOS = recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init)
             let resolvedKernelPlan = try pipeline.resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
-            let wantsOpenKRW = resolvedKernelPlan?.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) == true
-            let extraKexts = wantsOpenKRW ? [try KernelCacheMixer.resolveOpenKRWKext()] : []
+            let wantsKRW = resolvedKernelPlan?.isEnabled(FirmwareKernelKRWPatchSet.kernelKext) == true
+            let extraKexts = wantsKRW ? [try KernelCacheMixer.resolveVMAppleKRWKext()] : []
             let unpatched: URL?
             do {
                 unpatched = try unpatchedKernelcache(isMix: isMix, extraKexts: extraKexts, in: bundleDirectory, work: work)
-            } catch where (isMix || wantsOpenKRW) && !(error is KernelCacheMixer.Stopped) {
+            } catch where (isMix || wantsKRW) && !(error is KernelCacheMixer.Stopped) {
                 // The tree holds the kernel of the last `fw patch`. It stands in
                 // while the owner has not switched a kernel patch since.
                 if let recordedPlan, try pipeline.kernelPatchesSwitched(since: recordedPlan).isEmpty,
@@ -3945,37 +3945,37 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
 
-        let openKRWTools = FirmwareKernelKRWPatchSet.guestTools
-        let openKRWCLIPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
-        let openKRWLibDir = "usr/lib/libkrw"
-        let openKRWLibPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
-        isolate([openKRWTools]) {
-            if on(openKRWTools) {
+        let krwTools = FirmwareKernelKRWPatchSet.guestTools
+        let krwCLIPath = String(FirmwareKernelKRWPatchSet.cliGuestPath.dropFirst())
+        let krwLibDir = "usr/lib/libkrw"
+        let krwLibPath = String(FirmwareKernelKRWPatchSet.libkrwGuestPath.dropFirst())
+        isolate([krwTools]) {
+            if on(krwTools) {
                 let cli = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.cliResourceName)
                 let lib = try VPhoneGuestBinaries.resolve(FirmwareKernelKRWPatchSet.libkrwResourceName)
-                try system.replaceFile(openKRWCLIPath, fromFileAt: cli, mode: 0o755, owner: Self.guestOwner)
-                _ = try system.directory(openKRWLibDir, create: true, mode: 0o755)
-                try system.replaceFile(openKRWLibPath, fromFileAt: lib, mode: 0o755, owner: Self.guestOwner)
-                live.insert(openKRWTools)
-                print("  [+] \(openKRWTools): installed /\(openKRWCLIPath) and /\(openKRWLibPath)")
+                try system.replaceFile(krwCLIPath, fromFileAt: cli, mode: 0o755, owner: Self.guestOwner)
+                _ = try system.directory(krwLibDir, create: true, mode: 0o755)
+                try system.replaceFile(krwLibPath, fromFileAt: lib, mode: 0o755, owner: Self.guestOwner)
+                live.insert(krwTools)
+                print("  [+] \(krwTools): installed /\(krwCLIPath) and /\(krwLibPath)")
             } else {
                 var removed = false
-                if try system.exists(openKRWCLIPath) {
-                    try system.removeItem(openKRWCLIPath)
+                if try system.exists(krwCLIPath) {
+                    try system.removeItem(krwCLIPath)
                     removed = true
                 }
-                if try system.exists(openKRWLibPath) {
-                    try system.removeItem(openKRWLibPath)
+                if try system.exists(krwLibPath) {
+                    try system.removeItem(krwLibPath)
                     removed = true
                 }
-                if try system.exists(openKRWLibDir),
-                   let entries = try? system.directory(openKRWLibDir).entries(),
+                if try system.exists(krwLibDir),
+                   let entries = try? system.directory(krwLibDir).entries(),
                    entries.isEmpty
                 {
-                    try? system.removeItem(openKRWLibDir)
+                    try? system.removeItem(krwLibDir)
                 }
                 if removed {
-                    print("  [+] \(openKRWTools): removed /\(openKRWCLIPath) and /\(openKRWLibPath)")
+                    print("  [+] \(krwTools): removed /\(krwCLIPath) and /\(krwLibPath)")
                 }
             }
         }
