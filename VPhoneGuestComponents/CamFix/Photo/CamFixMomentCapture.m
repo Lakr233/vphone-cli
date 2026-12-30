@@ -129,6 +129,16 @@ BOOL cfx_delegate_registers_still_requests(id delegate) {
   return [delegate respondsToSelector:NSSelectorFromString(@"_resultsQueueRegisteredStillImageRequests")];
 }
 
+// Signal that the output is ready for the NEXT capture request. AVF's
+// photo output is a 2-deep pipeline — Camera.app's shutter stays
+// disabled until this fires for each in-flight capture, failed ones too.
+static void cfx_signal_ready(id output, id delegate, id resolved) {
+  SEL sel = NSSelectorFromString(@"captureOutput:readyForResponsiveRequestAfterResolvedSettings:");
+  if (!resolved || ![delegate respondsToSelector:sel]) return;
+  cfxlog(@"[drive] -> readyForResponsiveRequestAfterResolvedSettings:");
+  ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, sel, output, resolved);
+}
+
 // Report a capture that produced no photo. Without this the client waits
 // forever and its shutter appears dead.
 static void cfx_fail_capture(id output, id delegate, int64_t uid) {
@@ -144,6 +154,7 @@ static void cfx_fail_capture(id output, id delegate, int64_t uid) {
   if ([delegate respondsToSelector:stillSel]) {
     ((void (*)(id, SEL, int64_t, id))objc_msgSend)(delegate, stillSel, uid, err);
   }
+  cfx_signal_ready(output, delegate, resolved);
 }
 
 void cfx_drive_capture(id output, id delegate, id settings) {
@@ -266,14 +277,7 @@ void cfx_drive_capture(id output, id delegate, id settings) {
     ((void (*)(id, SEL, int64_t, id))objc_msgSend)(delegate, Sfinish, uid, nil);
   }
 
-  // Signal that the output is ready for the NEXT capture request. AVF's
-  // photo output is a 2-deep pipeline — Camera.app's shutter stays
-  // disabled until this fires for each in-flight capture.
-  SEL Sready = NSSelectorFromString(@"captureOutput:readyForResponsiveRequestAfterResolvedSettings:");
-  if (resolvedForFinish && [delegate respondsToSelector:Sready]) {
-    cfxlog(@"[drive] -> readyForResponsiveRequestAfterResolvedSettings:");
-    ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, Sready, output, resolvedForFinish);
-  }
+  cfx_signal_ready(output, delegate, resolvedForFinish);
 
   cfxlog(@"[drive] sequence complete");
 }
