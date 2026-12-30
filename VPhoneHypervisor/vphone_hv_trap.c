@@ -1215,42 +1215,61 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 if (gxf->deferred_tlbi == TLBI_NONE) return true;
             }
             uint64_t e1 = 0, s1 = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &e1); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SPSR_EL1, &s1);
-            if ((s1 & 0xfULL) == 0 && gxf->want_el0_nopac && vctx->nopac_vbar_va) {
+            if ((s1 & 0xfULL) == 0 && gxf->want_el0_nopac && vctx->nopac_vbar_pa && vctx->nopac_vbar_va) {
                 uint64_t sct = 0, vb = 0, tt1 = 0;
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vb);
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
                 uint32_t cid = vphone_hv_t_cpu->cpu_id;
                 nopac_vcpu_state_t *nc = (cid < VPHONE_MAX_AP_CPUS) ? &g_nopac_vcpu[cid] : NULL;
-                uint64_t resolved_pa = 0ULL;
+                uint64_t eff_nopac_va = 0ULL;
                 if (sct & 1ULL) {
                     if (nc && nc->cached_nopac_valid &&
                         nc->cached_tt1 == tt1 &&
-                        nc->cached_nopac_va == vctx->nopac_vbar_va) {
-                        resolved_pa = nc->cached_nopac_pa;
+                        nc->cached_nopac_pa == vctx->nopac_vbar_pa) {
+                        eff_nopac_va = nc->cached_nopac_va;
                     } else {
-                        resolved_pa = vphone_hv_va_to_pa(tt1, vctx->nopac_vbar_va);
-                        if (nc && resolved_pa == vctx->nopac_vbar_pa) {
+                        if ((vctx->nopac_vbar_va & 0x7ffULL) == 0ULL &&
+                            vphone_hv_va_to_pa(tt1, vctx->nopac_vbar_va) == vctx->nopac_vbar_pa) {
+                            eff_nopac_va = vctx->nopac_vbar_va;
+                        } else {
+                            /* When nopac_vbar lives in BootKC-rx, TTBR1_EL1 maps BootKC-rx with a
+                             * runtime KASLR slide; derive the slid VA from the trapping BootKC-rx
+                             * PC page (or live VBAR_EL1 page) and verify via TTBR1_EL1. */
+                            const uint64_t anchors[2] = { (pc - 4ULL) & ~0x3fffULL, vb & ~0x3fffULL };
+                            for (size_t i = 0; i < 2U; i++) {
+                                if (!anchors[i]) continue;
+                                uint64_t anchor_pa = vphone_hv_va_to_pa(tt1, anchors[i]);
+                                if (!anchor_pa) continue;
+                                uint64_t cand_va = anchors[i] + (vctx->nopac_vbar_pa - anchor_pa);
+                                if ((cand_va & 0x7ffULL) == 0ULL &&
+                                    vphone_hv_va_to_pa(tt1, cand_va) == vctx->nopac_vbar_pa) {
+                                    eff_nopac_va = cand_va;
+                                    break;
+                                }
+                            }
+                        }
+                        if (nc && eff_nopac_va != 0ULL) {
                             nc->cached_tt1 = tt1;
-                            nc->cached_nopac_va = vctx->nopac_vbar_va;
-                            nc->cached_nopac_pa = resolved_pa;
+                            nc->cached_nopac_va = eff_nopac_va;
+                            nc->cached_nopac_pa = vctx->nopac_vbar_pa;
                             nc->cached_nopac_valid = true;
                         }
                     }
                 }
-                if ((sct & 1ULL) && resolved_pa == vctx->nopac_vbar_pa) {
-                    if (vb != vctx->nopac_vbar_va) gxf->normal_vbar_el1 = vb;
+                if ((sct & 1ULL) && eff_nopac_va != 0ULL) {
+                    if (vb != eff_nopac_va) gxf->normal_vbar_el1 = vb;
                     if (nc && !gxf->hw_pac_off) {
                         nc->saved_pac_bits = sct & 0xc8002000ULL;
                         nc->has_saved_pac_bits = true;
                     }
                     if (!atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire) && gxf->normal_vbar_el1) {
                         uint64_t pbits = (nc && nc->has_saved_pac_bits) ? nc->saved_pac_bits : (sct & 0xc8002000ULL);
-                        vphone_hv_try_arm_fast_nopac(vctx, tt1, gxf->normal_vbar_el1, pbits);
+                        vphone_hv_try_arm_fast_nopac(vctx, tt1, gxf->normal_vbar_el1, eff_nopac_va, pbits);
                     }
                     if (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire))
                         vphone_hv_update_dbgbvr0(vcpu, gxf);
-                    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, vctx->nopac_vbar_va);
+                    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, eff_nopac_va);
                     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, sct & ~0xc8002000ULL);
                     gxf->hw_pac_off = atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire) ? 0 : 1;
                 }
@@ -1552,12 +1571,13 @@ int vphone_hv_trap_load_ext(const void *buf, size_t len) {
 
 static pthread_mutex_t g_fast_nopac_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1, uint64_t pac_bits) {
+void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1,
+                                  uint64_t nopac_vbar_va, uint64_t pac_bits) {
     if (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire)) return;
     const char *ev = getenv("VPHONE_FAST_NOPAC");
     if (ev && strcmp(ev, "0") == 0) return;
-    if (!vctx || !vctx->nopac_vbar_pa || !vctx->nopac_vbar_va ||
-        !ttbr1_el1 || !normal_vbar_el1 || normal_vbar_el1 == vctx->nopac_vbar_va) return;
+    if (!vctx || !vctx->nopac_vbar_pa || !nopac_vbar_va ||
+        !ttbr1_el1 || !normal_vbar_el1 || normal_vbar_el1 == nopac_vbar_va) return;
     if ((pac_bits & 0xc8002000ULL) == 0ULL) return;
 
     /* Mark this vCPU quiescent before blocking so any concurrent remap pause cannot deadlock,
@@ -1619,8 +1639,8 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
 
     const uint64_t cssc_end = 0x800ULL + vphone_hv_cssc_nopac_bytes();
     const bool cssc = vphone_hv_valid_dram(vctx->nopac_vbar_pa, cssc_end) && vphone_hv_cssc_has_nopac(vbar_dst) &&
-        vphone_hv_va_to_pa(ttbr1_el1, vctx->nopac_vbar_va + 0x800ULL) == vctx->nopac_vbar_pa + 0x800ULL &&
-        vphone_hv_va_to_pa(ttbr1_el1, vctx->nopac_vbar_va + cssc_end - 4ULL) == vctx->nopac_vbar_pa + cssc_end - 4ULL;
+        vphone_hv_va_to_pa(ttbr1_el1, nopac_vbar_va + 0x800ULL) == vctx->nopac_vbar_pa + 0x800ULL &&
+        vphone_hv_va_to_pa(ttbr1_el1, nopac_vbar_va + cssc_end - 4ULL) == vctx->nopac_vbar_pa + cssc_end - 4ULL;
 
     /* Pause peer vCPUs while rewriting live executable vectors to prevent ARM64 CMODX hazards. */
     vphone_hv_vcpu_pause_peers_for_remap();

@@ -33,9 +33,36 @@
 @interface VPTestLayout : NSObject
 @property(nonatomic, copy) NSArray *elements;
 @property(nonatomic) CGRect bounds;
+@property(nonatomic) NSUInteger displayId;
+@property(nonatomic) NSUInteger displayType;
+@property(nonatomic) NSUInteger metadataReads;
 @end
 @implementation VPTestLayout
+- (NSString *)name {
+    self.metadataReads++;
+    return @"test";
+}
 @end
+
+static void checkDisplayInventory(void) {
+    VPTestLayout *panel = [VPTestLayout new];
+    panel.displayId = 12;
+    panel.bounds = CGRectMake(0, 0, 951, 669);
+    VPTestLayout *wireless = [VPTestLayout new];
+    wireless.displayType = 2;
+    NSArray *displays = @[panel, wireless, [NSObject new]];
+    NSMutableDictionary *failures = [NSMutableDictionary dictionary];
+    NSArray *first = vpLayoutInventory(displays, YES, YES, failures);
+    if (first.count != 3 || panel.metadataReads || wireless.metadataReads
+        || [first[0][@"displayId"] intValue] != 12 || [first[0][@"bounds"][@"width"] doubleValue] != 951
+        || [first[1][@"displayType"] intValue] != 2 || ![first[1][@"empty_bounds"] boolValue]
+        || first[2][@"empty_bounds"]) exit(EXIT_FAILURE);
+    panel.displayId = 13;
+    NSArray *second = vpLayoutInventory(displays, YES, YES, failures);
+    if ([second[0][@"displayId"] intValue] != 13 || [first[0][@"displayId"] intValue] != 12) exit(EXIT_FAILURE);
+    NSArray *diagnostic = vpLayoutInventory(displays, NO, NO, failures);
+    if (![diagnostic[0][@"name"] isEqualToString:@"test"] || diagnostic[1][@"empty_bounds"]) exit(EXIT_FAILURE);
+}
 
 static void checkOwner(id owner, BOOL expectedAvailable) {
     VPTestLayout *layout = [VPTestLayout new];
@@ -60,8 +87,85 @@ static void checkOwner(id owner, BOOL expectedAvailable) {
     }
 }
 
+@interface VPTestMonitor : NSObject
+@property(nonatomic) NSUInteger invalidations;
+@end
+@implementation VPTestMonitor
+- (void)invalidate {
+    if (!NSThread.isMainThread) exit(EXIT_FAILURE);
+    self.invalidations++;
+}
+@end
+
+static void checkMonitorLifetime(BOOL confirm, BOOL available) {
+    VPTestMonitor *monitor = [VPTestMonitor new];
+    @autoreleasepool {
+        VPLayoutQuery *query = [VPLayoutQuery new];
+        NSMutableDictionary *capture = [@{@"query": query, @"owned_monitor": monitor} mutableCopy];
+        NSMutableDictionary *report = [@{@"available": @(available)} mutableCopy];
+        __block int completions = 0;
+        void (^done)(NSDictionary *) = ^(NSDictionary *value) {
+            if ([value[@"available"] boolValue] != available) exit(EXIT_FAILURE);
+            completions++;
+        };
+        vpLayoutFinish(capture, report, done);
+        if (completions != 1 || capture[@"owned_monitor"]) exit(EXIT_FAILURE);
+        if (!available) {
+            if (query.monitor || monitor.invalidations != 1) exit(EXIT_FAILURE);
+        } else {
+            if (query.monitor != monitor || monitor.invalidations) exit(EXIT_FAILURE);
+            if (confirm) {
+                capture[@"owned_monitor"] = [query takeMonitor];
+                capture[@"confirming"] = @YES;
+                vpLayoutFinish(capture, report, done);
+                if (completions != 2 || query.monitor || monitor.invalidations != 1) exit(EXIT_FAILURE);
+            }
+        }
+    }
+    // A thrown AX query skips confirmation but still owns exactly one cleanup.
+    if (monitor.invalidations != 1) exit(EXIT_FAILURE);
+}
+
+static void checkIdleReader(void) {
+    NSString *bundle = @"com.example.reader";
+    VPTestMonitor *a = [VPTestMonitor new];
+    vpStoreIdleMonitor(a, bundle, 42);
+    if (vpTakeIdleMonitor(bundle, 0) || a.invalidations) exit(EXIT_FAILURE);
+    if (vpTakeIdleMonitor(bundle, 42) != a || vpTakeIdleMonitor(bundle, 42)) exit(EXIT_FAILURE);
+    vpStoreIdleMonitor(a, bundle, 42);
+    if (vpTakeIdleMonitor(bundle, 43) || a.invalidations != 1) exit(EXIT_FAILURE);
+
+    VPTestMonitor *b = [VPTestMonitor new];
+    vpStoreIdleMonitor(b, bundle, 42);
+    if (vpTakeIdleMonitor(@"com.example.other", 42) || b.invalidations != 1) exit(EXIT_FAILURE);
+
+    VPTestMonitor *c = [VPTestMonitor new], *d = [VPTestMonitor new];
+    vpStoreIdleMonitor(c, bundle, 42);
+    vpStoreIdleMonitor(d, bundle, 42);
+    if (c.invalidations != 1 || d.invalidations) exit(EXIT_FAILURE);
+    vpReleaseIdleMonitor();
+    if (d.invalidations != 1 || vpTakeIdleMonitor(bundle, 42)) exit(EXIT_FAILURE);
+
+    VPTestMonitor *aborted = [VPTestMonitor new];
+    @autoreleasepool {
+        VPLayoutQuery *query = [VPLayoutQuery new];
+        query.readerPID = 42;
+        NSMutableDictionary *capture = [@{@"query": query, @"owned_monitor": aborted, @"confirming": @YES} mutableCopy];
+        vpLayoutFinish(capture, [@{@"available": @YES} mutableCopy], ^(NSDictionary *report) {
+            if (![report[@"available"] boolValue]) exit(EXIT_FAILURE);
+        });
+        if (query.monitor != aborted || vpTakeIdleMonitor(bundle, 42)) exit(EXIT_FAILURE);
+    }
+    if (aborted.invalidations != 1) exit(EXIT_FAILURE);
+}
+
 int main(void) {
     @autoreleasepool {
+        checkDisplayInventory();
+        checkMonitorLifetime(YES, YES);
+        checkMonitorLifetime(NO, YES);
+        checkMonitorLifetime(NO, NO);
+        checkIdleReader();
         VPTestLayout *display = [VPTestLayout new];
         NSMutableDictionary *failures = [NSMutableDictionary dictionary];
         BOOL empty = NO;

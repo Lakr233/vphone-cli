@@ -276,8 +276,12 @@ static void vcpu_capture_regs(vphone_hv_ap_cpu_t *cpu) {
     r.ttbr1_el1 = ttbr1;
     uint64_t nvbar = cpu->gxf.normal_vbar_el1 ? cpu->gxf.normal_vbar_el1
         : atomic_load_explicit(&vphone_hv_g_fast_nopac_normal_vbar, memory_order_acquire);
+    bool on_nopac_vbar = vphone_hv_g_active_vctx && vphone_hv_g_active_vctx->nopac_vbar_pa &&
+        (vbar == vphone_hv_g_active_vctx->nopac_vbar_va ||
+         ((sctlr & 1ULL) && vbar != nvbar &&
+          vphone_hv_va_to_pa(ttbr1, vbar) == vphone_hv_g_active_vctx->nopac_vbar_pa));
     if (cpu->gxf.guarded && cpu->gxf.el1_saved[1]) r.vbar_el1 = cpu->gxf.el1_saved[1];
-    else if ((cpu->gxf.hw_pac_off || (vphone_hv_g_active_vctx && vbar == vphone_hv_g_active_vctx->nopac_vbar_va)) && nvbar) r.vbar_el1 = nvbar;
+    else if ((cpu->gxf.hw_pac_off || on_nopac_vbar) && nvbar) r.vbar_el1 = nvbar;
     else r.vbar_el1 = vbar;
     r.tpidr_el1 = tpidr;
     r.sctlr_el1 = sctlr;
@@ -1723,6 +1727,8 @@ static void vcpu_sync_after_kick(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu
 
 void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx) {
     vphone_hv_qos_apply_vcpu(cpu_id);
+    const bool track_requests = vphone_hv_qos_tracks_vphoned();
+    vphone_hv_qos_activity_t activity = {0};
     vphone_hv_vmm_ctx_t *vctx = (vphone_hv_vmm_ctx_t *)user_ctx;
     vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[cpu_id]; vphone_hv_t_cpu->cpu_id = cpu_id; vphone_hv_t_cpu->vcpu = vcpu; vphone_hv_t_cpu->ex = ex;
     memset(&vphone_hv_t_cpu->gxf, 0, sizeof(vphone_hv_t_cpu->gxf));
@@ -1774,7 +1780,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     (void)hv_vcpu_get_vtimer_offset(vcpu, &vtimer_off);
     uint32_t wfi_streak = 0U;
     bool sync_owed = false; /* A pause came with the last kick. */
-    if (vphone_hv_g_snap_restoring && g_snap_loaded) {
+    const bool restored = vphone_hv_g_snap_restoring && g_snap_loaded;
+    if (restored) {
         uint32_t expected_cpus = 1U;
         for (uint32_t sc = 1U; sc < vphone_hv_g_smp_cpus && sc < VPHONE_MAX_AP_CPUS; sc++) {
             if (g_snap_loaded->vcpus[sc].active) expected_cpus++;
@@ -1853,6 +1860,13 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         }
         pthread_mutex_unlock(&g_snap_bar_lock);
     }
+    vphone_hv_idle_budget_t idle;
+    const bool pace_idle = restored && track_requests && vphone_hv_g_smp_cpus == 1U &&
+        vphone_hv_qos_init_idle(&idle);
+    if (track_requests) {
+        activity.dense = pace_idle && idle.permille < 60;
+        vphone_hv_qos_register_vcpu(&activity);
+    }
     vphone_hv_g_ap_vcpus[cpu_id] = vcpu;
     atomic_store_explicit(&g_ap_parked[cpu_id], 0, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_ap_in_gxf[cpu_id], vphone_hv_t_cpu->gxf.guarded ? 1 : 0, memory_order_release);
@@ -1862,7 +1876,13 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     if (g_wfi_deep_waiters > 0U) pthread_cond_broadcast(&g_wfi_cv);
     pthread_mutex_unlock(&g_wfi_lock);
 
+    /* At low budgets a burst of 32 exits can overshoot an entire period. */
+    const unsigned sample_mask = activity.dense ? 7U : 31U;
     for (uint64_t step = 0; !atomic_load(&vphone_hv_g_wd_fired) && !atomic_load(&vphone_hv_g_clean_exit); step++) {
+        if (pace_idle && (step & sample_mask) == 0 && !vphone_hv_t_cpu->stepping && !atomic_load(&g_pause_requested)) {
+            vphone_hv_qos_pace_idle(&idle,
+                vphone_hv_g_pg ? vphone_pg_frame_count(vphone_hv_g_pg) : 0);
+        }
         vcpu_park_if_paused(vphone_hv_t_cpu);
         if (atomic_load(&vphone_hv_g_wd_fired) || atomic_load(&vphone_hv_g_clean_exit)) break;
         if (sync_owed && !vphone_hv_t_cpu->stepping) {
@@ -2017,6 +2037,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     pthread_mutex_lock(&g_pause_lock);
     pthread_cond_broadcast(&g_pause_cv);
     pthread_mutex_unlock(&g_pause_lock);
+    if (track_requests) vphone_hv_qos_unregister_vcpu(&activity);
 }
 
 /* Whether EL1 and EL0 can read in SCXTNUM_EL0 what was put there from outside. Some Macs can although the ID

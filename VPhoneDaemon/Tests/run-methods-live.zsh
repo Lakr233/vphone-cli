@@ -471,6 +471,10 @@ else chk "8 processes.spawn ps output cut at 100 bytes" bad "stdout_truncated tr
 ap=$(rpc '{"method":"apps.list","params":{"limit":50}}')
 if [ "$(print -r -- "$ap" | J '[.. | objects | select(has("apps")) | .apps][0] | (length > 1) and (. == sort_by([(.bundle_id // ""), (.path // "")]))')" = true ]; then chk "10 apps.list sorted by bundle_id then path" ok
 else chk "10 apps.list sorted by bundle_id then path" bad "at least two apps in bundle_id, path order" "$(print -r -- "$ap" | head -c 300)"; fi
+ap_bid=$(print -r -- "$ap" | J -r '[.. | objects | select(has("apps")) | .apps][0][0].bundle_id // empty')
+ap_one=$(rpc "$(jq -nc --arg b "$ap_bid" '{"method":"apps.list","params":{"bundle_id":$b}}')")
+if [ -n "$ap_bid" ] && [ "$(jq -nc --argjson all "$ap" --argjson one "$ap_one" --arg b "$ap_bid" '([ $all | .. | objects | select(has("apps")) | .apps ][0] | map(select(.bundle_id == $b))) == ([ $one | .. | objects | select(has("apps")) | .apps ][0])')" = true ]; then chk "10b apps.list bundle_id matches full list" ok
+else chk "10b apps.list bundle_id matches full list" bad "matching single-bundle rows" "$(print -r -- "$ap_one" | head -c 300)"; fi
 # pages <method> <key> <row id jq> <keep|strings> [params prefix]: a limit-2 page (truncated, with next_cursor) and the
 # page its cursor names continue one limit-1000 listing in order, with no gap, repeat or overlap; `strings` is sorted.
 pages() {
