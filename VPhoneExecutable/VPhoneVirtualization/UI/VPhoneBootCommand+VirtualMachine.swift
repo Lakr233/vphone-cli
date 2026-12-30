@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import VPhoneCoreKit
 
@@ -22,7 +23,7 @@ extension VPhoneBootCommand {
         }
         let enabledFeatures = try parsedEnabledFeatures()
         if dfu, !enabledFeatures.isEmpty {
-            throw VPhoneBootCommand.ValidationError("`--enable-feature` is unavailable with `--dfu`.")
+            throw ValidationError("`--enable-feature` is unavailable with `--dfu`.")
         }
         let isVisionOSGuest = manifest.guestDevice.family == .vision
         let restoredVisionOSVersion = isVisionOSGuest
