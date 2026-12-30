@@ -2,8 +2,12 @@
 #include "vphone_hv_qos.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -122,6 +126,8 @@ bool vphone_hv_qos_select_vcpu_for_topology(
             qc = QOS_CLASS_BACKGROUND; tier = "bg";
         } else if (!strcmp(env_override, "utility")) {
             qc = QOS_CLASS_UTILITY; tier = "util";
+        } else if (!strcmp(env_override, "vphoned")) {
+            qc = QOS_CLASS_DEFAULT; tier = "vphoned";
         } else if (!strcmp(env_override, "default")) {
             qc = QOS_CLASS_DEFAULT; tier = "def";
         } else if (!strcmp(env_override, "user_initiated")) {
@@ -207,6 +213,231 @@ void vphone_hv_qos_apply_vcpu(uint32_t cpu_id) {
     if (vphone_hv_qos_select_vcpu_for_topology(&topo, env, cpu_id, &qc, &rel, NULL)) {
         (void)pthread_set_qos_class_self_np(qc, rel);
     }
+}
+
+/* The vsock worker owns the expiry timer. An override can reach a vCPU
+ * inside hv_vcpu_run, even before its next exit. Registration and teardown
+ * share this lock with the timer so we never boost a recycled pthread. */
+static pthread_mutex_t g_activity_lock = PTHREAD_MUTEX_INITIALIZER;
+static vphone_hv_qos_activity_t *g_participants;
+static uint64_t g_interactive_until;
+static pthread_cond_t g_idle_cv = PTHREAD_COND_INITIALIZER;
+static bool g_idle_waiting;
+static uint64_t g_idle_after;
+static int g_preview_wake_fd = -1;
+static uint64_t g_preview_ns;
+static const uint64_t kInteractiveWindow = 380ULL * 1000000ULL;
+static const uint64_t kMaxReplyWait = 5800ULL * 1000000ULL;
+
+bool vphone_hv_qos_tracks_vphoned(void) {
+    const char *env = getenv("VPHONE_HV_VCPU_QOS");
+    return env && !strcmp(env, "vphoned");
+}
+
+static void set_interactive(vphone_hv_qos_activity_t *entry, bool enable) {
+    if (enable && !entry->override) {
+        entry->override = pthread_override_qos_class_start_np(entry->thread, QOS_CLASS_USER_INTERACTIVE, 0);
+    } else if (!enable && entry->override) {
+        (void)pthread_override_qos_class_end_np(entry->override);
+        entry->override = NULL;
+    }
+}
+
+void vphone_hv_qos_register_vcpu(vphone_hv_qos_activity_t *entry) {
+    pthread_mutex_lock(&g_activity_lock);
+    entry->thread = pthread_self();
+    entry->next = g_participants;
+    g_participants = entry;
+    if (g_interactive_until > clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) set_interactive(entry, true);
+    pthread_mutex_unlock(&g_activity_lock);
+}
+
+void vphone_hv_qos_unregister_vcpu(vphone_hv_qos_activity_t *entry) {
+    pthread_mutex_lock(&g_activity_lock);
+    vphone_hv_qos_activity_t **p = &g_participants;
+    while (*p && *p != entry) p = &(*p)->next;
+    if (*p) *p = entry->next;
+    set_interactive(entry, false);
+    pthread_mutex_unlock(&g_activity_lock);
+}
+
+static void defer_idle_locked(void) {
+    g_idle_after = g_interactive_until + 1700000000ULL;
+    if (g_idle_waiting) pthread_cond_signal(&g_idle_cv);
+}
+
+static void extend_locked(uint64_t now, uint64_t duration_ns) {
+    uint64_t until = now + duration_ns;
+    if (until > g_interactive_until) g_interactive_until = until;
+    defer_idle_locked();
+    for (vphone_hv_qos_activity_t *e = g_participants; e; e = e->next) set_interactive(e, true);
+}
+
+static uint64_t boost_for(uint64_t duration_ns) {
+    pthread_mutex_lock(&g_activity_lock);
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    extend_locked(now, duration_ns);
+    pthread_mutex_unlock(&g_activity_lock);
+    return now;
+}
+
+static unsigned policy_value(const char *name, unsigned max) {
+    const char *value = getenv(name);
+    if (!value || !*value || strspn(value, "0123456789") != strlen(value)) return 0;
+    unsigned long parsed = strtoul(value, NULL, 10);
+    return parsed <= max ? (unsigned)parsed : 0;
+}
+
+static uint64_t policy_ns(const char *name, unsigned max_ms) {
+    return policy_value(name, max_ms) * 1000000ULL;
+}
+
+bool vphone_hv_qos_init_idle(vphone_hv_idle_budget_t *budget) {
+    unsigned percent = policy_value("VPHONE_HV_VPHONED_IDLE_CPU_PERCENT", 50);
+    if (percent < 6 || !policy_value("VPHONE_HV_VPHONED_PREVIEW_MS", 5000)) return false;
+    *budget = (vphone_hv_idle_budget_t){
+        .percent = percent,
+        .next_sample = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 6000000000ULL,
+    };
+    return true;
+}
+
+/* Both clocks count nanoseconds. Only meter sustained demand above 5% of
+ * one CPU. A quiet VM can run short bursts without being put to sleep.
+ * Keep at most 1 ms of unused CPU time and 24 ms of wall-time debt. */
+uint64_t vphone_hv_qos_idle_delay(vphone_hv_idle_budget_t *b, uint64_t now, uint64_t cpu) {
+    if (!b->percent || now < b->next_sample) return 0;
+    uint64_t elapsed = now - b->window_start;
+    if (!b->window_start || elapsed >= 1000000000ULL) {
+        b->sustained = b->window_start && elapsed < 2200000000ULL &&
+            cpu > b->window_cpu && cpu - b->window_cpu >= elapsed / 20;
+        b->window_start = now;
+        b->window_cpu = cpu;
+    }
+    if (!b->sustained) {
+        b->debt_ns = 0;
+        b->last_sample = 0;
+        b->next_sample = now + 75000000ULL;
+        return 0;
+    }
+    uint64_t wall_delta = now - b->last_sample;
+    uint64_t cpu_delta = cpu - b->last_cpu;
+    if (!b->last_sample || wall_delta > 500000000ULL || cpu_delta > 1000000000ULL) {
+        b->debt_ns = 0;
+    } else {
+        b->debt_ns += (int64_t)cpu_delta - (int64_t)(wall_delta * b->percent / 100);
+        int64_t limit = (int64_t)b->percent * 240000;
+        if (b->debt_ns > limit) b->debt_ns = limit;
+        if (b->debt_ns < -1000000) b->debt_ns = -1000000;
+    }
+    b->last_sample = now;
+    b->last_cpu = cpu;
+    int64_t delay = b->debt_ns * 100 / b->percent;
+    if (delay < 4000000) return 0;
+    return delay < 12000000 ? (uint64_t)delay : 12000000ULL;
+}
+
+/* Leave paused video, static displays and a stalled compositor at full
+ * speed. Recheck later, without trying to collect skipped CPU time. */
+bool vphone_hv_qos_idle_motion(vphone_hv_idle_budget_t *b, uint64_t now, uint64_t frame) {
+    if (now < b->next_sample) return false;
+    if (now < b->frame_check) return true;
+    b->frame_check = now + 22000000ULL;
+    if (frame != b->frame_count) {
+        b->frame_count = frame;
+        b->frame_time = now;
+    } else if (now - b->frame_time >= 250000000ULL) {
+        b->next_sample = now + 800000000ULL;
+        b->last_sample = 0;
+        b->debt_ns = 0;
+        return false;
+    }
+    return true;
+}
+
+/* Sample between VM exits. The same lock guards activity and the timed
+ * wait so a request or display subscription cannot miss the wakeup. */
+void vphone_hv_qos_pace_idle(vphone_hv_idle_budget_t *b, uint64_t frame) {
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (!vphone_hv_qos_idle_motion(b, now, frame)) return;
+    pthread_mutex_lock(&g_activity_lock);
+    if (now < g_idle_after || g_preview_wake_fd < 0) {
+        b->next_sample = g_idle_after;
+        b->last_sample = 0;
+        b->debt_ns = 0;
+    } else {
+        uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        uint64_t delay = cpu ? vphone_hv_qos_idle_delay(b, now, cpu) : 0;
+        if (delay) {
+            struct timespec wait = { .tv_nsec = (long)delay };
+            g_idle_waiting = true;
+            (void)pthread_cond_timedwait_relative_np(&g_idle_cv, &g_activity_lock, &wait);
+            g_idle_waiting = false;
+        }
+    }
+    pthread_mutex_unlock(&g_activity_lock);
+}
+
+void vphone_hv_qos_register_preview(int wake_fd) {
+    uint64_t ns = policy_ns("VPHONE_HV_VPHONED_PREVIEW_MS", 5000UL);
+    int flags = ns ? fcntl(wake_fd, F_GETFL, 0) : -1;
+    pthread_mutex_lock(&g_activity_lock);
+    g_preview_ns = ns;
+    g_preview_wake_fd = flags >= 0 && (flags & O_NONBLOCK) ? wake_fd : -1;
+    pthread_mutex_unlock(&g_activity_lock);
+}
+
+/* A subscriber can arrive while poll is waiting indefinitely. Wake the
+ * worker on the first frame of a burst. An existing deadline already
+ * bounds poll, so subsequent frames only renew that deadline in memory.
+ * The worker detaches the pipe under this lock before PCI closes it. */
+void vphone_hv_qos_note_preview(void) {
+    pthread_mutex_lock(&g_activity_lock);
+    if (g_preview_wake_fd >= 0) {
+        bool armed = g_interactive_until != 0;
+        if (!armed) {
+            const uint8_t wake = 1;
+            ssize_t rc = write(g_preview_wake_fd, &wake, sizeof(wake));
+            armed = rc == 1 || (rc < 0 && errno == EAGAIN);
+        }
+        if (armed) extend_locked(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), g_preview_ns);
+    }
+    pthread_mutex_unlock(&g_activity_lock);
+}
+
+uint64_t vphone_hv_qos_note_request(uint32_t guest_port) {
+    if (guest_port != 1339U) return 0;
+    return boost_for(kInteractiveWindow) + kMaxReplyWait;
+}
+
+/* Limit an existing poll timeout (negative means infinite). Reuse the
+ * worker's poll loop to end overrides without adding an idle thread. */
+int vphone_hv_qos_poll_timeout(int timeout_ms, uint64_t reply_deadline, bool stopping) {
+    pthread_mutex_lock(&g_activity_lock);
+    if (stopping) {
+        g_preview_wake_fd = -1;
+        g_idle_after = 0;
+        if (g_idle_waiting) pthread_cond_signal(&g_idle_cv);
+    }
+    if (g_interactive_until) {
+        const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        /* Slow launches and AX queries can outlive the first window. Recheck
+         * pending replies at each expiry, with a hard limit for silent peers. */
+        if (!stopping && now >= g_interactive_until && now < reply_deadline) {
+            g_interactive_until = now + kInteractiveWindow;
+            if (g_interactive_until > reply_deadline) g_interactive_until = reply_deadline;
+            defer_idle_locked();
+        }
+        if (stopping || now >= g_interactive_until) {
+            g_interactive_until = 0;
+            for (vphone_hv_qos_activity_t *e = g_participants; e; e = e->next) set_interactive(e, false);
+        } else {
+            int remain = (int)((g_interactive_until - now + 999999ULL) / 1000000ULL);
+            if (timeout_ms < 0 || remain < timeout_ms) timeout_ms = remain;
+        }
+    }
+    pthread_mutex_unlock(&g_activity_lock);
+    return timeout_ms;
 }
 
 void vphone_hv_qos_apply_role(vphone_hv_qos_role_t role) {

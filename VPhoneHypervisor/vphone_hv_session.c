@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 #include "vphone_hv_snap.h"
+#include "vphone_hv_qos.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -572,6 +573,7 @@ bool vphone_hv_session_render_iosurface(vphone_hv_session_t *s, IOSurfaceRef dst
     if (!pg) return false;
     bool ok = vphone_pg_render_iosurface(pg, dst);
     vphone_pg_release(pg);
+    if (ok) vphone_hv_qos_note_preview();
     return ok;
 }
 
@@ -582,6 +584,7 @@ IOSurfaceRef vphone_hv_session_copy_iosurface(vphone_hv_session_t *s) {
     if (!pg) return NULL;
     IOSurfaceRef surf = vphone_pg_copy_iosurface(pg);
     vphone_pg_release(pg);
+    if (surf) vphone_hv_qos_note_preview();
     return surf;
 }
 
