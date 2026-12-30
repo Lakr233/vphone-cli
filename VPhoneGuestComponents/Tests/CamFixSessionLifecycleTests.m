@@ -171,7 +171,8 @@ double cfx_device_zoom_for_camera(int cam) {
 
 CGImageRef cfx_build_cgimage_from_shm(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
-  uint32_t w = 16, h = 16;
+  uint32_t w = (cam == VPHONE_VCAM_CAMERA_FRONT) ? 24 : 16;
+  uint32_t h = w;
   uint8_t *buf = calloc(w * h * 4, 1);
   if (!buf) return NULL;
   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -281,6 +282,7 @@ void cfx_install_pip_metrics_hook(void) {}
 - (BOOL)canAddInput:(id)input;
 - (void)addInput:(id)input;
 - (void)addInputWithNoConnections:(id)input;
+- (void)removeInput:(id)input;
 - (BOOL)isRunning;
 - (BOOL)isInterrupted;
 - (void)_setRunning:(BOOL)running;
@@ -318,6 +320,10 @@ void cfx_install_pip_metrics_hook(void) {}
 }
 - (void)addInputWithNoConnections:(id)input {
   if (input) [_inputs addObject:input];
+  (void)[self isRunning];
+}
+- (void)removeInput:(id)input {
+  if (input) [_inputs removeObject:input];
   (void)[self isRunning];
 }
 - (BOOL)isRunning { return _realRunning; }
@@ -642,8 +648,17 @@ int main(void) {
 
     // 8. Empty session started first, vcam input added afterwards.
     AVCaptureSession *lateInputSession = [[AVCaptureSession alloc] init];
+    HostKVORecorder *lateKVO = [[HostKVORecorder alloc] init];
+    [lateInputSession addObserver:lateKVO
+                       forKeyPath:@"running"
+                          options:NSKeyValueObservingOptionNew
+                          context:NULL];
+    int startNotesBeforeLate = startNotes;
+    int stopNotesBeforeLate = stopNotes;
     [lateInputSession startRunning];
     CHECK([lateInputSession isRunning], "empty session did not start");
+    CHECK(startNotes == startNotesBeforeLate + 1,
+          "empty session start notifications=%d", startNotes - startNotesBeforeLate);
     AVCaptureDeviceInput *backInput = [[AVCaptureDeviceInput alloc]
         initWithDevice:make_device(@"vphone:vcam:0") error:NULL];
     [lateInputSession addInput:backInput];
@@ -652,6 +667,13 @@ int main(void) {
           "session started before addInput did not suppress daemon _setRunning:NO");
     [lateInputSession stopRunning];
     CHECK(![lateInputSession isRunning], "late-input session did not stop");
+    CHECK(stopNotes == stopNotesBeforeLate + 1 && !runningDuringStopNote,
+          "late-input stop posted %d notifications (expected 1), running=%d",
+          stopNotes - stopNotesBeforeLate, runningDuringStopNote);
+    CHECK(lateKVO.values.count == 2 && lateKVO.values.firstObject.boolValue &&
+              !lateKVO.values.lastObject.boolValue,
+          "late-input running KVO imbalance: %s", lateKVO.values.description.UTF8String);
+    [lateInputSession removeObserver:lateKVO forKeyPath:@"running"];
 
     // 9. Non-vcam session and layer pass through untouched.
     AVCaptureSession *realSession = [[AVCaptureSession alloc] init];
@@ -665,6 +687,102 @@ int main(void) {
     CHECK([realSession isRunning], "real session did not start via original");
     [realSession _setRunning:NO];
     CHECK(![realSession isRunning], "real session _setRunning:NO was suppressed");
+
+    // 10. Switching cameras on a running session after the preview pump parks
+    // must re-arm the pump and resume painting the new camera without duplicate
+    // start/stop notifications or KVO transitions.
+    AVCaptureSession *switchSession = [[AVCaptureSession alloc] init];
+    switchSession.origSetRunningShouldFail = YES;
+    AVCaptureVideoPreviewLayer *switchLayer =
+        [[AVCaptureVideoPreviewLayer alloc] initWithSession:switchSession];
+    AVCaptureDeviceInput *switchBack = [[AVCaptureDeviceInput alloc]
+        initWithDevice:make_device(@"vphone:vcam:0") error:NULL];
+    AVCaptureDeviceInput *switchFront = [[AVCaptureDeviceInput alloc]
+        initWithDevice:make_device(@"vphone:vcam:1") error:NULL];
+    HostKVORecorder *switchKVO = [[HostKVORecorder alloc] init];
+    [switchSession addObserver:switchKVO
+                    forKeyPath:@"running"
+                       options:NSKeyValueObservingOptionNew
+                       context:NULL];
+    [switchSession addInput:switchBack];
+    [switchSession startRunning];
+    run_loop_until(1.0, ^BOOL {
+      return [switchLayer isPreviewing] && switchLayer.contents != nil &&
+             CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 16;
+    });
+    CHECK(switchLayer.contents != nil &&
+              CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 16,
+          "switchLayer did not paint back camera (16px)");
+
+    int startBeforeSwitch = startNotes;
+    int stopBeforeSwitch = stopNotes;
+    int fmtBeforeSwitch = formatNotes;
+    NSUInteger kvoBeforeSwitch = switchKVO.values.count;
+
+    [switchSession removeInput:switchBack];
+    CHECK([switchSession isRunning], "isRunning dropped to NO during removeInput");
+    // Wait >3 ticks of the 30 Hz preview timer so it parks idle while no vcam
+    // input is attached.
+    run_loop_until(0.15, ^BOOL { return NO; });
+
+    [switchSession addInput:switchFront];
+    run_loop_until(1.0, ^BOOL {
+      return switchLayer.contents != nil &&
+             CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 24;
+    });
+    CHECK(switchLayer.contents != nil &&
+              CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 24,
+          "switchLayer did not resume painting front camera (24px) after pump parked");
+    CHECK([switchLayer isPreviewing], "switchLayer lost previewing after camera switch");
+    CHECK(startNotes == startBeforeSwitch && stopNotes == stopBeforeSwitch &&
+              switchKVO.values.count == kvoBeforeSwitch,
+          "camera switch emitted unexpected start/stop/KVO (%d/%d/%lu)",
+          startNotes - startBeforeSwitch, stopNotes - stopBeforeSwitch,
+          (unsigned long)(switchKVO.values.count - kvoBeforeSwitch));
+    CHECK(formatNotes == fmtBeforeSwitch + 1,
+          "camera switch format notification count=%d", formatNotes - fmtBeforeSwitch);
+
+    // 11. Removing the input before stopRunning must still clear the running
+    // flag, post stop KVO/notification, reset previewing, and allow clean reuse.
+    int stopBeforeRemStop = stopNotes;
+    NSUInteger kvoBeforeRemStop = switchKVO.values.count;
+    [switchSession removeInput:switchFront];
+    CHECK([switchSession isRunning], "isRunning dropped before stopRunning");
+    [switchSession stopRunning];
+    CHECK(![switchSession isRunning], "removeInput+stopRunning left session running");
+    CHECK(![switchLayer isPreviewing], "removeInput+stopRunning left previewLayer previewing");
+    CHECK(stopNotes == stopBeforeRemStop + 1 && !runningDuringStopNote,
+          "removeInput+stopRunning stop notifications=%d running=%d",
+          stopNotes - stopBeforeRemStop, runningDuringStopNote);
+    CHECK(switchKVO.values.count == kvoBeforeRemStop + 1 &&
+              !switchKVO.values.lastObject.boolValue,
+          "removeInput+stopRunning missing running KVO NO: %s",
+          switchKVO.values.description.UTF8String);
+
+    // Reuse the stopped session: addInput must not report isRunning=YES early,
+    // and a subsequent startRunning must fire KVO/notification and resume paint.
+    int startBeforeReuse = startNotes;
+    NSUInteger kvoBeforeReuse = switchKVO.values.count;
+    [switchSession addInput:switchBack];
+    CHECK(![switchSession isRunning], "reused session reported isRunning=YES before startRunning");
+    CHECK(startNotes == startBeforeReuse, "reused session posted start during addInput");
+    [switchSession startRunning];
+    CHECK([switchSession isRunning], "reused session did not start");
+    CHECK(startNotes == startBeforeReuse + 1,
+          "reused session start notifications=%d", startNotes - startBeforeReuse);
+    CHECK(switchKVO.values.count == kvoBeforeReuse + 1 &&
+              switchKVO.values.lastObject.boolValue,
+          "reused session missing running KVO YES: %s",
+          switchKVO.values.description.UTF8String);
+    run_loop_until(1.0, ^BOOL {
+      return [switchLayer isPreviewing] && switchLayer.contents != nil &&
+             CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 16;
+    });
+    CHECK([switchLayer isPreviewing] &&
+              CGImageGetWidth((__bridge CGImageRef)switchLayer.contents) == 16,
+          "reused session did not resume painting back camera (16px)");
+    [switchSession stopRunning];
+    [switchSession removeObserver:switchKVO forKeyPath:@"running"];
 
     [nc removeObserver:startObs];
     [nc removeObserver:stopObs];

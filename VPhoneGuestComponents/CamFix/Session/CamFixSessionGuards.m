@@ -47,10 +47,13 @@ BOOL cfx_session_is_client_stopped(AVCaptureSession *session) {
   return [objc_getAssociatedObject(session, &kCFXClientStoppedKey) boolValue];
 }
 
-BOOL cfx_session_is_vcam_running(AVCaptureSession *session) {
+static BOOL cfx_session_has_running_flag(id session) {
   if (!session) return NO;
-  return [objc_getAssociatedObject(session, &kCFXSessionRunningKey) boolValue] &&
-         cfx_session_is_for_vcam(session);
+  return [objc_getAssociatedObject(session, &kCFXSessionRunningKey) boolValue];
+}
+
+BOOL cfx_session_is_vcam_running(AVCaptureSession *session) {
+  return cfx_session_has_running_flag(session) && cfx_session_is_for_vcam(session);
 }
 
 BOOL cfx_has_session_running_hook(void) {
@@ -126,10 +129,13 @@ static void cfx_post_vcam_port_format_notifications(AVCaptureSession *session) {
 }
 
 static void cfx_activate_vcam_session(id self, BOOL callOrigStartRunning, SEL startSel) {
-  BOOL wasRunning = [objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue];
+  BOOL wasRunning = cfx_session_has_running_flag(self);
   objc_setAssociatedObject(self, &kCFXClientStoppedKey, nil, OBJC_ASSOCIATION_RETAIN);
   objc_setAssociatedObject(self, &kCFXClientStartedKey, @YES, OBJC_ASSOCIATION_RETAIN);
   if (wasRunning) {
+    cfx_track_vcam_session(self);
+    cfx_preview_start_timer();
+    cfx_start_scan_timer();
     if (callOrigStartRunning && cfx_orig_startRunning) {
       ((void (*)(id, SEL))cfx_orig_startRunning)(self, startSel);
     }
@@ -158,12 +164,13 @@ static void cfx_activate_vcam_session(id self, BOOL callOrigStartRunning, SEL st
 
 static void cfx_session_setRunning_hook(id self, SEL _cmd, BOOL running) {
   if (running && cfx_session_is_for_vcam(self)) {
-    if (![objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue]) {
+    if (!cfx_session_has_running_flag(self)) {
       cfx_activate_vcam_session(self, NO, NULL);
     }
     return;
   }
-  if (!running && cfx_session_is_for_vcam(self) && !cfx_session_is_client_stopped(self)) {
+  if (!running && (cfx_session_is_for_vcam(self) || cfx_session_has_running_flag(self)) &&
+      !cfx_session_is_client_stopped(self)) {
     cfxlog(@"[session _setRunning:NO] suppressed for vcam session %p", self);
     return;
   }
@@ -190,7 +197,16 @@ static void cfx_session_startRunning_hook(id self, SEL _cmd) {
 static void cfx_session_note_input_added(id self) {
   if (![objc_getAssociatedObject(self, &kCFXClientStartedKey) boolValue]) return;
   if (!cfx_session_is_for_vcam(self)) return;
-  if ([objc_getAssociatedObject(self, &kCFXSessionRunningKey) boolValue]) return;
+  if (cfx_session_has_running_flag(self)) {
+    // Re-arm tracking and timers after an in-flight camera switch
+    // (removeInput: followed by addInput:) where the pump may have parked
+    // while no vcam input was attached.
+    cfx_track_vcam_session(self);
+    cfx_preview_start_timer();
+    cfx_start_scan_timer();
+    cfx_post_vcam_port_format_notifications(self);
+    return;
+  }
 
   BOOL real = cfx_orig_isRunning
                   ? ((BOOL (*)(id, SEL))cfx_orig_isRunning)(self, @selector(isRunning))
@@ -225,20 +241,35 @@ static void cfx_session_stopRunning_hook(id self, SEL _cmd) {
     ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
     return;
   }
-  BOOL wasVcamRunning = cfx_session_is_vcam_running(self);
+  BOOL wasVcamRunning = cfx_session_has_running_flag(self);
+  BOOL realWasRunning =
+      cfx_orig_isRunning
+          ? ((BOOL (*)(id, SEL))cfx_orig_isRunning)(self, @selector(isRunning))
+          : NO;
   objc_setAssociatedObject(self, &kCFXClientStartedKey, nil, OBJC_ASSOCIATION_RETAIN);
   objc_setAssociatedObject(self, &kCFXClientStoppedKey, @YES, OBJC_ASSOCIATION_RETAIN);
   if (wasVcamRunning) {
-    [self willChangeValueForKey:@"running"];
-    objc_setAssociatedObject(self, &kCFXSessionRunningKey, nil, OBJC_ASSOCIATION_RETAIN);
-    cfx_untrack_vcam_session(self);
-    cfx_preview_note_session_stopped(self);
-    typedef void (*OrigFn)(id, SEL);
-    ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:AVCaptureSessionDidStopRunningNotification
-                      object:self];
-    [self didChangeValueForKey:@"running"];
+    if (realWasRunning) {
+      // Underlying AVFoundation session was really running (e.g. started empty
+      // before the vcam input was added). Let original -stopRunning emit the
+      // single KVO change and AVCaptureSessionDidStopRunningNotification.
+      objc_setAssociatedObject(self, &kCFXSessionRunningKey, nil, OBJC_ASSOCIATION_RETAIN);
+      cfx_untrack_vcam_session(self);
+      cfx_preview_note_session_stopped(self);
+      typedef void (*OrigFn)(id, SEL);
+      ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
+    } else {
+      [self willChangeValueForKey:@"running"];
+      objc_setAssociatedObject(self, &kCFXSessionRunningKey, nil, OBJC_ASSOCIATION_RETAIN);
+      cfx_untrack_vcam_session(self);
+      cfx_preview_note_session_stopped(self);
+      typedef void (*OrigFn)(id, SEL);
+      ((OrigFn)cfx_orig_stopRunning)(self, _cmd);
+      [[NSNotificationCenter defaultCenter]
+          postNotificationName:AVCaptureSessionDidStopRunningNotification
+                        object:self];
+      [self didChangeValueForKey:@"running"];
+    }
     return;
   }
   if (cfx_session_is_for_vcam(self)) {
@@ -363,7 +394,7 @@ static int cfx_isInterrupted_logged = 0;
 static BOOL cfx_session_isRunning_hook(id self, SEL _cmd) {
   typedef BOOL (*Fn)(id, SEL);
   BOOL real = ((Fn)cfx_orig_isRunning)(self, _cmd);
-  if (cfx_session_is_vcam_running(self)) {
+  if (cfx_session_has_running_flag(self)) {
     if (!real && cfx_isRunning_logged < 3) {
       cfxlog(@"[isRunning] real=%d -> forcing YES (session=%p)", real, self);
       cfx_isRunning_logged++;

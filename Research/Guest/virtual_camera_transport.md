@@ -296,7 +296,10 @@ has the provider class but no `FigCaptureSourceManager`, and still serves
 - `CamFix/Session/CamFixSessionGuards.m`: the `isRunning` lie made Camera.app
   log "Session is already running. Skipping call to startRunning", so
   `_setRunning:YES`, which started the preview-layer scan, never came and the
-  viewfinder stayed black. The lie now starts the scan too.
+  viewfinder stayed black. The lie now starts the scan too. (Superseded on
+  2026-12-30: `-isRunning` is now a pure read-only getter that stays `NO` until
+  `-startRunning`, and `-startRunning` / `-addInput:` arm the timers; see
+  [below](#videosettings-dimensions-and-sessionpreview-lifecycle-2026-12-30).)
 
 The daemon only parses the session configuration (`cameraCfgs.count=1`,
 "Wide back BGRA/1280x720"); it never builds a graph or asks the vendor for
@@ -391,7 +394,11 @@ in `AVCaptureSession dealloc`. Registering that dying session in the weak table
 aborts in `objc_storeWeak` → `weak_register_no_lock`.
 
 Keep tracking in the getter: some clients skip `startRunning` when it returns
-`YES`. `cfx_load_live_session` uses `objc_storeWeakOrNil` and an ARC weak load to
+`YES`. (Superseded on 2026-12-30: session tracking and timer arming moved to
+`-startRunning` / `-addInput:` while keeping `-isRunning` read-only and safe
+during `-dealloc`; see
+[below](#videosettings-dimensions-and-sessionpreview-lifecycle-2026-12-30).)
+`cfx_load_live_session` uses `objc_storeWeakOrNil` and an ARC weak load to
 skip dying sessions and hold live ones through insertion. Its argument remains
 `__unsafe_unretained` so entry does not retain an object already in deallocation.
 
@@ -709,6 +716,24 @@ via `environment.install`:
 
 Regression checks on the same guest after installing the updated `libcamfix.dylib`:
 - `SessionProbe.ipa`: `Completed 100 configured-session release cycles.` with 0 crashes.
-- `com.apple.camera` (`Camera.app`): launched to foreground, rendered the live
-  full-bleed test-pattern preview (`posted preview start` logged), and kept
-  `Camera` and `cameracaptured` running with 0 new crash reports.
+- Live camera switch on a running session (`removeInput:front` → 150 ms pause while
+  the 30 Hz pump logs `preview pump suspended (idle)` → `addInput:back`):
+  `isRunning` stayed `1` with 0 spurious start/stop notifications, the pump
+  re-armed (`preview pump armed (30 Hz)`), and both `AVCaptureVideoDataOutput`
+  (`720×1280` BGRA) and `AVCaptureVideoPreviewLayer` switched from Front (blue
+  `20,80,245`) to Back (red `240,20,20`).
+- `removeInput:` before `stopRunning` followed by session reuse: `stopRunning`
+  cleared `isRunning` to `0`, posted 1 `AVCaptureSessionDidStopRunningNotification`,
+  reset `isPreviewing` to `0`, kept `isRunning == 0` when re-adding an input, and
+  cleanly restarted on the subsequent `startRunning`.
+- Dual Capture (`AVCaptureMultiCamSession` with Back + Front inputs, two
+  `AVCaptureVideoPreviewLayer`s, and two `AVCaptureVideoDataOutput`s):
+  `isMultiCamSupported == 1`, `startRunning` posted 1 session start notification
+  and `posted preview start ... multi=1` for both layers, both preview layers
+  reached `isPreviewing == 1`, and both outputs streamed concurrently (Back red
+  `240,20,20`, Front blue `20,80,245`).
+- `com.apple.camera` (`Camera.app`): rendered the live Back (red) preview, saved
+  a Back photo (`DCIM/100APPLE/IMG_0002.JPG`, `59,010` bytes), flipped Back→Front
+  live (`FlipButton` `后置`→`前置`, viewfinder switched to blue), saved a Front
+  photo (`IMG_0003.JPG`, `49,001` bytes), switched to Video mode and recorded a
+  ~3.5 s clip (`IMG_0004.MOV`, `18,415` bytes), with 0 new crash reports.
