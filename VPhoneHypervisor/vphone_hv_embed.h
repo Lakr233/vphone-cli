@@ -21,7 +21,7 @@ typedef void (*vphone_hv_exit_cb)(int exit_code, const char *reason, void *ctx);
 typedef struct vphone_hv_config {
     /* Firmware directory containing staged kernelcache, DeviceTree, StaticTrustCache, optional ramdisk/sep-firmware. */
     const char *fw_dir;
-    /* Raw guest disk image (Disk.img), or a remote disk: nbd://host[:port]/export[,nbd://host2[:port]/export]. */
+    /* Raw guest disk image (Disk.img), remote disk URL (nbd://, nbd+unix://, file://), or host://root with disk_io.host. */
     const char *disk_path;
     /* Optional NVRAM storage path. */
     const char *nvram_path;
