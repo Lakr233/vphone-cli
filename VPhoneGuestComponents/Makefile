@@ -1172,6 +1172,11 @@ $(VMAPPLEKRW_STAGE)/.built: $(VMAPPLEKRW_INPUTS)
 
 $(VMAPPLEKRW_ARTIFACTS): $(VMAPPLEKRW_STAGE)/.built
 	@:
+
+.PHONY: test-libvmapplekrw
+test-libvmapplekrw:
+	@mkdir -p $(VMAPPLEKRW_BUILD)
+	$(MAKE) -C libvmapplekrw BUILD_DIR="$(abspath $(VMAPPLEKRW_BUILD))" test
 endif
 
 .PHONY: test-ios16-lab-policy

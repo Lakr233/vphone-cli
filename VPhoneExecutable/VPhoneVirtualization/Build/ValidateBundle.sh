@@ -217,6 +217,31 @@ if [[ -d "$root/VPhoneGuestComponents/libvmapplekrw" ]]; then
         print -u2 "libvmapplekrw.kext Info.plist does not declare CFBundleIdentifier dev.owngoal.libvmapplekrw"
         exit 1
     }
+    krw_undefs="$(/usr/bin/nm -u "$krw_kext/Contents/MacOS/libvmapplekrw")"
+    if print -r -- "$krw_undefs" | /usr/bin/grep -q '_RESERVED'; then
+        print -u2 "libvmapplekrw.kext must not import _RESERVED* symbols (iOS ABI mismatch)"
+        exit 1
+    fi
+    for sym in \
+        __ZN11OSMetaClassC2EPKcPKS_j \
+        __ZN11OSMetaClassD2Ev \
+        __ZN9OSBoolean10gMetaClassE \
+        __ZN9IOService10gMetaClassE \
+        __ZN12IOUserClient10gMetaClassE \
+        __ZTV9IOService \
+        __ZTV12IOUserClient
+    do
+        print -r -- "$krw_undefs" | /usr/bin/grep -Fxq "$sym" || {
+            print -u2 "libvmapplekrw.kext is missing expected import: $sym"
+            exit 1
+        }
+    done
+    for sym in _IOLog _bzero _copyin _copyout _panic; do
+        if print -r -- "$krw_undefs" | /usr/bin/grep -Fxq "$sym"; then
+            print -u2 "libvmapplekrw.kext must not import $sym"
+            exit 1
+        fi
+    done
     require_signed_macho "$guest/vmapplekrw"
     require_signed_macho "$guest/libkrw-vmapplekrw.dylib"
 fi

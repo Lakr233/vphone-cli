@@ -17,7 +17,7 @@
 set -euo pipefail
 
 repository="https://github.com/owngoal-dev/libvmapplekrw.git"
-pinned="aef1dcc941f2b7bfed9dba15fec16612be360da7"
+pinned="39c42d24d93d0674122a6f21c699b04fcd1265a0"
 
 root="$(cd "${0:a:h}/../../.." && pwd)"
 destination="$root/VPhoneGuestComponents/libvmapplekrw"
