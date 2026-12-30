@@ -20,6 +20,7 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -L "$temporary" -lVPhoneSign \
     -Xlinker -rpath -Xlinker "$temporary" \
     "$daemon/Daemon/GuestSigner.swift" \
+    "$repo/VPhoneExecutable/VPhoneCommand/VPhoneSignTests/VPhoneSignBlobs.swift" \
     "$daemon/Tests/GuestSignerTests.swift" \
     -o "$temporary/guest-signer-tests"
 

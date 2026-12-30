@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,11 +24,13 @@ OSStatus SecCodeCopySigningInformation(SecStaticCodeRef code, SecCSFlags flags, 
 extern CFStringRef kSecCodeInfoEntitlementsDict;
 
 // Implemented in GuestSigner.swift using the shared VPhoneSign target.
+extern bool vp_has_safari_web_extension(const char *appPath);
 extern char *vp_guest_sign_binary(
     const char *path,
     const char *entitlementsPath,
     const char *certificatePath,
-    const char *identifier
+    const char *identifier,
+    bool appleAdHoc
 );
 
 static NSDictionary *vp_info_dictionary_for_app_path(NSString *appPath) {
@@ -100,6 +103,7 @@ static int vp_sign_binary(
     NSDictionary *entitlements,
     NSString *certPath,
     NSString *identifier,
+    bool appleAdHoc,
     NSString **errorOutput
 ) {
     NSString *entitlementsPath = nil;
@@ -121,7 +125,8 @@ static int vp_sign_binary(
         filePath.fileSystemRepresentation,
         entitlementsPath.fileSystemRepresentation,
         certPath.length > 0 ? certPath.fileSystemRepresentation : NULL,
-        identifier.length > 0 ? identifier.UTF8String : NULL
+        identifier.length > 0 ? identifier.UTF8String : NULL,
+        appleAdHoc
     );
     if (entitlementsPath) {
         [[NSFileManager defaultManager] removeItemAtPath:entitlementsPath error:nil];
@@ -144,6 +149,9 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         return 174;
     }
 
+    // Both passes must agree: a type 10 host cannot load type 5 frameworks.
+    // Type 10 loses executable self-remap, so limit it to Safari web extension hosts.
+    const bool appleAdHoc = certPath.length == 0 && vp_has_safari_web_extension(appPath.fileSystemRepresentation);
     NSMutableSet<NSString *> *signedExecutables = [NSMutableSet set];
     NSURL *fileURL = nil;
     NSDirectoryEnumerator *enumerator = [[NSFileManager defaultManager]
@@ -210,7 +218,7 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         entitlementsToUse[@"jb.pmap_cs_custom_trust"] = @"PMAP_CS_APP_STORE";
 
         NSString *signOutput = @"";
-        int ret = vp_sign_binary(bundleMainExecutablePath, entitlementsToUse, certPath, bundleId, &signOutput);
+        int ret = vp_sign_binary(bundleMainExecutablePath, entitlementsToUse, certPath, bundleId, appleAdHoc, &signOutput);
         if (ret != 0) {
             if (errorOutput) *errorOutput = signOutput;
             return 173;
@@ -218,7 +226,7 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         [signedExecutables addObject:bundleMainExecutablePath];
     }
 
-    // Sign code without an Info.plist executable declaration, such as dylibs.
+    // Sign embedded frameworks, loose dylibs and other remaining Mach-O files.
     // The declared executables above already carry their guest entitlements.
     enumerator = [[NSFileManager defaultManager]
         enumeratorAtURL:[NSURL fileURLWithPath:appPath]
@@ -229,7 +237,7 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         NSString *filePath = fileURL.path;
         if ([signedExecutables containsObject:filePath] || !vp_is_macho_file(filePath)) continue;
         NSString *signOutput = @"";
-        if (vp_sign_binary(filePath, nil, certPath, nil, &signOutput) != 0) {
+        if (vp_sign_binary(filePath, nil, certPath, nil, appleAdHoc, &signOutput) != 0) {
             if (errorOutput) *errorOutput = signOutput;
             return 173;
         }

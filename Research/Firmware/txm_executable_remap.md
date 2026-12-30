@@ -39,11 +39,21 @@ bypass instead. Successful cache/CMS classification retains native types.
 
 Two compatibility cases become visible once cache misses are real:
 
-- The default installer writes ldid-style signatures with flags 0 and no CMS.
+- For installs without a certificate, the installer normally writes ldid-style
+  signatures with flags 0 and no CMS.
   They are neither `CS_ADHOC` nor normally CMS-signed. Redirecting only the
   missing-wrapper exit to Apple's research fallback admits them as type 5
   under the native container marker, otherwise type 10. Ad-hoc fallback remains
   type 10; it is not relabelled to make remaps pass.
+  One exception applies when a top-level `PlugIns/*.appex` declares
+  `com.apple.Safari.web-extension`. Safari checks the containing app's
+  signature during discovery. The installer selects Apple ad hoc signing
+  once for the whole app, including extensions, embedded frameworks and
+  loose dylibs. Mixing a type 10 host with type 5 libraries can prevent
+  loading them. Under this preset the selected app becomes type 10 and
+  loses executable self-remap, which can affect apps that also depend on
+  that capability. A Safari content blocker alone does not select this
+  mode. Certificate-backed installs retain their existing signing path.
 - Default re-signing also omits the CodeDirectory Team ID. Native image-pair
   validation returns `0x62407` for a missing main ID, `0x72407` for a missing
   library ID, or `0x82907` for unequal IDs. This can leave framework code without
