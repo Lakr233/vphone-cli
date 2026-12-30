@@ -141,7 +141,12 @@ public enum VPhoneSigner {
         guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            try handle.write(contentsOf: rewritten)
+            // Darwin rejects a single write larger than INT_MAX.
+            let chunkSize = 16 * 1024 * 1024
+            for offset in stride(from: rewritten.startIndex, to: rewritten.endIndex, by: chunkSize) {
+                let end = min(offset + chunkSize, rewritten.endIndex)
+                try handle.write(contentsOf: rewritten[offset ..< end])
+            }
             var mode = original.st_mode & 0o7777
             if fchown(fd, original.st_uid, original.st_gid) != 0 {
                 let code = errno
