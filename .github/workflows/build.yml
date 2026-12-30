@@ -33,6 +33,7 @@ jobs:
       firmware_patcher: ${{ steps.filter.outputs.firmware_patcher }}
       daemon: ${{ steps.filter.outputs.daemon }}
       guest_components: ${{ steps.filter.outputs.guest_components }}
+      hypervisor: ${{ steps.filter.outputs.hypervisor }}
       virtualization: ${{ steps.filter.outputs.virtualization }}
       scripts: ${{ steps.filter.outputs.scripts }}
       launchpad: ${{ steps.filter.outputs.launchpad }}
@@ -49,7 +50,7 @@ jobs:
 
           # Always run the full regression gate on main pushes and manual runs.
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            for key in bundle firmware_patcher daemon guest_components virtualization scripts launchpad any_checks; do
+            for key in bundle firmware_patcher daemon guest_components hypervisor virtualization scripts launchpad any_checks; do
               echo "${key}=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -65,6 +66,7 @@ jobs:
           firmware_patcher=false
           daemon=false
           guest_components=false
+          hypervisor=false
           virtualization=false
           scripts=false
           launchpad=false
@@ -117,6 +119,12 @@ jobs:
             esac
 
             case "$f" in
+              VPhoneHypervisor/*|VPhoneGuestComponents/libvmapplephyrw/include/*)
+                hypervisor=true
+                ;;
+            esac
+
+            case "$f" in
               VPhoneExecutable/VPhoneVirtualization/*)
                 virtualization=true
                 ;;
@@ -140,13 +148,14 @@ jobs:
             firmware_patcher=true
             daemon=true
             guest_components=true
+            hypervisor=true
             virtualization=true
             scripts=true
             launchpad=true
           fi
 
           any_checks=false
-          if [[ "$daemon" == "true" || "$guest_components" == "true" || "$virtualization" == "true" || "$scripts" == "true" || "$launchpad" == "true" ]]; then
+          if [[ "$daemon" == "true" || "$guest_components" == "true" || "$hypervisor" == "true" || "$virtualization" == "true" || "$scripts" == "true" || "$launchpad" == "true" ]]; then
             any_checks=true
           fi
 
@@ -155,6 +164,7 @@ jobs:
           firmware_patcher=${firmware_patcher}
           daemon=${daemon}
           guest_components=${guest_components}
+          hypervisor=${hypervisor}
           virtualization=${virtualization}
           scripts=${scripts}
           launchpad=${launchpad}
@@ -420,11 +430,13 @@ jobs:
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-hci-server-tests.sh >"$tmp/1.log" 2>&1 & p1=$!
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh >"$tmp/2.log" 2>&1 & p2=$!
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-automation-screenshot-tests.zsh >"$tmp/3.log" 2>&1 & p3=$!
+          zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-backend-boot-arguments-tests.sh >"$tmp/4.log" 2>&1 & p4=$!
           rc=0
           for entry in \
             "1|${p1}|Bluetooth HCI server regressions" \
             "2|${p2}|Bluetooth USB HCI backend regressions" \
-            "3|${p3}|Automation screenshot regressions"
+            "3|${p3}|Automation screenshot regressions" \
+            "4|${p4}|Backend boot arguments regressions"
           do
             idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
             if wait "$pid"; then
@@ -470,7 +482,12 @@ jobs:
             test-video-decode-flow \
             test-video-decode-hooks \
             test-paravirt-encoder \
-            test-paravirt-memoryless
+            test-paravirt-memoryless \
+            test-libvmapplephyrw
+
+      - name: Hypervisor phyrw tests
+        if: needs.changes.outputs.hypervisor == 'true'
+        run: make -j4 -C VPhoneHypervisor OUT=../.build/hypervisor-tests CODESIGN=0 test-phyrw
 
       - name: Checkout pinned icli
         if: needs.changes.outputs.daemon == 'true'

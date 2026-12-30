@@ -837,6 +837,9 @@ int vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *v
         vphone_hv_trap_load_vbar(hdr->vbar_buf, hdr->vbar_bytes, hdr->vbar_hook_cnt);
     if (hdr->aes_bytes > 0 && hdr->aes_bytes <= sizeof(hdr->aes_buf))
         vphone_hv_mmio_load_aes(hdr->aes_buf, hdr->aes_bytes);
+    if (vphone_hv_phyrw_load_snapshot(snap_dir) != 0) {
+        free(gic_buf); free(hdr); return -1;
+    }
     free(g_snap_gic_buf);
     g_snap_gic_buf = gic_buf;
     g_snap_gic_size = hdr->gic_size;
@@ -1309,6 +1312,10 @@ int vphone_hv_snapshot_save_impl_with_ram_cb(const char *snap_dir, bool overwrit
                           (fsync(fileno(f)) == 0);
                 if (fclose(f) != 0) ok = false;
                 if (!ok) { fail_reason = "write/fsync ap.bin failed"; rc = -1; }
+            }
+            if (rc == 0 && vphone_hv_phyrw_save_snapshot(tmp_dir) != 0) {
+                fail_reason = "write kernel_info.bin failed";
+                rc = -1;
             }
             free(trap_ext_buf); free(shadow_l2_buf); free(mmio_ext_buf);
             free(gic_buf);

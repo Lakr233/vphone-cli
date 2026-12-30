@@ -148,9 +148,7 @@ typedef struct {
     uint64_t unslid_kc_base;
     uint64_t boot_kernel_pa;
     uint64_t boot_kc_pa;
-    uint64_t boot_slide;
     uint8_t  kernel_uuid[16];
-    bool     has_boot_slide;
     bool     has_uuid;
 } vphone_hv_kernel_info_t;
 
@@ -413,6 +411,8 @@ bool    vphone_hv_phyrw_handle_el0(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
                                    uint64_t upc, uint64_t slide, uint32_t iw,
                                    uint8_t *out_tlbi_k, uint64_t *out_tlbi_va);
 bool    vphone_hv_phyrw_handle_el1(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t pc);
+int     vphone_hv_phyrw_save_snapshot(const char *dir);
+int     vphone_hv_phyrw_load_snapshot(const char *dir);
 
 /* vphone_hv_mmu.c */
 uint64_t vphone_hv_va_to_pa(uint64_t ttbr, uint64_t va);

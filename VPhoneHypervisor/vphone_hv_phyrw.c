@@ -1,9 +1,15 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
+#include "vphone_hv_snap.h"
 #include "../VPhoneGuestComponents/libvmapplephyrw/include/vmapplephyrw/vmapplephyrw_host.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <libkern/OSCacheControl.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static inline uint32_t phyrw_rd32(const uint8_t *p) {
     uint32_t v = 0U;
@@ -225,12 +231,18 @@ int32_t vphone_hv_phyrw_access(const vphone_hv_vmm_ctx_t *vctx, uint32_t cpu_id,
     }
     uint32_t width = (uint32_t)size;
 
-    /* 1. Guest DRAM */
+    /* 1. Guest DRAM: single fixed-width atomic load/store matching the ABI guarantee. */
     if (vphone_hv_valid_dram(ipa, width)) {
         uint8_t *host = vphone_hv_g_ram + (ipa - vphone_hv_g_dram_base);
         if (!is_write) {
             uint64_t v = 0ULL;
-            memcpy(&v, host, width);
+            switch (width) {
+            case 1U: v = (uint64_t)__atomic_load_n((const uint8_t *)host, __ATOMIC_RELAXED); break;
+            case 2U: v = (uint64_t)__atomic_load_n((const uint16_t *)(const void *)host, __ATOMIC_RELAXED); break;
+            case 4U: v = (uint64_t)__atomic_load_n((const uint32_t *)(const void *)host, __ATOMIC_RELAXED); break;
+            case 8U: v = __atomic_load_n((const uint64_t *)(const void *)host, __ATOMIC_RELAXED); break;
+            default: return VMAPPLEPHYRW_HOST_BAD_ACCESS;
+            }
             *value = v;
             return VMAPPLEPHYRW_HOST_DONE;
         }
@@ -238,7 +250,13 @@ int32_t vphone_hv_phyrw_access(const vphone_hv_vmm_ctx_t *vctx, uint32_t cpu_id,
             return VMAPPLEPHYRW_HOST_NOTHING;
         }
         uint64_t v = *value;
-        memcpy(host, &v, width);
+        switch (width) {
+        case 1U: __atomic_store_n((uint8_t *)host, (uint8_t)v, __ATOMIC_RELAXED); break;
+        case 2U: __atomic_store_n((uint16_t *)(void *)host, (uint16_t)v, __ATOMIC_RELAXED); break;
+        case 4U: __atomic_store_n((uint32_t *)(void *)host, (uint32_t)v, __ATOMIC_RELAXED); break;
+        case 8U: __atomic_store_n((uint64_t *)(void *)host, v, __ATOMIC_RELAXED); break;
+        default: return VMAPPLEPHYRW_HOST_BAD_ACCESS;
+        }
         __asm__ volatile("dsb ish" ::: "memory");
         sys_icache_invalidate(host, width);
         notify_shadow_ram_write(cpu_id, ipa, out_tlbi_k, out_tlbi_va);
@@ -315,9 +333,6 @@ int32_t vphone_hv_phyrw_query_info(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
     } else if (atomic_load_explicit(&vphone_hv_g_has_observed_kernel_slide, memory_order_acquire)) {
         has_slide = true;
         slide = atomic_load_explicit(&vphone_hv_g_observed_kernel_slide, memory_order_relaxed);
-    } else if (vphone_hv_g_kernel_info.has_boot_slide) {
-        has_slide = true;
-        slide = vphone_hv_g_kernel_info.boot_slide;
     }
 
     const vphone_hv_kernel_info_t *ki = &vphone_hv_g_kernel_info;
@@ -531,4 +546,105 @@ bool vphone_hv_phyrw_handle_el1(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu,
         vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
     }
     return true;
+}
+
+/* ==================== Warm Snapshot Persistence ==================== */
+
+#define VPHONE_KINFO_SNAP_MAGIC   0x313030494b5056ULL /* "VPKI001\0" */
+#define VPHONE_KINFO_SNAP_VERSION 1U
+
+typedef struct {
+    uint64_t magic;
+    uint32_t version;
+    uint32_t flags; /* bit 0: has_uuid, bit 1: has_observed_slide */
+    uint64_t unslid_kernel_base;
+    uint64_t unslid_kc_base;
+    uint64_t boot_kernel_pa;
+    uint64_t boot_kc_pa;
+    uint64_t observed_slide;
+    uint8_t  kernel_uuid[16];
+} vphone_hv_kinfo_snap_t;
+
+int vphone_hv_phyrw_save_snapshot(const char *dir) {
+    if (!dir || !dir[0]) return -1;
+    const vphone_hv_kernel_info_t *ki = &vphone_hv_g_kernel_info;
+    bool has_slide = atomic_load_explicit(&vphone_hv_g_has_observed_kernel_slide, memory_order_acquire);
+    if (ki->unslid_kernel_base == 0ULL && ki->unslid_kc_base == 0ULL &&
+        ki->boot_kernel_pa == 0ULL && ki->boot_kc_pa == 0ULL && !ki->has_uuid && !has_slide) {
+        return 0;
+    }
+    vphone_hv_kinfo_snap_t snap = {
+        .magic = VPHONE_KINFO_SNAP_MAGIC,
+        .version = VPHONE_KINFO_SNAP_VERSION,
+        .flags = (ki->has_uuid ? 1U : 0U) | (has_slide ? 2U : 0U),
+        .unslid_kernel_base = ki->unslid_kernel_base,
+        .unslid_kc_base = ki->unslid_kc_base,
+        .boot_kernel_pa = ki->boot_kernel_pa,
+        .boot_kc_pa = ki->boot_kc_pa,
+        .observed_slide = has_slide
+            ? atomic_load_explicit(&vphone_hv_g_observed_kernel_slide, memory_order_relaxed)
+            : 0ULL,
+    };
+    if (ki->has_uuid) {
+        memcpy(snap.kernel_uuid, ki->kernel_uuid, sizeof(snap.kernel_uuid));
+    }
+    char path[1280];
+    int n = snprintf(path, sizeof(path), "%s/kernel_info.bin", dir);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return -1;
+    return vphone_snap_write_file_0600(path, &snap, sizeof(snap));
+}
+
+int vphone_hv_phyrw_load_snapshot(const char *dir) {
+    if (!dir || !dir[0]) return -1;
+    char path[1280];
+    int n = snprintf(path, sizeof(path), "%s/kernel_info.bin", dir);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return -1;
+
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        /* Older snapshots predate kernel_info.bin: stay backward-compatible. */
+        return (errno == ENOENT) ? 0 : -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != sizeof(vphone_hv_kinfo_snap_t)) {
+        close(fd);
+        return -1;
+    }
+    vphone_hv_kinfo_snap_t snap;
+    uint8_t *dst = (uint8_t *)&snap;
+    size_t got = 0U;
+    while (got < sizeof(snap)) {
+        ssize_t r = read(fd, dst + got, sizeof(snap) - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return -1;
+        }
+        if (r == 0) {
+            close(fd);
+            return -1;
+        }
+        got += (size_t)r;
+    }
+    close(fd);
+
+    if (snap.magic != VPHONE_KINFO_SNAP_MAGIC || snap.version != VPHONE_KINFO_SNAP_VERSION) {
+        return -1;
+    }
+    memset(&vphone_hv_g_kernel_info, 0, sizeof(vphone_hv_g_kernel_info));
+    vphone_hv_g_kernel_info.unslid_kernel_base = snap.unslid_kernel_base;
+    vphone_hv_g_kernel_info.unslid_kc_base = snap.unslid_kc_base;
+    vphone_hv_g_kernel_info.boot_kernel_pa = snap.boot_kernel_pa;
+    vphone_hv_g_kernel_info.boot_kc_pa = snap.boot_kc_pa;
+    vphone_hv_g_kernel_info.has_uuid = (snap.flags & 1U) != 0U;
+    if (vphone_hv_g_kernel_info.has_uuid) {
+        memcpy(vphone_hv_g_kernel_info.kernel_uuid, snap.kernel_uuid, sizeof(snap.kernel_uuid));
+    }
+    if ((snap.flags & 2U) != 0U) {
+        vphone_hv_phyrw_observe_slide(snap.observed_slide);
+    } else {
+        atomic_store_explicit(&vphone_hv_g_observed_kernel_slide, 0ULL, memory_order_relaxed);
+        atomic_store_explicit(&vphone_hv_g_has_observed_kernel_slide, false, memory_order_release);
+    }
+    return 0;
 }

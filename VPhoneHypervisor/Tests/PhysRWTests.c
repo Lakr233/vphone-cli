@@ -2,12 +2,14 @@
  * Uses fake vCPU / VM-map hooks so it runs without the hypervisor entitlement or a guest. */
 #define _DARWIN_C_SOURCE
 #include "../vphone_hv_main_internal.h"
+#include "../vphone_hv_snap.h"
 #include "../../VPhoneGuestComponents/libvmapplephyrw/include/vmapplephyrw/vmapplephyrw_host.h"
 
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static const uint64_t k_dram_base = VPHONE_DRAM_BASE;
 static const uint64_t k_dram_size = 4ULL * 1024ULL * 1024ULL;
@@ -446,6 +448,57 @@ static void test_shadow_invalidation_on_pt_write(void) {
     vphone_shadow_destroy(sh);
 }
 
+static void test_snapshot_kernel_info_roundtrip(void) {
+    char tmpl[] = "/tmp/vphone-phyrw-snap.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert(dir != NULL);
+
+    /* Backward compatibility: missing kernel_info.bin succeeds with 0. */
+    assert(vphone_hv_phyrw_load_snapshot(dir) == 0);
+
+    /* Populate metadata + slide, save, wipe globals, reload, and verify all fields. */
+    const uint8_t uuid[16] = {0xde,0xad,0xbe,0xef,0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef,0x10,0x20,0x30,0x40};
+    memset(&vphone_hv_g_kernel_info, 0, sizeof(vphone_hv_g_kernel_info));
+    vphone_hv_g_kernel_info.unslid_kernel_base = k_unslid_kern_va;
+    vphone_hv_g_kernel_info.unslid_kc_base = k_unslid_kc_va;
+    vphone_hv_g_kernel_info.boot_kernel_pa = k_kern_live_pa;
+    vphone_hv_g_kernel_info.boot_kc_pa = k_kc_live_pa;
+    memcpy(vphone_hv_g_kernel_info.kernel_uuid, uuid, 16);
+    vphone_hv_g_kernel_info.has_uuid = true;
+    vphone_hv_phyrw_observe_slide(k_slide);
+
+    assert(vphone_hv_phyrw_save_snapshot(dir) == 0);
+
+    /* Verify snapshot directory validator accepts ap.bin + kernel_info.bin. */
+    char ap_path[256];
+    snprintf(ap_path, sizeof(ap_path), "%s/ap.bin", dir);
+    uint64_t magic = VPHONE_SNAP_MAGIC;
+    assert(vphone_snap_write_file_0600(ap_path, &magic, sizeof(magic)) == 0);
+    assert(vphone_snap_is_snapshot_dir(dir) == 1);
+
+    memset(&vphone_hv_g_kernel_info, 0, sizeof(vphone_hv_g_kernel_info));
+    atomic_store(&vphone_hv_g_observed_kernel_slide, 0ULL);
+    atomic_store(&vphone_hv_g_has_observed_kernel_slide, false);
+
+    assert(vphone_hv_phyrw_load_snapshot(dir) == 0);
+    assert(vphone_hv_g_kernel_info.unslid_kernel_base == k_unslid_kern_va);
+    assert(vphone_hv_g_kernel_info.unslid_kc_base == k_unslid_kc_va);
+    assert(vphone_hv_g_kernel_info.boot_kernel_pa == k_kern_live_pa);
+    assert(vphone_hv_g_kernel_info.boot_kc_pa == k_kc_live_pa);
+    assert(vphone_hv_g_kernel_info.has_uuid);
+    assert(memcmp(vphone_hv_g_kernel_info.kernel_uuid, uuid, 16) == 0);
+    assert(atomic_load(&vphone_hv_g_has_observed_kernel_slide));
+    assert(atomic_load(&vphone_hv_g_observed_kernel_slide) == k_slide);
+
+    /* Verify EL1 PHYS_INFO works immediately after snapshot restore. */
+    vphone_hv_g_phys_rw = true;
+    el1_hvc0(VMAPPLEPHYRW_HOST_PHYS_INFO, VMAPPLEPHYRW_HOST_INFO_KERNEL_BASE, 0ULL, 0ULL);
+    assert((int64_t)g_regs[HV_REG_X0 + 0] == VMAPPLEPHYRW_HOST_DONE);
+    assert(g_regs[HV_REG_X0 + 1] == k_unslid_kern_va + k_slide);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     g_ram = calloc(1U, (size_t)k_dram_size);
@@ -476,6 +529,7 @@ int main(void) {
     test_ram_rom_mmio_access();
     test_macho_extract_and_all_info_keys();
     test_shadow_invalidation_on_pt_write();
+    test_snapshot_kernel_info_roundtrip();
 
     vphone_hv_t_cpu = NULL;
     vphone_hv_g_ram = NULL;

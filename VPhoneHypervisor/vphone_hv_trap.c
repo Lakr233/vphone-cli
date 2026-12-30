@@ -1342,7 +1342,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         vphone_hv_t_cpu->el0_ec0_cnt++;
         uint64_t hook_base = vctx->el0_ec0_hvc_va ? vctx->el0_ec0_hvc_va : vctx->hooks.el0_ec0_hook_va;
         uint64_t slide = (pc - 4) - hook_base, st_va = vphone_hv_get_gpr(19), tt1 = 0;
-        if (hook_base != 0ULL && pc >= 4ULL) {
+        if (vphone_hv_g_phys_rw && hook_base != 0ULL && pc >= 4ULL) {
             vphone_hv_phyrw_observe_slide(slide);
         }
         uint64_t fallback_lr = vctx->hooks.el0_ec0_hook_va + 4ULL + slide;
