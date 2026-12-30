@@ -463,6 +463,40 @@ enum LogicTests {
         expectEqual(GuestMobileGestaltAnswers.answeringYes(answers, in: Data("half a fi".utf8)), .unreadable)
         let noExtra = try! PropertyListSerialization.data(fromPropertyList: ["CacheVersion": "24A446"], format: .binary, options: 0)
         expectEqual(GuestMobileGestaltAnswers.answeringYes(answers, in: noExtra), .unreadable, "a cache needs CacheExtra")
+
+        let stalePitchBlob = Data([
+            0xd0, 0x05, 0x00, 0x00, 0xda, 0x08, 0x00, 0x00,
+            0x47, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+            0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        ])
+        let fixedPitchBlob = Data([
+            0xd0, 0x05, 0x00, 0x00, 0xda, 0x08, 0x00, 0x00,
+            0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+            0x00, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00,
+        ])
+        expectEqual(
+            GuestMobileGestaltAnswers.cachedMainScreenPitch(in: cache([GuestMobileGestaltAnswers.mainScreenStaticInfo: stalePitchBlob])),
+            327,
+            "stale 25.4 MainScreenStaticInfo pitch",
+        )
+        expectEqual(
+            GuestMobileGestaltAnswers.cachedMainScreenPitch(in: cache([GuestMobileGestaltAnswers.mainScreenStaticInfo: fixedPitchBlob])),
+            326,
+            "fixed 25.46f MainScreenStaticInfo pitch",
+        )
+        expectEqual(GuestMobileGestaltAnswers.cachedMainScreenPitch(in: original), nil, "absent MainScreenStaticInfo")
+        expectEqual(
+            GuestMobileGestaltAnswers.cachedMainScreenPitch(in: cache([GuestMobileGestaltAnswers.mainScreenStaticInfo: Data([1, 2, 3])])),
+            nil,
+            "short MainScreenStaticInfo",
+        )
+        expectEqual(
+            GuestMobileGestaltAnswers.cachedMainScreenPitch(in: cache([GuestMobileGestaltAnswers.mainScreenStaticInfo: Data(count: 24)])),
+            nil,
+            "zero MainScreenStaticInfo fields",
+        )
+        expectEqual(GuestMobileGestaltAnswers.cachedMainScreenPitch(in: Data("half a fi".utf8)), nil, "corrupt plist")
+        expectEqual(GuestMobileGestaltAnswers.cachedMainScreenPitch(in: noExtra), nil, "missing CacheExtra")
     }
 
     static func locationServicesOffError() {

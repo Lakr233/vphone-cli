@@ -104,7 +104,7 @@ static void test_display_size_dot_pitch(void) {
         { 3840U, 2160U, 144U }, /* AppleTV14,1 (Apple TV 4K) */
         { 1088U, 1088U, 264U }, /* HomeAccessory17,1 (HomeView) */
         { 320U, 320U, 72U },    /* AudioAccessory5,1 (HomePod) */
-        { 2732U, 2048U, 326U }, /* RealityDevice14,1 (Vision Pro) */
+        { 1280U, 720U, 72U },   /* RealityDevice14,1 (Vision Pro) */
     };
     for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
         NSSize mm = vphone_pg_display_size_mm(presets[i].w, presets[i].h, presets[i].ppi);

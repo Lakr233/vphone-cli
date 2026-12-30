@@ -303,6 +303,9 @@ bool vp_device_tree_has_property(const char * _Nonnull path, const char * _Nonnu
 NSArray * _Nonnull vp_display_probe(void);
 /// Read-only CoreAnimation display modes and capability surface.
 NSDictionary<NSString *, id> * _Nonnull vp_display_modes(void);
+/// Main display dot pitch in PPI from IOMobileFramebufferGetDotPitch, or 0
+/// when unavailable.
+uint32_t vp_main_display_dot_pitch(void);
 /// Read-only active FrontBoard bounds/reference bounds in points, point scale
 /// and raw interface orientation (1…4), plus an independent CoreAnimation
 /// inventory with native bounds and rotations. No display-type enum mapping

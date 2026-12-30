@@ -24,6 +24,10 @@ enum GuestMobileGestaltAnswers {
     /// cache keys them: the first 22 characters of the base64 MD5 of
     /// "MGCopyAnswer" followed by the name.
     static let alwaysOnDisplay = ["2OOJf1VhaM7NxfRok3HbWQ", "j8/Omm6s1lsmTDFsXjsBfA"]
+    /// `MainScreenStaticInfo` in `CacheExtra` (the first 22 base64 characters of
+    /// `MD5("MGCopyAnswerMainScreenStaticInfo")`), storing `{uint32 width,
+    /// uint32 height, uint32 pitch, float scale, ...}`.
+    static let mainScreenStaticInfo = "oBbtJ8x+s1q0OkaiocPuog"
 
     enum Update: Equatable {
         /// Not a cache vphoned can read, or one being written.
@@ -32,6 +36,29 @@ enum GuestMobileGestaltAnswers {
         case present
         /// The cache with the answers, to write back.
         case updated(Data)
+    }
+
+    /// Reads the cached `main-screen-pitch` (`uint32_t` at byte offset 8) from
+    /// `CacheExtra["oBbtJ8x+s1q0OkaiocPuog"]`, or `nil` when unreadable, absent,
+    /// or empty.
+    static func cachedMainScreenPitch(in cache: Data) -> UInt32? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: cache, format: nil) as? [String: Any],
+              let extra = plist["CacheExtra"] as? [String: Any],
+              let record = extra[mainScreenStaticInfo] as? Data,
+              record.count >= 12
+        else { return nil }
+        func le32(_ offset: Int) -> UInt32 {
+            let base = record.startIndex + offset
+            return UInt32(record[base])
+                | (UInt32(record[base + 1]) << 8)
+                | (UInt32(record[base + 2]) << 16)
+                | (UInt32(record[base + 3]) << 24)
+        }
+        let width = le32(0)
+        let height = le32(4)
+        let pitch = le32(8)
+        guard width > 0, height > 0, pitch > 0 else { return nil }
+        return pitch
     }
 
     /// `cache` with every key of `answers` answering yes in `CacheExtra`; the

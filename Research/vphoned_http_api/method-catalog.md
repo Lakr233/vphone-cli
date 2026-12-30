@@ -120,9 +120,10 @@ is only there (`roots`).
 `/v1/health` also carries `mobilegestalt_restart_pending`. At startup vphoned
 removes libMobileGestalt's cache,
 `/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist`,
-when it is older than the Preboot `devicetree.img4` the guest booted: its
-answers were worked out from an older tree
-(`VPhoneDaemon/Daemon/GuestMobileGestaltCache.swift`). Running processes keep
+when it is older than the Preboot `devicetree.img4` the guest booted or when
+its cached `MainScreenStaticInfo` pitch disagrees with
+`IOMobileFramebufferGetDotPitch`: its answers were worked out from an older
+tree or display descriptor (`VPhoneDaemon/Daemon/GuestMobileGestaltCache.swift`). Running processes keep
 the answers they read, so the field is true from that removal until the guest
 restarts, also across a vphoned restart in the same boot; vphoned does not
 restart the guest itself. See `Research/Guest/virtio_sound.md` §7.

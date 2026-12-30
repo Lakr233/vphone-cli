@@ -600,3 +600,26 @@ bool vp_device_tree_has_property(const char *path, const char *name) {
     if (value) CFRelease(value);
     return value != NULL;
 }
+
+uint32_t vp_main_display_dot_pitch(void) {
+    typedef kern_return_t (*GetMainDisplayFn)(void **);
+    typedef kern_return_t (*GetDotPitchFn)(void *, uint32_t *);
+    static GetMainDisplayFn getMain = NULL;
+    static GetDotPitchFn getPitch = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *iomfb = dlopen(
+            "/System/Library/PrivateFrameworks/IOMobileFramebuffer.framework/IOMobileFramebuffer",
+            RTLD_LAZY | RTLD_LOCAL);
+        if (iomfb) {
+            getMain = (GetMainDisplayFn)dlsym(iomfb, "IOMobileFramebufferGetMainDisplay");
+            getPitch = (GetDotPitchFn)dlsym(iomfb, "IOMobileFramebufferGetDotPitch");
+        }
+    });
+    if (!getMain || !getPitch) return 0;
+    void *fb = NULL;
+    uint32_t pitch = 0;
+    if (getMain(&fb) != KERN_SUCCESS || !fb) return 0;
+    if (getPitch(fb, &pitch) != KERN_SUCCESS) return 0;
+    return pitch;
+}
