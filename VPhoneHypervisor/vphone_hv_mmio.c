@@ -22,119 +22,154 @@ static uint32_t pl_id_read(uint32_t id0, uint32_t id2, uint64_t off) {
     return (idx == 0U) ? id0 : (idx == 2U) ? id2 : tail[idx - 1U];
 }
 
-static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
-    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
-        if (vphone_hv_g_sep) { vphone_sep_ensure_started(vctx); return vphone_sep_mmio_read(vphone_hv_g_sep, ipa, sz); }
-        return 0;
+static inline bool mmio_in_range(uint64_t ipa, uint32_t sz, uint64_t base, uint64_t len) {
+    return sz > 0U && ipa >= base && (uint64_t)sz <= len && (ipa - base) <= len - (uint64_t)sz;
+}
+
+static inline bool sblk_mounted(const vphone_simple_blk_t *b) {
+    return b != NULL && (b->size_bytes > 0ULL || b->virtual_zero);
+}
+
+bool vphone_hv_mmio_try_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t *out_val) {
+    if (!out_val || sz == 0U || ipa > UINT64_MAX - (uint64_t)sz) return false;
+    if (mmio_in_range(ipa, sz, VPHONE_SEP_MBOX_BASE, 0x1000ULL)) {
+        if (!vphone_hv_g_sep) return false;
+        vphone_sep_ensure_started(vctx);
+        *out_val = vphone_sep_mmio_read(vphone_hv_g_sep, ipa, sz);
+        return true;
     }
-    if (ipa >= VPHONE_PCIE_ECAM_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE)
-        return (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa)) ? vphone_pci_mmio_read(vphone_hv_g_pci, ipa, sz) : (sz >= 8 ? ~0ULL : (1ULL << (sz * 8)) - 1ULL);
-    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
-        return vphone_pl011_read(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE);
+    if (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa) &&
+        vphone_pci_handles_ipa(vphone_hv_g_pci, ipa + (uint64_t)sz - 1ULL)) {
+        *out_val = vphone_pci_mmio_read(vphone_hv_g_pci, ipa, sz);
+        return true;
     }
-    if (vphone_pg_handles_ipa(ipa)) {
+    if (vphone_hv_g_pl011 && mmio_in_range(ipa, sz, VPHONE_UART0_BASE, 0x10000ULL)) {
+        *out_val = vphone_pl011_read(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE);
+        return true;
+    }
+    if (vphone_pg_handles_ipa(ipa) && vphone_pg_handles_ipa(ipa + (uint64_t)sz - 1ULL)) {
         vphone_hv_pg_rdlock();
-        uint64_t r = vphone_hv_g_pg ? vphone_pg_mmio_read(vphone_hv_g_pg, ipa, sz) : 0ULL;
+        bool ok = (vphone_hv_g_pg != NULL);
+        if (ok) *out_val = vphone_pg_mmio_read(vphone_hv_g_pg, ipa, sz);
         vphone_hv_pg_unlock();
-        return r;
+        return ok;
     }
-    if (vphone_hv_g_usb && ipa >= VPHONE_USB_SIMPLE_MMIO_BASE && ipa < VPHONE_USB_SIMPLE_MMIO_BASE + VPHONE_USB_SIMPLE_MMIO_SIZE) {
-        return vphone_usb_mmio_read(vphone_hv_g_usb, ipa - VPHONE_USB_SIMPLE_MMIO_BASE, sz);
+    if (vphone_hv_g_usb && mmio_in_range(ipa, sz, VPHONE_USB_SIMPLE_MMIO_BASE, VPHONE_USB_SIMPLE_MMIO_SIZE)) {
+        *out_val = vphone_usb_mmio_read(vphone_hv_g_usb, ipa - VPHONE_USB_SIMPLE_MMIO_BASE, sz);
+        return true;
     }
-    if (ipa >= VPHONE_SIMPLE_BLK_ROOT_BASE && ipa < VPHONE_SIMPLE_BLK_ROOT_BASE + VPHONE_SIMPLE_BLK_SIZE) {
-        return vphone_simple_blk_read(&vphone_hv_g_sblk_root, ipa - VPHONE_SIMPLE_BLK_ROOT_BASE, sz);
+    if (sblk_mounted(&vphone_hv_g_sblk_root) &&
+        mmio_in_range(ipa, sz, VPHONE_SIMPLE_BLK_ROOT_BASE, VPHONE_SIMPLE_BLK_SIZE)) {
+        *out_val = vphone_simple_blk_read(&vphone_hv_g_sblk_root, ipa - VPHONE_SIMPLE_BLK_ROOT_BASE, sz);
+        return true;
     }
-    if (ipa >= VPHONE_SIMPLE_BLK_UTIL_BASE && ipa < VPHONE_SIMPLE_BLK_UTIL_BASE + VPHONE_SIMPLE_BLK_SIZE) {
-        return vphone_simple_blk_read(&vphone_hv_g_sblk_util, ipa - VPHONE_SIMPLE_BLK_UTIL_BASE, sz);
+    if (sblk_mounted(&vphone_hv_g_sblk_util) &&
+        mmio_in_range(ipa, sz, VPHONE_SIMPLE_BLK_UTIL_BASE, VPHONE_SIMPLE_BLK_SIZE)) {
+        *out_val = vphone_simple_blk_read(&vphone_hv_g_sblk_util, ipa - VPHONE_SIMPLE_BLK_UTIL_BASE, sz);
+        return true;
     }
-    if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x10000ULL) {
+    if (mmio_in_range(ipa, sz, VPHONE_PL061_BASE, 0x10000ULL)) {
         uint64_t goff = ipa - VPHONE_PL061_BASE;
-        return vphone_hv_g_pl061 ? vphone_pl061_read(vphone_hv_g_pl061, goff) :
-               ((goff >= 0xfe0ULL && goff < 0x1000ULL && !(goff & 3ULL)) ? pl_id_read(0x61U, 0x04U, goff) : 0ULL);
+        *out_val = vphone_hv_g_pl061 ? vphone_pl061_read(vphone_hv_g_pl061, goff) :
+                   ((goff >= 0xfe0ULL && goff < 0x1000ULL && !(goff & 3ULL)) ? pl_id_read(0x61U, 0x04U, goff) : 0ULL);
+        return true;
     }
-    if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x4000ULL) {
-        return vphone_aes_read(ipa - VPHONE_AES_BASE);
+    if (mmio_in_range(ipa, sz, VPHONE_AES_BASE, 0x4000ULL)) {
+        *out_val = vphone_aes_read(ipa - VPHONE_AES_BASE);
+        return true;
     }
-    pthread_mutex_lock(&vphone_hv_g_mmio_lock);
+    bool claimed = true;
     uint64_t ret = 0ULL;
+    pthread_mutex_lock(&vphone_hv_g_mmio_lock);
     if (ipa == 0x400038ULL || ipa == 0x40003cULL) {
         ret = ((uint64_t)arc4random() << 32) | (uint64_t)arc4random();
-    } else if (ipa >= 0x400000ULL && ipa + sz <= 0x4ffff8ULL) {
+    } else if (mmio_in_range(ipa, sz, 0x400000ULL, 0x0ffff8ULL)) {
         memcpy(&ret, vphone_hv_g_sv_buf + (ipa - 0x400000ULL), sz <= 8 ? sz : 8);
-    } else if (ipa >= 0x4ffff8ULL && ipa < 0x500000ULL) {
+    } else if (mmio_in_range(ipa, sz, 0x4ffff8ULL, 8ULL)) {
         ret = 0ULL;
-    } else if (ipa >= 0x600000ULL && ipa + sz <= 0x604000ULL) {
+    } else if (mmio_in_range(ipa, sz, 0x600000ULL, 0x4000ULL)) {
         memcpy(&ret, vphone_hv_g_bmeas_buf + (ipa - 0x600000ULL), sz <= 8 ? sz : 8);
-    } else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_UART0_BASE, 0x10000ULL)) {
         uint64_t uoff = ipa - VPHONE_UART0_BASE;
         ret = (uoff == 0x18ULL) ? 0x90ULL : (uoff == 0x30ULL) ? 0x301ULL :
               (uoff >= 0xfe0ULL && uoff < 0x1000ULL && !(uoff & 3ULL)) ? pl_id_read(0x11U, 0x14U, uoff) : 0ULL;
-    } else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PL031_BASE, 0x10000ULL)) {
         ret = vphone_pl031_read_locked(ipa - VPHONE_PL031_BASE);
-    } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PVPANIC_BASE, 0x1000ULL)) {
         ret = vphone_pvpanic_read(ipa - VPHONE_PVPANIC_BASE);
-    } else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_AVP_RTC_BASE, 0x10000ULL)) {
         ret = vphone_avp_rtc_read_locked(ipa - VPHONE_AVP_RTC_BASE);
-    } else if (ipa >= VPHONE_PMGR_AON_SEC_BASE && ipa < VPHONE_PMGR_AON_SEC_BASE + 0x4000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PMGR_AON_SEC_BASE, 0x4000ULL)) {
         uint64_t sec_off = ipa - VPHONE_PMGR_AON_SEC_BASE;
         ret = (sec_off == 0x00ULL) ? (uint64_t)vphone_sio_aes_disable_read_locked() : 0ULL;
-    } else if (ipa >= VPHONE_AVP_CTRR_BASE && ipa < VPHONE_AVP_CTRR_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_AVP_CTRR_BASE, 0x10000ULL)) {
         ret = vphone_avp_ctrr_read_locked(ipa - VPHONE_AVP_CTRR_BASE);
-    } else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
-        uint64_t cpc = 0; if (vphone_hv_t_cpu) hv_vcpu_get_reg(vphone_hv_t_cpu->vcpu, HV_REG_PC, &cpc);
-        fprintf(stderr, "[DFU UNHANDLED R] ipa=0x%llx sz=%u pc=0x%llx\n", ipa, sz, cpc);
+    } else {
+        claimed = false;
     }
     pthread_mutex_unlock(&vphone_hv_g_mmio_lock);
-    return ret;
+    if (claimed) *out_val = ret;
+    return claimed;
 }
 
-static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
-    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
-        if (vphone_hv_g_sep) { vphone_sep_ensure_started(vctx); vphone_sep_mmio_write(vphone_hv_g_sep, ipa, sz, val);
-            if ((ipa - VPHONE_SEP_MBOX_BASE) == 0x18ULL && (val & 0x10U)) vphone_sep_repulse_irq(vphone_hv_g_sep); }
-        return;
+bool vphone_hv_mmio_try_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
+    if (sz == 0U || ipa > UINT64_MAX - (uint64_t)sz) return false;
+    if (mmio_in_range(ipa, sz, VPHONE_SEP_MBOX_BASE, 0x1000ULL)) {
+        if (!vphone_hv_g_sep) return false;
+        vphone_sep_ensure_started(vctx);
+        vphone_sep_mmio_write(vphone_hv_g_sep, ipa, sz, val);
+        if ((ipa - VPHONE_SEP_MBOX_BASE) == 0x18ULL && (val & 0x10U)) vphone_sep_repulse_irq(vphone_hv_g_sep);
+        return true;
     }
-    if (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa)) { vphone_pci_mmio_write(vphone_hv_g_pci, ipa, sz, val); return; }
-    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+    if (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa) &&
+        vphone_pci_handles_ipa(vphone_hv_g_pci, ipa + (uint64_t)sz - 1ULL)) {
+        vphone_pci_mmio_write(vphone_hv_g_pci, ipa, sz, val);
+        return true;
+    }
+    if (vphone_hv_g_pl011 && mmio_in_range(ipa, sz, VPHONE_UART0_BASE, 0x10000ULL)) {
         bool tx = false;
         vphone_pl011_write(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE, val, &tx);
         if (tx) {
             atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1);
             vphone_hv_uart_observe_char((char)(val & 0xffU));
         }
-        return;
+        return true;
     }
-    if (vphone_pg_handles_ipa(ipa)) {
+    if (vphone_pg_handles_ipa(ipa) && vphone_pg_handles_ipa(ipa + (uint64_t)sz - 1ULL)) {
         vphone_hv_pg_rdlock();
-        if (vphone_hv_g_pg) vphone_pg_mmio_write(vphone_hv_g_pg, ipa, sz, val);
+        bool ok = (vphone_hv_g_pg != NULL);
+        if (ok) vphone_pg_mmio_write(vphone_hv_g_pg, ipa, sz, val);
         vphone_hv_pg_unlock();
-        return;
+        return ok;
     }
-    if (vphone_hv_g_usb && ipa >= VPHONE_USB_SIMPLE_MMIO_BASE && ipa < VPHONE_USB_SIMPLE_MMIO_BASE + VPHONE_USB_SIMPLE_MMIO_SIZE) {
+    if (vphone_hv_g_usb && mmio_in_range(ipa, sz, VPHONE_USB_SIMPLE_MMIO_BASE, VPHONE_USB_SIMPLE_MMIO_SIZE)) {
         vphone_usb_mmio_write(vphone_hv_g_usb, ipa - VPHONE_USB_SIMPLE_MMIO_BASE, sz, val);
-        return;
+        return true;
     }
-    if (ipa >= VPHONE_SIMPLE_BLK_ROOT_BASE && ipa < VPHONE_SIMPLE_BLK_ROOT_BASE + VPHONE_SIMPLE_BLK_SIZE) {
+    if (sblk_mounted(&vphone_hv_g_sblk_root) &&
+        mmio_in_range(ipa, sz, VPHONE_SIMPLE_BLK_ROOT_BASE, VPHONE_SIMPLE_BLK_SIZE)) {
         vphone_simple_blk_write(&vphone_hv_g_sblk_root, ipa - VPHONE_SIMPLE_BLK_ROOT_BASE, val);
-        return;
+        return true;
     }
-    if (ipa >= VPHONE_SIMPLE_BLK_UTIL_BASE && ipa < VPHONE_SIMPLE_BLK_UTIL_BASE + VPHONE_SIMPLE_BLK_SIZE) {
+    if (sblk_mounted(&vphone_hv_g_sblk_util) &&
+        mmio_in_range(ipa, sz, VPHONE_SIMPLE_BLK_UTIL_BASE, VPHONE_SIMPLE_BLK_SIZE)) {
         vphone_simple_blk_write(&vphone_hv_g_sblk_util, ipa - VPHONE_SIMPLE_BLK_UTIL_BASE, val);
-        return;
+        return true;
     }
-    if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x10000ULL) {
+    if (mmio_in_range(ipa, sz, VPHONE_PL061_BASE, 0x10000ULL)) {
         if (vphone_hv_g_pl061) vphone_pl061_write(vphone_hv_g_pl061, ipa - VPHONE_PL061_BASE, val);
-        return;
+        return true;
     }
-    if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x4000ULL) {
+    if (mmio_in_range(ipa, sz, VPHONE_AES_BASE, 0x4000ULL)) {
         vphone_aes_write(ipa - VPHONE_AES_BASE, val);
-        return;
+        return true;
     }
+    bool claimed = true;
     bool trigger_pvpanic = false;
     pthread_mutex_lock(&vphone_hv_g_mmio_lock);
     if (ipa == 0x4ffff8ULL && sz == 8U) {
         vphone_avp_cfg_dma_write_locked(val);
-    } else if (ipa >= 0x400000ULL && ipa < 0x500000ULL) {
+    } else if (mmio_in_range(ipa, sz, 0x400000ULL, 0x100000ULL)) {
         uint64_t cfg_off = ipa - 0x400000ULL;
         uint32_t wlen = (sz <= 8U) ? sz : 8U;
         if (cfg_off == 0x028ULL && wlen == 4U) {
@@ -158,34 +193,55 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
                 }
             }
         }
-    } else if (ipa >= 0x600000ULL && ipa + sz <= 0x604000ULL) {
+    } else if (mmio_in_range(ipa, sz, 0x600000ULL, 0x4000ULL)) {
         memcpy(vphone_hv_g_bmeas_buf + (ipa - 0x600000ULL), &val, sz <= 8 ? sz : 8);
-    } else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_UART0_BASE, 0x10000ULL)) {
         if ((ipa - VPHONE_UART0_BASE) == 0x00ULL) { atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1); putchar((int)(val & 0xff)); }
-    } else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PL031_BASE, 0x10000ULL)) {
         vphone_pl031_write_locked(ipa - VPHONE_PL031_BASE, val);
-    } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PVPANIC_BASE, 0x1000ULL)) {
         uint64_t poff = ipa - VPHONE_PVPANIC_BASE;
         if (poff == 0ULL && (val & 1ULL) != 0ULL) {
             fprintf(stderr, "[CPU%u PVPANIC] ipa=0x%llx val=0x%llx PC=0x%llx\n", cpu_id, ipa, val, pc);
             fflush(stderr);
             trigger_pvpanic = true;
         }
-    } else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_AVP_RTC_BASE, 0x10000ULL)) {
         vphone_avp_rtc_write_locked(ipa - VPHONE_AVP_RTC_BASE, val);
-    } else if (ipa >= VPHONE_PMGR_AON_SEC_BASE && ipa < VPHONE_PMGR_AON_SEC_BASE + 0x4000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_PMGR_AON_SEC_BASE, 0x4000ULL)) {
         if ((ipa - VPHONE_PMGR_AON_SEC_BASE) == 0x00ULL) {
             vphone_sio_aes_disable_write_locked(val);
         }
-    } else if (ipa >= VPHONE_AVP_CTRR_BASE && ipa < VPHONE_AVP_CTRR_BASE + 0x10000ULL) {
+    } else if (mmio_in_range(ipa, sz, VPHONE_AVP_CTRR_BASE, 0x10000ULL)) {
         vphone_avp_ctrr_write_locked(ipa - VPHONE_AVP_CTRR_BASE, val);
-    } else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
-        fprintf(stderr, "[DFU UNHANDLED W] ipa=0x%llx sz=%u val=0x%llx pc=0x%llx\n", ipa, sz, val, pc);
+    } else {
+        claimed = false;
     }
     pthread_mutex_unlock(&vphone_hv_g_mmio_lock);
     if (trigger_pvpanic) {
         atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
         vphone_hv_vcpu_wake_waiters();
+    }
+    return claimed;
+}
+
+static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
+    uint64_t ret = 0ULL;
+    if (vphone_hv_mmio_try_read(vctx, ipa, sz, &ret)) return ret;
+    if (ipa >= VPHONE_PCIE_ECAM_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE) {
+        return sz >= 8 ? ~0ULL : (1ULL << (sz * 8)) - 1ULL;
+    }
+    if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
+        uint64_t cpc = 0; if (vphone_hv_t_cpu) hv_vcpu_get_reg(vphone_hv_t_cpu->vcpu, HV_REG_PC, &cpc);
+        fprintf(stderr, "[DFU UNHANDLED R] ipa=0x%llx sz=%u pc=0x%llx\n", ipa, sz, cpc);
+    }
+    return 0ULL;
+}
+
+static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
+    if (vphone_hv_mmio_try_write(vctx, ipa, sz, val, pc, cpu_id)) return;
+    if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
+        fprintf(stderr, "[DFU UNHANDLED W] ipa=0x%llx sz=%u val=0x%llx pc=0x%llx\n", ipa, sz, val, pc);
     }
 }
 

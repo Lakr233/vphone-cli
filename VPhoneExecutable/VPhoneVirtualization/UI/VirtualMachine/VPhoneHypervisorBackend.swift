@@ -80,6 +80,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         let disableKeyboard: Bool
         let acPowerOnly: Bool
         let dfuMode: Bool
+        let enablePhysRW: Bool
         let usbSocketPath: String
         let usbmuxdSocketPath: String
         let romPath: String?
@@ -171,6 +172,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             disableKeyboard: !manifest.usesHardwareKeyboard,
             acPowerOnly: !options.hasInternalBattery,
             dfuMode: options.isDFU,
+            enablePhysRW: options.enablePhysRW,
             usbSocketPath: usbSockPath,
             usbmuxdSocketPath: usbmuxdSockPath,
             romPath: resolvedBootROM?.path,
@@ -299,6 +301,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.disable_keyboard = plan.disableKeyboard
         cfg.ac_power_only = plan.acPowerOnly
         cfg.dfu_mode = plan.dfuMode
+        cfg.enable_phys_rw = plan.enablePhysRW
         cfg.usb_sock = own(plan.usbSocketPath)
         cfg.usbmuxd_sock = own(plan.usbmuxdSocketPath)
         cfg.rom_path = own(plan.romPath)

@@ -62,6 +62,8 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 Plain `vm launch` does not wait for vphoned. The VM window and menu provide Home and power keys, app installation and file browsing. `vm launch --headless` boots without a VM window or menu bar.
 
+`vm launch --enable-feature phyrw` (and `boot --enable-feature phyrw`) turns on the opt-in `HVC #0` physical memory interface (`libvmapplephyrw`) for that launch only: it lets the guest read and write all physical RAM and mounted MMIO registers and query kernel layout metadata, bypassing guest page tables, PPL, SPTM and KTRR. It is off by default, is never saved to `config.plist` or patch manifests, and is unavailable with `--dfu`. Build the guest tool on demand with `make -C VPhoneGuestComponents libvmapplephyrw`.
+
 To see an iPhone, iPad or Apple Watch guest in its device, choose **Device > Display > Show Device Frame**. The device's rounded corners cut the corners of the screen, as on the real one. The buttons of the device work, except the ring switch of older iPhones: hold one with the mouse for as long as you would hold the real one. Drag the device to move the window.
 
 To type in the guest, click its window and use your Mac's keyboard. The guest hides its on-screen keyboard with the first key, as an iPhone with a keyboard does; **Device > Input > Toggle Software Keyboard** brings it back. To keep the Mac's keyboard out of the guest, turn off **Device > Input > Use Hardware Keyboard** and restart the VM.

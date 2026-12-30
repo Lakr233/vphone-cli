@@ -188,10 +188,18 @@ bool vphone_hv_intercept_ibec_sptm_handoff(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t 
     uint64_t kc_rx_va = (mm.kc_virt ? mm.kc_virt : 0xfffffe0007004000ULL) + mm.slide;
     if (mm.kc_ro && mm.kc_ro_sz && vphone_hv_valid_dram(mm.kc_ro, (size_t)mm.kc_ro_sz)) {
         vphone_macho_layout_t km;
-        if (vphone_fw_parse_macho(vphone_hv_g_ram + (mm.kc_ro - vphone_hv_g_dram_base), (size_t)mm.kc_ro_sz, &km)) {
+        const uint8_t *kc_ro_ptr = vphone_hv_g_ram + (mm.kc_ro - vphone_hv_g_dram_base);
+        if (vphone_fw_parse_macho(kc_ro_ptr, (size_t)mm.kc_ro_sz, &km)) {
             uint64_t base_va = mm.kc_virt ? mm.kc_virt : km.virt_base;
             kc_rx_va = base_va + km.rx_off;
             if (mm.kc_virt == km.virt_base) kc_rx_va += mm.slide;
+            vphone_hv_phyrw_extract_kernel_info(
+                kc_ro_ptr, (size_t)mm.kc_ro_sz, &km,
+                mm.kc_ro, mm.kc_rx, mm.kc_bx, 0ULL, 0ULL, 0ULL,
+                &vphone_hv_g_kernel_info
+            );
+            vphone_hv_g_kernel_info.boot_slide = mm.slide;
+            vphone_hv_g_kernel_info.has_boot_slide = true;
         }
     }
 

@@ -1342,6 +1342,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         vphone_hv_t_cpu->el0_ec0_cnt++;
         uint64_t hook_base = vctx->el0_ec0_hvc_va ? vctx->el0_ec0_hvc_va : vctx->hooks.el0_ec0_hook_va;
         uint64_t slide = (pc - 4) - hook_base, st_va = vphone_hv_get_gpr(19), tt1 = 0;
+        if (hook_base != 0ULL && pc >= 4ULL) {
+            vphone_hv_phyrw_observe_slide(slide);
+        }
         uint64_t fallback_lr = vctx->hooks.el0_ec0_hook_va + 4ULL + slide;
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
         uint64_t st_pc_pa = vphone_hv_va_to_pa(tt1, st_va + 0x108);
@@ -1397,6 +1400,13 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             /* The page went away after the exception. The program runs into it again, and the kernel reads the page in. */
             el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc, slide, TLBI_NONE, 0ULL);
             handled = true;
+        } else if (vphone_hv_g_phys_rw && vphone_hv_valid_dram(st_pc_pa, 8) && upa && iw == 0xd4000002U) {
+            uint8_t el0_tlbi_k = TLBI_NONE; uint64_t el0_tlbi_va = 0ULL;
+            if (vphone_hv_phyrw_handle_el0(vctx, vcpu, tt1, st_va, st_pc_pa, upc, slide, iw,
+                                           &el0_tlbi_k, &el0_tlbi_va)) {
+                el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc + 4ULL, slide, el0_tlbi_k, el0_tlbi_va);
+                handled = true;
+            }
         } else if (x1_xlat_enabled() && vphone_hv_valid_dram(st_pc_pa, 8) && upa && gxf->active_shadow_guest_l1 &&
                    vphone_shadow_copy_x1_code(vphone_hv_t_cpu->shadow, gxf->active_shadow_guest_l1, upc, upa,
                                               (uint32_t)((upc & (VPHONE_PAGE_SZ - 1ULL)) >> 2),
@@ -1441,6 +1451,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SP_EL1, gxf->sp_gl1);
         return emulate_vbar_slot(gxf, 8);
     } else if (imm == 0U) {
+        if (vphone_hv_phyrw_handle_el1(vctx, vcpu, pc)) {
+            return true;
+        }
         uint64_t x0 = vphone_hv_get_gpr(0), x1 = vphone_hv_get_gpr(1), x2 = vphone_hv_get_gpr(2), x3 = vphone_hv_get_gpr(3); bool sd = false;
         vphone_hv_set_gpr(0, vphone_smp_handle_psci(vphone_hv_g_smp, vphone_hv_t_cpu->cpu_id, x0, x1, x2, x3, &sd));
         if (x0 == 0xc4000003ULL || x0 == 0x84000003ULL) atomic_fetch_add(&vphone_hv_g_psci_on_cnt, 1);

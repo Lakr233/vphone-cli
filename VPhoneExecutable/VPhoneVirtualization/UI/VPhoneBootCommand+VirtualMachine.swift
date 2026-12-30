@@ -20,6 +20,10 @@ extension VPhoneBootCommand {
             let bundle = VPhoneBundle(url: vmDir, manifest: manifest)
             try VPhoneBundleActivity.requireStopped(bundle)
         }
+        let enabledFeatures = try parsedEnabledFeatures()
+        if dfu, !enabledFeatures.isEmpty {
+            throw VPhoneBootCommand.ValidationError("`--enable-feature` is unavailable with `--dfu`.")
+        }
         let isVisionOSGuest = manifest.guestDevice.family == .vision
         let restoredVisionOSVersion = isVisionOSGuest
             ? VPhoneRestoreInfo.load(fromBundle: VPhoneBundle(url: vmDir, manifest: manifest))?.ios.version
@@ -42,6 +46,7 @@ extension VPhoneBootCommand {
             isDFU: dfu,
             headless: noGraphics,
             snapshotLoadDir: snapshotLoad,
+            enabledFeatures: enabledFeatures,
             guestFamily: manifest.guestDevice.family,
             guestDevice: manifest.guestDevice,
             isPadGuest: manifest.guestDevice.isPad,

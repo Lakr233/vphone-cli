@@ -1940,3 +1940,14 @@ uint64_t vphone_shadow_lookup_pte(const vphone_shadow_t *sh, uint64_t shadow_roo
     const uint64_t *s3 = (const uint64_t *)(sh->arena + (l3_ipa - sh->ipa_base));
     return s3[i3];
 }
+
+bool vphone_shadow_invalidate_code_copy_pa(vphone_shadow_t *sh, uint64_t guest_pa) {
+    if (!sh || !sh->copy_of_page) return false;
+    guest_pa &= PTE_PA_MASK;
+    if (!valid_pa(sh, guest_pa)) return false;
+    size_t idx = (size_t)((guest_pa - sh->dram_base) / VPHONE_PAGE_SZ);
+    if (atomic_exchange_explicit(&sh->copy_of_page[idx], 0U, memory_order_acq_rel) == 0U) {
+        return false;
+    }
+    return true;
+}
