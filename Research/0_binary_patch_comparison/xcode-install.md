@@ -2,6 +2,15 @@
 
 # Installing from Xcode
 
+## Direct-boot long OS version (2026-12-30)
+
+The host forwards the selected kernel IMG4's `MANP/love` into
+`/chosen/manifest-properties/love`, including when AOT code is reused.
+This supplies AppleImage4's missing long OS version during Cryptex DDI
+authentication. It is an iBoot handoff correction, with no binary patch,
+signature bypass or preset change. See the
+[reveal procedure and validation](../Guest/developer_disk_images/devices.md#direct-boot-long-os-version-2026-12-30).
+
 ## Direct-boot production and security state (2026-12-29)
 
 Direct boot must also publish four four-byte `/chosen` properties:

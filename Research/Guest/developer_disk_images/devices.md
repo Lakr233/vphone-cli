@@ -2,6 +2,52 @@
 
 # Direct boot, Vision Pro and Apple TV
 
+## Direct-boot long OS version (2026-12-30)
+
+AppleImage4 reads `IMG4_IDENTIFIER_LOVE` from
+`/chosen/manifest-properties/love`. Direct boot omitted that iBoot handoff.
+On an iOS 27.1 / 24A94425 guest using the cloudOS 26.4 kernel, CoreDevice's
+Cryptex DDI failed with `failed to query expert: p = long os version: 2`,
+followed by boot-chain violation, manifest replay denial and APFS root-hash
+authentication failure (CoreDevice 12040/12052).
+
+Reveal procedure: in cloudOS 26.4 AppleImage4 349.100.9 (UUID
+`631DB4B7-9507-33EA-A7A6-28AAEDAD77F8`), follow the runtime table's string
+getter to the `love` key and its property callback. Initialization opens
+`/chosen/manifest-properties`; the missing-property return is errno 2.
+The original `iBoot-13822.100.791.502.1` publishes manifest properties through
+a generic boolean/integer/string enumerator, so searching iBoot for a literal
+`love` does not reveal the publisher.
+
+The selected kernel IMG4 already carries `MANB/MANP/love` as an OCTET STRING.
+It describes the boot kernel, not the displayed iOS version. A same-VM
+LOVE-present / absent / present cold-boot experiment reproduced success /
+authentication failure / success with unmodified CoreDevice 699.4 and 27C47.
+No native image mounter ran in those trials.
+
+The host now reads that property from the **selected kernel file** and writes
+its bytes plus a NUL terminator after cached and uncached boot paths converge.
+The parser follows the IMG4 → IM4M → MANB → MANP hierarchy, rejects duplicate
+properties, malformed lengths/tags and non-string values, and does not search
+payloads or certificates for matching text. Raw/IM4P overrides without a
+manifest retain their device tree and produce a diagnostic; a neighboring
+`kernelcache.img4` is never used as a substitute. Existing sibling properties
+are preserved. No firmware instruction, DDI, signature check or preset changes.
+
+Scratch ASan/UBSan tests covered creation, replacement, scope, duplicates,
+types, truncation, DER bounds and existing payload extraction. An independent
+device-tree comparison preserved all 1,546 (iOS 26) and 1,585 (iOS 27) existing
+properties and their template flags. Adding a child can reallocate `/chosen`'s
+child array, so boot obtains its `memory-map` pointer only after forwarding.
+
+The full bundle built from `745dfdb1631a` plus this change passed admission
+and deep signature verification. Cold boots of iOS 26.6.2 and 27.1, without
+device-tree overrides, read back LOVE, began unmounted, mounted usable 27C47
+Cryptex DDI and enumerated processes. The iOS 27 kernel confirmed payload,
+manifest and sealed root-hash authentication. These results qualify the
+boot-chain handoff; live DDI replacement and USB reconnect readiness are
+separate concerns.
+
 ## Direct-boot DDI identity (2026-12-24)
 
 Direct boot skips iBoot, so the host must supply three four-byte `/chosen`

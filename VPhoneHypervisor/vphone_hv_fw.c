@@ -2,30 +2,103 @@
 #include "vphone_hv.h"
 
 #include <compression.h>
+#include <fcntl.h>
 #include <mach-o/loader.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-typedef struct { uint8_t tag; size_t hdr_off, val_off, val_len, end_off; } der_tlv_t;
+typedef struct { uint8_t tag; uint32_t number; size_t hdr_off, val_off, val_len, end_off; } der_tlv_t;
 
 static bool parse_tlv(const uint8_t *b, size_t len, size_t off, der_tlv_t *out) {
-    if (off + 2 > len) return false;
-    out->tag = b[off];
+    if (off >= len) return false;
     out->hdr_off = off;
-    uint8_t l0 = b[off + 1];
-    size_t hdr = 2, vlen = l0;
+    out->tag = b[off++];
+    out->number = out->tag & 0x1fu;
+    if (out->number == 0x1fu) {
+        out->number = 0;
+        if (off >= len || b[off] == 0x80u) return false;
+        uint8_t digit;
+        do {
+            if (off >= len || out->number > (UINT32_MAX >> 7)) return false;
+            digit = b[off++];
+            out->number = (out->number << 7) | (digit & 0x7fu);
+        } while (digit & 0x80u);
+        if (out->number < 0x1fu) return false;
+    }
+    if (off >= len) return false;
+    uint8_t l0 = b[off++];
+    size_t vlen = l0;
     if (l0 & 0x80u) {
         size_t nb = l0 & 0x7fu;
-        if (nb == 0 || nb > 4 || off + 2 + nb > len) return false;
+        if (nb == 0 || nb > sizeof(size_t) || nb > len - off || b[off] == 0) return false;
         vlen = 0;
-        for (size_t i = 0; i < nb; i++) vlen = (vlen << 8) | b[off + 2 + i];
-        hdr = 2 + nb;
+        for (size_t i = 0; i < nb; i++) vlen = (vlen << 8) | b[off++];
+        if (vlen < 128) return false;
     }
-    if (off + hdr + vlen > len) return false;
-    out->val_off = off + hdr;
+    if (vlen > len - off) return false;
+    out->val_off = off;
     out->val_len = vlen;
-    out->end_off = off + hdr + vlen;
+    out->end_off = off + vlen;
+    return true;
+}
+
+/* Walk only direct children, rejecting duplicates and malformed siblings. */
+static bool der_child(const uint8_t *b, const der_tlv_t *parent, uint8_t tag,
+                      uint32_t number, der_tlv_t *out) {
+    bool found = false;
+    for (size_t off = parent->val_off; off < parent->end_off;) {
+        der_tlv_t t;
+        if (!parse_tlv(b, parent->end_off, off, &t)) return false;
+        if (t.tag == tag && t.number == number) {
+            if (found) return false;
+            *out = t;
+            found = true;
+        }
+        off = t.end_off;
+    }
+    return found;
+}
+
+static bool der_magic(const uint8_t *b, const der_tlv_t *parent, const char *magic,
+                      der_tlv_t *out) {
+    return parse_tlv(b, parent->end_off, parent->val_off, out) &&
+           out->tag == 0x16 && out->val_len == 4 && memcmp(b + out->val_off, magic, 4) == 0;
+}
+
+/* Image4 properties use a private FourCC tag around SEQUENCE { name, value }. */
+static bool der_property(const uint8_t *b, const der_tlv_t *set, const char *name,
+                         der_tlv_t *value) {
+    uint32_t number = 0;
+    for (size_t i = 0; i < 4; i++) number = (number << 8) | (uint8_t)name[i];
+    der_tlv_t property, seq, key;
+    return der_child(b, set, 0xff, number, &property) &&
+           parse_tlv(b, property.end_off, property.val_off, &seq) &&
+           seq.tag == 0x30 && seq.end_off == property.end_off &&
+           der_magic(b, &seq, name, &key) &&
+           parse_tlv(b, seq.end_off, key.end_off, value) && value->end_off == seq.end_off;
+}
+
+static bool manifest_love(const uint8_t *b, size_t len, der_tlv_t *love) {
+    der_tlv_t img4, magic, wrapper, im4m, version, body, manb, manp;
+    if (!parse_tlv(b, len, 0, &img4) || img4.tag != 0x30 || img4.end_off != len ||
+        !der_magic(b, &img4, "IMG4", &magic) ||
+        !der_child(b, &img4, 0xa0, 0, &wrapper) ||
+        !parse_tlv(b, wrapper.end_off, wrapper.val_off, &im4m) ||
+        im4m.tag != 0x30 || im4m.end_off != wrapper.end_off ||
+        !der_magic(b, &im4m, "IM4M", &magic) ||
+        !parse_tlv(b, im4m.end_off, magic.end_off, &version) ||
+        version.tag != 0x02 || version.val_len != 1 || b[version.val_off] != 0 ||
+        !der_child(b, &im4m, 0x31, 17, &body) ||
+        !der_property(b, &body, "MANB", &manb) || manb.tag != 0x31 ||
+        !der_property(b, &manb, "MANP", &manp) || manp.tag != 0x31 ||
+        !der_property(b, &manp, "love", love) || love->tag != 0x04 ||
+        love->val_len == 0 || love->val_len >= UINT32_MAX - 1U) return false;
+    for (size_t i = love->val_off; i < love->end_off; i++)
+        if (b[i] < 0x21 || b[i] > 0x7e) return false;
     return true;
 }
 
@@ -408,6 +481,56 @@ const uint8_t *vphone_dt_prop(const vphone_dt_node_t *node, const char *name, ui
     for (uint32_t i = 0; i < node->nprops; i++)
         if (!strcmp(node->props[i].name, name)) { *len = node->props[i].len; return node->props[i].val; }
     return NULL;
+}
+
+bool vphone_fw_forward_manifest_love(const char *path, vphone_dt_node_t *chosen) {
+    if (!path || !chosen) return false;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        (uint64_t)st.st_size > SIZE_MAX) { close(fd); return false; }
+    size_t len = (size_t)st.st_size;
+    uint8_t *b = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (b == MAP_FAILED) return false;
+    der_tlv_t love;
+    bool ok = manifest_love(b, len, &love);
+    if (ok) {
+        char *value = malloc(love.val_len + 1);
+        ok = value != NULL;
+        if (value) {
+            memcpy(value, b + love.val_off, love.val_len);
+            value[love.val_len] = '\0';
+            vphone_dt_node_t *manifest = NULL;
+            for (uint32_t i = 0; i < chosen->nchildren; i++) {
+                uint32_t name_len = 0;
+                const uint8_t *name = vphone_dt_prop(&chosen->children[i], "name", &name_len);
+                if (name && !strcmp((const char *)name, "manifest-properties")) {
+                    manifest = &chosen->children[i];
+                    break;
+                }
+            }
+            if (!manifest) {
+                vphone_dt_node_t *children = realloc(chosen->children,
+                    ((size_t)chosen->nchildren + 1) * sizeof(*children));
+                if (children) {
+                    chosen->children = children;
+                    manifest = &children[chosen->nchildren++];
+                    memset(manifest, 0, sizeof(*manifest));
+                    vphone_dt_set_prop(manifest, "name", "manifest-properties", sizeof("manifest-properties"));
+                }
+            }
+            if (manifest) vphone_dt_set_prop(manifest, "love", value, (uint32_t)love.val_len + 1);
+            uint32_t copied_len = 0;
+            const uint8_t *copied = vphone_dt_prop(manifest, "love", &copied_len);
+            ok = copied && copied_len == love.val_len + 1 && !memcmp(copied, value, copied_len);
+            if (ok) fprintf(stderr, "[VMM] Forwarded kernel MANP/love=%s\n", value);
+            free(value);
+        }
+    }
+    munmap(b, len);
+    return ok;
 }
 
 void vphone_dt_set_range(vphone_dt_node_t *node, const char *name, uint64_t a, uint64_t b) {

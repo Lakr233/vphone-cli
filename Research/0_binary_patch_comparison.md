@@ -6,6 +6,7 @@ A new patch goes to the page of its subject as a `##` section with its date, abo
 
 ## Pages
 
+- [Direct-boot long OS version handoff](0_binary_patch_comparison/xcode-install.md#direct-boot-long-os-version-2026-12-30)
 - [Boot chain and kernel tables](0_binary_patch_comparison/boot-chain-and-kernel.md)
 - [CFW installation tables](0_binary_patch_comparison/cfw-installation.md)
 - [Hiding kern.hv_vmm_present](0_binary_patch_comparison/hv-vmm-present.md)

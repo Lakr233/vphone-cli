@@ -182,6 +182,10 @@ typedef struct {
 typedef struct vphone_dt_node vphone_dt_node_t;
 
 uint8_t *vphone_fw_load_raw_or_im4p(const char *path, size_t *out_len);
+/* Copy the selected kernel IMG4's MANP/love to /chosen/manifest-properties.
+ * Raw/IM4P, absent or malformed manifests leave the tree unchanged.
+ * May reallocate chosen's children; obtain child pointers after this call. */
+bool     vphone_fw_forward_manifest_love(const char *path, vphone_dt_node_t *chosen);
 bool     vphone_fw_parse_macho(const uint8_t *raw, size_t len, vphone_macho_layout_t *out);
 void     vphone_fw_find_hooks(const uint8_t *kc_rx, size_t kc_rx_sz, uint64_t kc_rx_va,
                               const uint8_t *sptm_rx, size_t sptm_rx_sz, uint64_t sptm_ro_pa,
