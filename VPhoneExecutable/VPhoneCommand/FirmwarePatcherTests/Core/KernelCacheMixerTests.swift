@@ -312,6 +312,8 @@ struct KernelCacheMixerTests {
         #expect(nativeIDs.contains("vphone600_26.2_23C55"))
         #expect(nativeIDs.contains("vphone600_26.3_23D129"))
         #expect(nativeIDs.contains("vphone600_26.4_23E5207q"))
+        // A guest boots the research kernelcache, not the release one the donors are made of.
+        #expect(try Self.recipes.injectableKernels().map(\.id) == ["vphone600_26.4_23E5207q_research"])
     }
 
     @Test("The volume path takes the length of the build root the base records")

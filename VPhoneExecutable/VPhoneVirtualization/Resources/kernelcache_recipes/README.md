@@ -81,6 +81,18 @@ name: each donor import was resolved by code identity in every base, and both
 maps carry the names those targets have. 18.1 to 18.3.1 leave out the audio
 kexts whose imports have no counterpart there (15 donor kexts instead of 18).
 
+`kernels/vphone600_26.4_23E5207q_research` is the kernelcache a guest of the
+26.4 beta cloudOS boots (`kernelcache.research.vphone600`), and the only native
+one an extra kext (OpenKRW) can be linked into. The donor of that cloudOS is its
+release kernelcache: the same kernel by LC_UUID, at other addresses, with the
+release AppleMobileFileIntegrity and without AppleFirmwareKit and
+EndpointSecurity. Its map is the donor's, each address carried over as image,
+segment and offset. All images both have, AppleMobileFileIntegrity too, have
+segments of the same size. The offsets of AppleMobileFileIntegrity's names were
+checked against the calls and pointers other kexts have to them, which are the
+same instructions in both. The research kernelcaches of cloudOS 26.1 to 26.3
+have no recipe: they also need the kmutil of their own macOS release.
+
 ## Requirements
 
 - KDK extraction is native to VPhone.bundle; no external `ipsw` is required.

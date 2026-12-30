@@ -125,6 +125,14 @@ enum KDKExtraction {
             if let name = info["CFBundleExecutable"] as? String, !name.isEmpty {
                 executable = (contents ? "Contents/MacOS/" : "") + name
             }
+        } else if let name = info["CFBundleExecutable"] as? String, !name.isEmpty,
+                  case let directory = (executable as NSString).deletingLastPathComponent,
+                  (executable as NSString).lastPathComponent.hasPrefix(name + "_")
+        {
+            // A kernelcache may link a variant of a kext: the research one has
+            // `AppleMobileFileIntegrity_research`. A bundle is read by its
+            // CFBundleExecutable, so the variant takes that name.
+            executable = directory.isEmpty ? name : directory + "/" + name
         }
         return try .init(bundle: bundle, plist: bundle.appending(path: contents ? "Contents/Info.plist" : "Info.plist"),
                          executable: executable.isEmpty ? nil : child(bundle, executable))

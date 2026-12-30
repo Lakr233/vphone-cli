@@ -375,9 +375,9 @@ public final class KernelCacheMixer {
         return try mix(input, extraKexts: extraKexts)
     }
 
-    /// Inject `extraKexts` into a native `vphone600` kernelcache (cloudOS 26.1–26.4 beta,
-    /// where `researchBoardStandsIn` is false): matches the shipped kernelcache against
-    /// `donors/` and `kernels/` recipes by SHA-256, extracts its KDK natively with its
+    /// Inject `extraKexts` into a native `vphone600` kernelcache (where
+    /// `researchBoardStandsIn` is false): matches the shipped kernelcache against
+    /// the recipes of `KernelCacheRecipes.injectableKernels` by SHA-256, extracts its KDK natively with its
     /// symbol map, stages every kext from its `__PRELINK_INFO` plus `extraKexts`, links
     /// via the matching `KernelCollectionToolchain`, runs `finalize` (including
     /// `OpenKRWAnchorStamper`), and caches under `mix/vphone600-krw/<key>.im4p`.
@@ -386,7 +386,7 @@ public final class KernelCacheMixer {
         let parsedExtras = try Self.parseExtraKexts(extraKexts)
         let payload = try Self.payload(of: shipped)
         guard let recipe = try recipes.nativeKernel(forKernelcache: shipped, decompressed: payload) else {
-            let supported = (try? recipes.nativeKernels().map(\.id).joined(separator: ", ")) ?? "none"
+            let supported = (try? recipes.injectableKernels().map(\.id).joined(separator: ", ")) ?? "none"
             throw PatcherError.invalidFormat(
                 "no native kernelcache recipe matches SHA-256 \(KernelCacheRecipes.sha256(shipped)) "
                     + "(decompressed \(KernelCacheRecipes.sha256(payload))) for extra kext injection; "
