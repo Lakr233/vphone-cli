@@ -8,6 +8,9 @@
 
 static IMP cfx_orig_capturePhoto = NULL;
 
+// AVCapturePhotoRequest hands every client delegate to its delegate storage
+// with the main queue, so apps touch UIKit straight from these callbacks.
+// The photo is still built on the calling background queue.
 static void cfx_deliver_capturePhoto(id output, id delegate, int cam) {
   // Modern path used by any AVF client: build a real AVCapturePhoto from
   // the shm frame, tag it with our JPEG + CGImage so fileDataRepresentation
@@ -22,16 +25,18 @@ static void cfx_deliver_capturePhoto(id output, id delegate, int cam) {
     CMSampleBufferRef sbuf = cfx_build_cmsb(cam);
     if (!sbuf) { cfxlog(@"[capturePhoto] build_cmsb returned NULL"); return; }
     cfxlog(@"[capturePhoto] dispatching deprecated didFinishProcessingPhotoSampleBuffer:");
-    ((void (*)(id, SEL, id, CMSampleBufferRef, CMSampleBufferRef, id, id, id))objc_msgSend)(
-        delegate,
-        oldSel,
-        output,
-        sbuf,
-        NULL,
-        (id)nil,
-        (id)nil,
-        (id)nil);
-    CFRelease(sbuf);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      ((void (*)(id, SEL, id, CMSampleBufferRef, CMSampleBufferRef, id, id, id))objc_msgSend)(
+          delegate,
+          oldSel,
+          output,
+          sbuf,
+          NULL,
+          (id)nil,
+          (id)nil,
+          (id)nil);
+      CFRelease(sbuf);
+    });
     return;
   }
 
@@ -55,7 +60,9 @@ static void cfx_deliver_capturePhoto(id output, id delegate, int cam) {
   NSData *jpeg = cfx_stamp_photo(photo, cam);
   cfxlog(@"[capturePhoto] firing didFinishProcessingPhoto: with vcam photo (%lu bytes jpeg)",
          (unsigned long)jpeg.length);
-  ((void (*)(id, SEL, id, id, id))objc_msgSend)(delegate, S5, output, photo, nil);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(delegate, S5, output, photo, nil);
+  });
 }
 
 static void cfx_capturePhoto_hook(id self, SEL _cmd, id settings, id delegate) {
