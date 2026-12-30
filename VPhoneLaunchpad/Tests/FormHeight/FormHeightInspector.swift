@@ -47,8 +47,23 @@ extension FormHeightRun {
                 choose(page)
                 view.machine = lab
                 await stage.check("stopped", dark: true)
+                if page == 0 {
+                    library.setPhysRWEnabled(true, for: lab.path)
+                    await stage.check("stopped-phyrw-on", dark: true)
+                    let version = library.bundleVersion(for: lab.path)!
+                    model.bundles.applyPreview(launchFeatureSupport: [version: false])
+                    await stage.check("stopped-phyrw-unsupported")
+                    expectToolTip(String(localized: "Needs a Newer Core Bundle"), on: String(localized: "Physical Memory Access"), in: stage)
+                    model.bundles.applyPreview(launchFeatureSupport: Dictionary(uniqueKeysWithValues: model.bundles.installed.map { ($0.version, true) }))
+                    library.setPhysRWEnabled(false, for: lab.path)
+                }
                 view.machine = research
                 await stage.check("running", dark: page == 0)
+                if page == 0 {
+                    library.setPhysRWEnabled(true, for: research.path)
+                    await stage.check("running-phyrw-on", dark: true)
+                    library.setPhysRWEnabled(false, for: research.path)
+                }
                 for (name, state) in [
                     ("connecting", VPhoneLaunchpadUSBConnections.State.connecting), ("connected", .connected),
                     ("not-connected", .disconnected), ("needs-bundle", .unsupported),

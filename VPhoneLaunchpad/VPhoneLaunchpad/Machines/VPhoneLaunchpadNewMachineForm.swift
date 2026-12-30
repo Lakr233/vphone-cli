@@ -258,10 +258,13 @@ final class VPhoneLaunchpadNewMachineForm {
     }
 
     /// Whether `fw patch` rebuilds the kernelcache: on the release's own
-    /// cloudOS, always for a watch, whose kexts no cloudOS kernelcache has, and
-    /// for a Vision Pro, whose cloudOS has the research board only.
+    /// cloudOS, always for a watch, whose kexts no cloudOS kernelcache has, for
+    /// a Vision Pro, whose cloudOS has the research board only, or when
+    /// `libvmapplekrw` links its kext into the kernelcache.
     var rebuildsKernelcache: Bool {
-        ownCloudOS != nil || !usesCustomSources && (selectedGuest?.isWatch == true || selectedGuest?.isVision == true)
+        ownCloudOS != nil
+            || !usesCustomSources && (selectedGuest?.isWatch == true || selectedGuest?.isVision == true)
+            || (patchCatalog?.patch("kernel-exp-vmapplekrw_kext").map(patches.isOn) ?? patches.allowed.contains("kernel-exp-vmapplekrw_kext"))
     }
 
     /// Custom IPSWs carry the guest identity in their manifest or file name.

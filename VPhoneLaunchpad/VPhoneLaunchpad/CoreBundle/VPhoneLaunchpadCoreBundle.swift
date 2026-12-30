@@ -308,6 +308,42 @@ final class VPhoneLaunchpadCoreBundle {
     /// may be gone after a restart.
     private var checkedThisSession: Set<String> = []
     private var checks: [String: Task<Void, Never>] = [:]
+    /// Cached per-version probe of whether `vphone-cli vm launch --help`
+    /// advertises `--enable-feature`.
+    private(set) var launchFeatureSupport: [String: Bool] = [:]
+    private var launchFeatureProbes: [String: Task<Bool, Never>] = [:]
+
+    /// Whether `version`'s `vphone-cli vm launch` supports `--enable-feature`,
+    /// or nil until probed.
+    func supportsLaunchFeature(_ version: String) -> Bool? {
+        launchFeatureSupport[version]
+    }
+
+    /// Probes `vphone-cli vm launch --help` once per installed version to check
+    /// whether it supports `--enable-feature`.
+    @discardableResult
+    func probeLaunchFeatureSupport(_ version: String) async -> Bool {
+        if let cached = launchFeatureSupport[version] {
+            return cached
+        }
+        if let running = launchFeatureProbes[version] {
+            return await running.value
+        }
+        guard let commandLine = commandLine(version: version) else {
+            return false
+        }
+        let task = Task {
+            let result = try? await commandLine.run(["vm", "launch", "--help"], recordInHistory: false)
+            let supported = result?.succeeded == true
+                && result?.lines.contains(where: { $0.contains("--enable-feature") }) == true
+            launchFeatureSupport[version] = supported
+            return supported
+        }
+        launchFeatureProbes[version] = task
+        let supported = await task.value
+        launchFeatureProbes[version] = nil
+        return supported
+    }
 
     /// True when `version` passed, or was accepted, since Launchpad started,
     /// so `prepare` returns without checking it again.
@@ -551,6 +587,7 @@ final class VPhoneLaunchpadCoreBundle {
             let handle = try FileHandle(forReadingFrom: archive)
             defer { try? handle.close() }
             try await helper.installBundle(version: version, archive: handle, sha256: sha256)
+            launchFeatureSupport[version] = nil
             loadInstalled()
         }
         set(.install, .passed)
@@ -711,6 +748,7 @@ final class VPhoneLaunchpadCoreBundle {
         loadInstalled()
         if !installed.contains(where: { $0.version == version }) {
             setAccepted(version, false)
+            launchFeatureSupport[version] = nil
         }
     }
 }
@@ -747,6 +785,11 @@ final class VPhoneLaunchpadCoreBundle {
                 bundle.preflightDetail = String(localized: "Passed")
                 return bundle
             }
+            launchFeatureSupport = Dictionary(uniqueKeysWithValues: installed.map { ($0.version, true) })
+        }
+
+        func applyPreview(launchFeatureSupport: [String: Bool]) {
+            self.launchFeatureSupport = launchFeatureSupport
         }
     }
 #endif

@@ -18,6 +18,7 @@ done
 case "$1 $2 $3" in
     "vm list "*) cat "$library/list.json" 2>/dev/null || echo "[]"; exit ;;
     "vm template list") cat "$store/templates.json"; exit ;;
+    "vm launch --help") [ -e "$store/$version-no-feature" ] || echo "  --enable-feature <feature>"; exit ;;
     "vm info "* | "recovery-probe "* | "host "*) exit ;;
 esac
 [ -d "$library" ] || exit 1

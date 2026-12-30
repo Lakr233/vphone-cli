@@ -41,18 +41,28 @@ public struct FirmwarePatchFeature: Sendable, Hashable, Identifiable {
             guard let patch = part.first(where: declared.contains) else { return nil }
             result.insert(patch)
         }
+        let krw: Set<String> = [FirmwareKernelKRWPatchSet.kernelKext, FirmwareKernelKRWPatchSet.guestTools]
+        let isKRW = !result.isDisjoint(with: krw)
         let refused: [String] = switch preset.identifier {
         case VPhonePatchPreset.homePodMiniIdentifier:
             FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: result)
+                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.homeViewIdentifier:
             FirmwareGuestPatchResolution.unvalidatedHomeViewGuestPatches(enabled: result)
+                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.tvOSIdentifier:
             FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: result)
+                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.tvOS4KIdentifier:
             FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: result, arm64eUserland: true)
+                + (isKRW ? Array(krw) : [])
         case VPhonePatchPreset.watchOSIdentifier:
-            // The restore image skips trusted darwinOS on a watch.
-            result.contains(FirmwareRestoreImagePatchSet.trustedDarwinOS) ? [FirmwareRestoreImagePatchSet.trustedDarwinOS] : []
+            // The restore image skips trusted darwinOS on a watch, and
+            // libvmapplekrw is offered only for iPhone and iPad presets.
+            (result.contains(FirmwareRestoreImagePatchSet.trustedDarwinOS) ? [FirmwareRestoreImagePatchSet.trustedDarwinOS] : [])
+                + (isKRW ? Array(krw) : [])
+        case VPhonePatchPreset.visionOSIdentifier:
+            isKRW ? Array(krw) : []
         default:
             []
         }
@@ -146,6 +156,21 @@ extension FirmwarePatchSetCatalog {
         parts: [[FirmwareRestoreImagePatchSet.trustedDarwinOS]],
     )
 
+    /// Opt-in `libvmapplekrw` kernel extension and guest userspace tools for
+    /// kernel read and write on iPhone and iPad guests. Links
+    /// `dev.owngoal.libvmapplekrw` into the kernelcache via `kmutil` and
+    /// installs `/usr/bin/vmapplekrw` and its `libkrw` plugin without disabling
+    /// kernel protections.
+    public static let kernelReadWrite = FirmwarePatchFeature(
+        identifier: "libvmapplekrw",
+        title: "Kernel read and write (libvmapplekrw)",
+        summary: "Links the libvmapplekrw kernel extension into the kernelcache and installs /usr/bin/vmapplekrw and its libkrw plugin, without disabling kernel protections.",
+        parts: [
+            [FirmwareKernelKRWPatchSet.kernelKext],
+            [FirmwareKernelKRWPatchSet.guestTools],
+        ],
+    )
+
     /// The features the bundle offers.
-    public static let features: [FirmwarePatchFeature] = [userspaceDebugging, trustedDarwinOS]
+    public static let features: [FirmwarePatchFeature] = [userspaceDebugging, trustedDarwinOS, kernelReadWrite]
 }

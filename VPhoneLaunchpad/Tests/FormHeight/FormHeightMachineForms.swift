@@ -105,7 +105,7 @@ extension FormHeightRun {
             form.choose("iPhone17,3")
             await form.loadPatchCatalog()
             let view = VPhoneLaunchpadNewMachineAdvancedView(page: page, form: form)
-            await self.form("advanced-\(title)", size: NSSize(width: 520, height: 420), { Self.controller(view) }) { stage in
+            await self.form("advanced-\(title)", size: NSSize(width: 520, height: page == .patches ? 580 : 420), { Self.controller(view) }) { stage in
                 await stage.check("standard", dark: page == .patches)
                 form.network = "none"
                 form.diskSizeGB = 512
@@ -150,10 +150,15 @@ extension FormHeightRun {
                 form.patchCatalogError = nil
                 form.choosePatches(VPhoneLaunchpadPatchSelection(preset: "standard", blocked: ["system-vphoned-boot-install", "avpbooter-boot-dgst_bypass"]))
                 await stage.check("patches-essential-off")
+                form.choosePatches(VPhoneLaunchpadPatchSelection(
+                    preset: "standard",
+                    allowed: ["kernel-exp-vmapplekrw_kext", "system-vmapplekrw-exp-tools"],
+                ))
+                await stage.check("libvmapplekrw", dark: page == .patches)
                 form.choosePatches(VPhoneLaunchpadPatchSelection(presetFile: "/Volumes/Lab/presets/standard-modified.plist"))
                 await stage.check("patches-file")
                 form.choosePatches(VPhoneLaunchpadPatchSelection(preset: VPhoneLaunchpadPatchSelection.minimalPreset))
-                await stage.check("minimal")
+                await stage.check("minimal", dark: page == .patches)
                 form.choosePatches(VPhoneLaunchpadPatchSelection(
                     preset: VPhoneLaunchpadPatchSelection.minimalPreset,
                     allowed: ["filesystem-exp-trusted_darwinos"],
@@ -265,11 +270,17 @@ extension FormHeightRun {
             table.deselectAll(nil)
             await stage.check("none-selected")
 
+            // Switch to Minimal to verify all three preset option checkboxes fit
+            // on the header without altering header or table height.
+            let preset = Self.first(NSPopUpButton.self, in: controller.view)!
+            preset.selectItem(at: 2)
+            preset.sendAction(preset.action, to: preset.target)
+            await stage.check("minimal", wait: 300, dark: true)
+
             // The next preset cannot be read, for a reason longer than the
             // place of the list.
             let reason = (1 ... 14).map { "line \($0): \(Self.longError)" }.joined(separator: "\n")
             Preview.patchReading = .failed(reason)
-            let preset = Self.first(NSPopUpButton.self, in: controller.view)!
             preset.selectItem(at: preset.indexOfSelectedItem == 0 ? 1 : 0)
             preset.sendAction(preset.action, to: preset.target)
             await stage.check("not-listed", dark: true)

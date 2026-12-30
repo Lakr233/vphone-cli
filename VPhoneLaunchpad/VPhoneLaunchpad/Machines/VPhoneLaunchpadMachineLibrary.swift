@@ -29,6 +29,10 @@ final class VPhoneLaunchpadMachineLibrary {
     /// Machines whose console printed a panic since Launchpad last started
     /// them. The console text itself stays in the log file.
     private(set) var panicked: Set<Path> = []
+    /// Machines opted in to `--enable-feature phyrw` for their next launch.
+    /// Kept in memory for this Launchpad session only; never persisted to
+    /// `config.plist`.
+    private(set) var physRWEnabled: Set<Path> = []
     private(set) var creations: [Path: VPhoneLaunchpadCreationPipeline] = [:]
     /// Each listed machine's Core Bundle, read from its `launchpad.json`.
     private(set) var bindings: [Path: VPhoneLaunchpadMachineBinding] = [:]
@@ -143,6 +147,18 @@ final class VPhoneLaunchpadMachineLibrary {
 
     func launchedProcess(_ machine: Path) -> VPhoneLaunchpadChildProcess? {
         launched[machine]
+    }
+
+    func isPhysRWEnabled(_ machine: Path) -> Bool {
+        physRWEnabled.contains(machine)
+    }
+
+    func setPhysRWEnabled(_ enabled: Bool, for machine: Path) {
+        if enabled {
+            physRWEnabled.insert(machine)
+        } else {
+            physRWEnabled.remove(machine)
+        }
     }
 
     /// The creation of a machine, or the one building a template in it.
@@ -540,6 +556,9 @@ final class VPhoneLaunchpadMachineLibrary {
         if headless {
             arguments.append("--headless")
         }
+        if physRWEnabled.contains(machine), await bundles.probeLaunchFeatureSupport(version) {
+            arguments += ["--enable-feature", "phyrw"]
+        }
         panicked.remove(machine)
         do {
             let child = try commandLine.start(arguments, logFile: Self.consoleLog(machine)) { [weak self] line in
@@ -889,7 +908,9 @@ final class VPhoneLaunchpadMachineLibrary {
     /// so both machines can run at once; a plain clone is the same device.
     func clone(_ machine: Path, as newName: String, newIdentity: Bool) async {
         if await perform(String(localized: "Cloning…"), on: machine, machine.cloneArguments(as: newName, newIdentity: newIdentity)) {
-            selection = [Path(libraryRoot: machine.libraryRoot, name: newName)]
+            let cloned = Path(libraryRoot: machine.libraryRoot, name: newName)
+            physRWEnabled.remove(cloned)
+            selection = [cloned]
         }
     }
 
@@ -947,6 +968,7 @@ final class VPhoneLaunchpadMachineLibrary {
         discardCreation(machine)
         maintenance[machine] = nil
         panicked.remove(machine)
+        physRWEnabled.remove(machine)
         for log in ownLogs(of: machine).values {
             try? FileManager.default.removeItem(at: log)
         }
@@ -959,6 +981,9 @@ final class VPhoneLaunchpadMachineLibrary {
         maintenance[renamed] = maintenance.removeValue(forKey: machine)
         if panicked.remove(machine) != nil {
             panicked.insert(renamed)
+        }
+        if physRWEnabled.remove(machine) != nil {
+            physRWEnabled.insert(renamed)
         }
         let files = FileManager.default
         let before = ownLogs(of: machine, sharedWith: renamed)
@@ -1593,6 +1618,7 @@ final class VPhoneLaunchpadMachineLibrary {
 #if DEBUG
     extension VPhoneLaunchpadMachineLibrary {
         func applyPreview(creation: VPhoneLaunchpadCreationPipeline) {
+            physRWEnabled = []
             machines = VPhoneLaunchpadPreview.machines
             hasListed = true
             diskHolders = [VPhoneLaunchpadPreview.path("research-01"): [
@@ -1656,6 +1682,7 @@ final class VPhoneLaunchpadMachineLibrary {
         func applyPreview(removing machine: Path) {
             machines.removeAll { $0.path == machine }
             selection.remove(machine)
+            physRWEnabled.remove(machine)
         }
     }
 #endif

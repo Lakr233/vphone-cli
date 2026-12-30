@@ -127,14 +127,14 @@ extension VPhoneFormMessage {
 
 // MARK: - Features
 
-/// What the preset can carry besides its patches (today only `minimal` can),
-/// as switches of their own rather than only in Patch Settings…. The list
-/// keeps its room while a preset without any is chosen.
+/// What the preset can carry besides its patches, as switches of their own
+/// rather than only in Patch Settings…. The list keeps its room while a preset
+/// without any is chosen.
 final class VPhoneLaunchpadPresetFeaturesSection: VPhoneFormSection {
     private typealias Feature = VPhoneLaunchpadPatchCatalog.Feature
 
     private let form: VPhoneLaunchpadNewMachineForm
-    private let list = VPhoneFormListView(visibleRows: 2)
+    private let list = VPhoneFormListView(visibleRows: 3)
     private var features: [(feature: Feature, control: VPhoneSwitch)] = []
 
     init(_ form: VPhoneLaunchpadNewMachineForm) {
