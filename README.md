@@ -5,7 +5,9 @@
 Run a virtual iPhone on an Apple Silicon Mac.
 
 > [!WARNING]
-> This project has never issued or authorized any cryptocurrency or token, and does not accept cryptocurrency payments or donations. Any cryptocurrency or token issued or promoted in this project's name, or claiming any affiliation with it, is a scam.
+> - This project is purely academic research. It has never made any money and does not accept donations of any kind.
+> - Please do not sell it. vphone-cli is free to download from this project's GitHub releases.
+> - This project has never issued or authorized any cryptocurrency or token. Any that uses this project's name or claims a connection with it is a scam.
 
 ![Virtual iPhone running on macOS](Documents/demo.jpeg)
 
