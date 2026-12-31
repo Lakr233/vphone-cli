@@ -2518,7 +2518,13 @@ enum LogicTests {
         }
         let failure = "Cannot verify the foreground application for accessibility input"
         let diagnostics: [(Any, String)] = [
+            ("runningboard_unavailable", ": RunningBoard is unavailable"),
+            ("process_list_failed", ": could not list processes"),
+            ("no_process_handles", ": no process handles were available"),
             ("several_focal_apps", ": multiple apps reported focus"),
+            ("several_focal_roles", ": multiple apps had a foreground role"),
+            ("several_hidden_apps", ": multiple hidden apps reported focus"),
+            ("no_focal_app", ": some process handles could not be read"),
             ("no_process_states", ": no process states were available"),
             ("unknown-private-value", ""),
             (42, ""),
@@ -2534,6 +2540,13 @@ enum LogicTests {
             } catch IcliError.unavailable(let message) {
                 expect(message == failure + suffix, "foreground: only known failure reasons are public")
             }
+        }
+        setForeground(["bundle_id": "com.example.reader", "verified": false, "runningboard": ["reason": "no_focal_app"]])
+        do {
+            _ = try GuestAPI.verifiedForeground()
+            expect(false, "foreground: no focal app is still unverified")
+        } catch IcliError.unavailable(let message) {
+            expect(message == failure + ": no app reported focus", "foreground: no handle failure without evidence")
         }
         let unverifiedBoard: [String: Any] = ["bundle_id": board, "verified": false, "source": "unavailable"]
         setForeground(unverifiedBoard)

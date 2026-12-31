@@ -60,6 +60,8 @@ extension GuestAPI {
         case "several_focal_apps": detail = "multiple apps reported focus"
         case "several_focal_roles": detail = "multiple apps had a foreground role"
         case "several_hidden_apps": detail = "multiple hidden apps reported focus"
+        case "no_focal_app" where diagnostics?["handle_error"] != nil:
+            detail = "some process handles could not be read"
         case "no_focal_app": detail = "no app reported focus"
         default: return .unavailable(message)
         }
