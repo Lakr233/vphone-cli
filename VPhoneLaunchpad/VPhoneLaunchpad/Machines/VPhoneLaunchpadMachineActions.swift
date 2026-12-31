@@ -162,14 +162,32 @@ struct VPhoneLaunchpadMachineActions {
                     item(String(localized: "Stop"), key: ".", [.command, .shift]) { library.stop([machine]) },
                     // For a guest that hangs or ignores Stop.
                     item(String(localized: "Terminate")) { Task { await library.forceStop(machine.path) } },
-                    connectItem(machine),
+                    runningConnectionItem(machine),
                 ]
             case .stopped:
+                if let version = library.bundleVersion(for: machine.path) {
+                    model.bundles.probeLaunchFeatureSupportIfNeeded(version)
+                }
+                let supportsRamdisk = library.bundleVersion(for: machine.path).flatMap {
+                    model.bundles.supportsRamdisk($0)
+                }
+                let ramdiskItem = item(
+                    String(localized: "Start in SSH Ramdisk"),
+                    key: VPhoneShortcut.returnKey,
+                    [.command, .shift],
+                    isEnabled: supportsRamdisk != false,
+                ) {
+                    Task { await library.startInSSHRamdisk(machine.path) }
+                }
+                if supportsRamdisk == false {
+                    ramdiskItem.toolTip = VPhoneLaunchpadUSBConnections.unsupportedMessage
+                }
                 items += [
                     item(String(localized: "Start"), key: VPhoneShortcut.returnKey) { library.start([machine]) },
                     item(String(localized: "Start Headless"), key: VPhoneShortcut.returnKey, [.command, .option]) {
                         library.start([machine], headless: true)
                     },
+                    ramdiskItem,
                 ]
             case .busy:
                 break
@@ -213,6 +231,17 @@ struct VPhoneLaunchpadMachineActions {
             items.append(item(String(localized: "Delete…"), isEnabled: isStopped, isDestructive: true) { requestDeletion([machine.path]) })
         }
         return items
+    }
+
+    /// Connects the machine over USB in normal mode, or opens the SSH Terminal
+    /// when running in SSH Ramdisk mode (keeping the menu at 13 rows).
+    private func runningConnectionItem(_ machine: VPhoneLaunchpadMachine) -> NSMenuItem {
+        if let session = library.ramdiskSession(of: machine.path) {
+            return item(String(localized: "Open SSH Terminal")) {
+                VPhoneLaunchpadSSHTerminalWindowController.shared.open(machine: machine.path, session: session)
+            }
+        }
+        return connectItem(machine)
     }
 
     /// Connects the machine to this Mac over USB, or disconnects it. Not

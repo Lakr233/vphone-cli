@@ -538,8 +538,8 @@ bool vphone_usb_int_ensure_enumerated(vphone_usb_t *usb) {
     uint64_t parsed_ecid = usb->fallback_ecid;
     parse_ecid_from_serial(serial, &parsed_ecid);
 
-    /* Inspect configuration descriptors if normal/mux mode to locate AppleUSBDeviceMux pipes */
-    if (!vphone_usb_int_is_boot_mode_pid(pid) && num_cfgs > 0) {
+    /* Inspect configuration descriptors whenever not in DFU/WTF to locate AppleUSBDeviceMux pipes */
+    if (pid != USB_PID_WTF && pid != USB_PID_DFU && pid != USB_PID_PORT_DFU && num_cfgs > 0) {
         for (uint8_t ci = 0; ci < num_cfgs && ci < 8U; ci++) {
             uint8_t cfg_buf[USB_MAX_ENUM_DESC];
             memset(cfg_buf, 0, sizeof(cfg_buf));

@@ -46,7 +46,7 @@ Launchpad 未运行时，CLI 会以隐藏方式启动它，不会抢走焦点；
 | 命令 | 作用 |
 | --- | --- |
 | `vm list` | 所有资料库中的虚拟机，包括运行状态、Core Bundle 和日志路径 |
-| `vm start <name> [--headless] [--wait]` | 用虚拟机自己的 bundle 启动。`--wait` 等待 vphoned |
+| `vm start <name> [--headless] [--ramdisk [--ipsw <path>] [--ssh-port <port>]] [--wait]` | 用虚拟机自己的 bundle 启动。`--ramdisk` 启动到 SSH Ramdisk 并在 `ramdisk` 字段返回回环 SSH 会话；`--wait` 等待 vphoned（或 Ramdisk 模式下的 SSH 响应） |
 | `vm stop <name>` | 请求客户机关机（vphoned `system.shutdown`），最多等待 30 秒。无法请求客户机或客户机没有停止时，直接结束虚拟机 |
 | `vm wait <name>` | 等待 vphoned |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 读取控制台日志 |

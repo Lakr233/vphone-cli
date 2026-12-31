@@ -14,23 +14,30 @@ import CryptoKit
 import Foundation
 import VPhonePatchKit
 
-struct TrustCache: Equatable {
-    struct Entry: Equatable {
-        var cdHash: Data
-        var hashType: UInt8
-        var flags: UInt8
+public struct TrustCache: Equatable {
+    public struct Entry: Equatable {
+        public var cdHash: Data
+        public var hashType: UInt8
+        public var flags: UInt8
         /// The launch-constraint category; 0 is none, and the only value version 1 has.
-        var constraintCategory: UInt8 = 0
+        public var constraintCategory: UInt8 = 0
+
+        public init(cdHash: Data, hashType: UInt8, flags: UInt8, constraintCategory: UInt8 = 0) {
+            self.cdHash = cdHash
+            self.hashType = hashType
+            self.flags = flags
+            self.constraintCategory = constraintCategory
+        }
     }
 
-    static let headerSize = 24
-    static let cdHashSize = 20
+    public static let headerSize = 24
+    public static let cdHashSize = 20
 
-    var version: UInt32
-    var uuid: Data
-    var entries: [Entry]
+    public var version: UInt32
+    public var uuid: Data
+    public var entries: [Entry]
 
-    static func entrySize(version: UInt32) -> Int? {
+    public static func entrySize(version: UInt32) -> Int? {
         switch version {
         case 1: 22
         case 2: 24
@@ -38,13 +45,13 @@ struct TrustCache: Equatable {
         }
     }
 
-    init(version: UInt32, uuid: Data, entries: [Entry]) {
+    public init(version: UInt32, uuid: Data, entries: [Entry]) {
         self.version = version
         self.uuid = uuid
         self.entries = entries
     }
 
-    init(payload data: Data) throws {
+    public init(payload data: Data) throws {
         let data = data.startIndex == 0 ? data : Data(data)
         guard data.count >= Self.headerSize else {
             throw PatcherError.invalidFormat("trust cache is \(data.count) bytes, shorter than its header")
@@ -71,7 +78,7 @@ struct TrustCache: Equatable {
         }
     }
 
-    var payload: Data {
+    public var payload: Data {
         let entrySize = Self.entrySize(version: version)!
         var data = Data(capacity: Self.headerSize + entries.count * entrySize)
         withUnsafeBytes(of: version.littleEndian) { data.append(contentsOf: $0) }
@@ -96,7 +103,7 @@ struct TrustCache: Equatable {
     /// merge the original flags into the entry's existing flags.
     /// A re-signed entry can inherit its original slices' category when they
     /// agree. It keeps its own flags. Unresolved categories default to zero.
-    func withConstraintCategories(from originals: [TrustCache], inherited: [Data: [Data]] = [:]) -> TrustCache {
+    public func withConstraintCategories(from originals: [TrustCache], inherited: [Data: [Data]] = [:]) -> TrustCache {
         var categories: [Data: UInt8] = [:]
         var originalFlags: [Data: UInt8] = [:]
         for original in originals {
@@ -130,7 +137,7 @@ struct TrustCache: Equatable {
     /// --restricted-exec-mode-default` writes `0x40` for before, `0x80` for
     /// after, `0xC0` for both, which is also what it writes with no option
     /// (its help says "before"), and `0x00` for none.
-    static let restrictedExecutionBothPhases: UInt8 = 0xC0
+    public static let restrictedExecutionBothPhases: UInt8 = 0xC0
 
     /// Every entry allowed in both REM phases, each CDHash once.
     ///
@@ -140,7 +147,7 @@ struct TrustCache: Equatable {
     /// each `--base-trust-cache` entry as it is, and Apple's iOS entries are
     /// `0x00`; the same CDHash is then in the cache twice, once allowed and once
     /// not. One entry per CDHash, allowed, is what is left.
-    func allowingBothRestrictedExecutionPhases() -> TrustCache {
+    public func allowingBothRestrictedExecutionPhases() -> TrustCache {
         var seen = Set<Data>()
         var allowed: [Entry] = []
         for entry in entries where seen.insert(entry.cdHash + [entry.hashType]).inserted {
@@ -155,7 +162,7 @@ struct TrustCache: Equatable {
 
     /// The CDHash of each CodeDirectory in each slice of a Mach-O, which is
     /// what a trust cache lists for it. Empty for anything without a signature.
-    static func cdHashes(ofMachO data: Data) -> [Data] {
+    public static func cdHashes(ofMachO data: Data) -> [Data] {
         let data = data.startIndex == 0 ? data : Data(data)
         var slices = [data]
         if MachOFatSlice.isFat(data) {

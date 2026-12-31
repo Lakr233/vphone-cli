@@ -20,7 +20,10 @@ case "$1 $2 $3" in
     "vm template list") cat "$store/templates.json"; exit ;;
     "vm launch --help")
         [ -e "$store/$version-help-fail" ] && exit 1
-        [ -e "$store/$version-no-feature" ] || echo "  --enable-feature <feature>"
+        if [ ! -e "$store/$version-no-feature" ]; then
+            echo "  --enable-feature <feature>"
+            echo "  --ramdisk"
+        fi
         exit
         ;;
     "vm info "* | "recovery-probe "* | "host "*) exit ;;

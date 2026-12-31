@@ -50,6 +50,12 @@ public struct VPhoneBootCommand: ParsableCommand {
     @Flag(name: .shortAndLong, help: "Boot into DFU mode")
     public var dfu: Bool = false
 
+    @Flag(name: .customLong("ramdisk"), help: "Boot into an SSH ramdisk (without starting normal iOS)")
+    public var ramdisk: Bool = false
+
+    @Option(name: .customLong("ssh-port"), help: "Host loopback TCP port forwarded to guest SSH port 22 in --ramdisk mode (0 for automatic)")
+    public var sshPort: Int?
+
     @Flag(name: .customLong("headless"), help: "Boot without a VM window or menu bar")
     public var headless: Bool = false
 
@@ -96,6 +102,8 @@ public struct VPhoneBootCommand: ParsableCommand {
     public init(
         config: URL,
         dfu: Bool = false,
+        ramdisk: Bool = false,
+        sshPort: Int? = nil,
         headless: Bool = false,
         apiListen: String? = nil,
         bluetoothSerial: String? = nil,
@@ -108,6 +116,8 @@ public struct VPhoneBootCommand: ParsableCommand {
     ) {
         self.config = config
         self.dfu = dfu
+        self.ramdisk = ramdisk
+        self.sshPort = sshPort
         self.headless = headless
         self.apiListen = apiListen
         self.bluetoothSerial = bluetoothSerial
@@ -138,13 +148,27 @@ public struct VPhoneBootCommand: ParsableCommand {
 
     public mutating func validate() throws {
         let manifest = try VPhoneVirtualMachineManifest.load(from: config)
+        if dfu, ramdisk {
+            throw ValidationError("`--dfu` and `--ramdisk` cannot be used together.")
+        }
+        if let sshPort {
+            guard ramdisk else {
+                throw ValidationError("`--ssh-port` is only valid with `--ramdisk`.")
+            }
+            guard (0 ... 65535).contains(sshPort) else {
+                throw ValidationError("`--ssh-port` must be between 0 and 65535.")
+            }
+        }
+        if ramdisk, snapshotLoad?.isEmpty == false {
+            throw ValidationError("`--snapshot-load` is unavailable with `--ramdisk`.")
+        }
         if bluetoothSerial != nil, bluetoothTCP != nil {
             throw ValidationError("--bluetooth-serial and --bluetooth-tcp cannot be used together.")
         }
-        if bluetoothSerial != nil, dfu || !manifest.usesHardwareBluetooth {
+        if bluetoothSerial != nil, dfu || ramdisk || !manifest.usesHardwareBluetooth {
             throw ValidationError("--bluetooth-serial requires hardware Bluetooth and a normal boot.")
         }
-        if bluetoothTCP != nil, dfu || !manifest.usesHardwareBluetooth {
+        if bluetoothTCP != nil, dfu || ramdisk || !manifest.usesHardwareBluetooth {
             throw ValidationError("--bluetooth-tcp requires hardware Bluetooth and a normal boot.")
         }
         if let bluetoothTCP, VPhoneBluetoothTCPEndpoint.parse(bluetoothTCP) == nil {
@@ -154,7 +178,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         // In DFU too: a restore would rewrite the disk every clone shares.
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try requireDiskSupport(of: bundle)
-        if !dfu,
+        if !dfu, !ramdisk,
            let existingVariant = VPhoneRestoreInfo.load(fromBundle: bundle)?.variant,
            existingVariant != "jb"
         {
@@ -164,20 +188,20 @@ public struct VPhoneBootCommand: ParsableCommand {
         }
         // A restored guest without CFW panics at pid 1 and shows only a black
         // screen, so say so before booting it.
-        if !dfu, VPhoneRestoreInfo.customFirmwareInstalled(inBundle: bundle) == false {
+        if !dfu, !ramdisk, VPhoneRestoreInfo.customFirmwareInstalled(inBundle: bundle) == false {
             throw BundleStateError(
                 "CFW installation on this VM did not complete, so it cannot boot. Run `vphone-cli cfw install \(bundle.name)`, then launch it again.",
             )
         }
 
-        if dfu, let packageURL = installPackageURL {
+        if dfu || ramdisk, let packageURL = installPackageURL {
             throw ValidationError(
-                "`--install-ipa` is unavailable with `--dfu` because DFU mode does not start the guest control channel: \(packageURL.path)",
+                "`--install-ipa` is unavailable with `\(dfu ? "--dfu" : "--ramdisk")` because this mode does not start the guest control channel: \(packageURL.path)",
             )
         }
 
-        if dfu, apiListen != nil {
-            throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        if dfu || ramdisk, apiListen != nil {
+            throw ValidationError("`--api-listen` is unavailable with `\(dfu ? "--dfu" : "--ramdisk")`.")
         }
         let features = try parsedEnabledFeatures()
         if dfu, !features.isEmpty {
@@ -212,6 +236,9 @@ public struct VPhoneBootCommand: ParsableCommand {
         if dfu {
             try bundle.requireLocalDisk(for: "a DFU boot")
         }
+        if ramdisk {
+            try bundle.requireLocalDisk(for: "an SSH ramdisk boot")
+        }
         if snapshotLoad?.isEmpty == false {
             try bundle.requireLocalDisk(for: "restoring a warm snapshot")
         }
@@ -233,6 +260,12 @@ public struct VPhoneBootCommand: ParsableCommand {
         var args = ["--config", config.path]
         if dfu {
             args.append("--dfu")
+        }
+        if ramdisk {
+            args.append("--ramdisk")
+        }
+        if let sshPort {
+            args += ["--ssh-port", String(sshPort)]
         }
         if headless {
             args.append("--headless")
@@ -296,6 +329,7 @@ public struct VPhoneBootCommand: ParsableCommand {
 /// from a read-only mount of Preboot (no root required).
 public enum VPhoneHypervisorBootPlanner {
     public static let firmwareDirectoryName = "hv-fw"
+    public static let ramdiskFirmwareDirectoryName = ".ramdisk-fw"
     public static let bootManifestHashFileName = "boot-manifest-hash.txt"
     public static let stagedManifestFileName = ".staged-manifest"
     public static let vsockSocketFileName = "vphone-vsock.sock"
@@ -360,6 +394,10 @@ public enum VPhoneHypervisorBootPlanner {
 
     public static func firmwareDirectory(in bundleURL: URL) -> URL {
         bundleURL.appendingPathComponent(firmwareDirectoryName, isDirectory: true)
+    }
+
+    public static func ramdiskFirmwareDirectory(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(ramdiskFirmwareDirectoryName, isDirectory: true)
     }
 
     /// Canonical staged direct-boot firmware directory for `bundleURL` (`<bundle>/hv-fw/`).
@@ -588,16 +626,23 @@ public enum VPhoneHypervisorBootPlanner {
     /// versions the machine was restored with. Nil leaves that line as it is:
     /// for a guest that needs nothing, for DFU, where iBoot builds the line, and
     /// when no version is recorded.
-    public static func bootArguments(for bundle: VPhoneBundle, isDFU: Bool) -> String? {
+    public static func bootArguments(for bundle: VPhoneBundle, isDFU: Bool, isRamdisk: Bool = false) -> String? {
         guard !isDFU else { return nil }
-        guard let restored = VPhoneRestoreInfo.load(fromBundle: bundle) else {
-            print("[vphone] No restored version is recorded for this machine; its kernel starts with the default boot arguments")
-            return nil
+        var parts: [String] = []
+        if isRamdisk {
+            parts.append("rd=md0 debug=0x14e serial=3")
         }
-        let arguments = compatibilityBootArguments(
-            for: bundle.manifest.guestDevice, iOS: restored.ios.version, cloudOS: restored.cloudOS.version,
-        )
-        return arguments.isEmpty ? nil : arguments
+        if let restored = VPhoneRestoreInfo.load(fromBundle: bundle) {
+            let compat = compatibilityBootArguments(
+                for: bundle.manifest.guestDevice, iOS: restored.ios.version, cloudOS: restored.cloudOS.version,
+            )
+            if !compat.isEmpty {
+                parts.append(compat)
+            }
+        } else if !isRamdisk {
+            print("[vphone] No restored version is recorded for this machine; its kernel starts with the default boot arguments")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     // MARK: - Preboot Staging

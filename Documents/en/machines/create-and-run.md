@@ -114,6 +114,20 @@ The VM ends once the guest has stopped, or after 15 seconds if it has not. A gue
 
 `vm stop` ends only the machine's own process, `vphone-hv`. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. `vm stop` then waits about 3 seconds for the machine's files, control socket and launch lock to be released. It prints `stopped` and exits 0, or names what is still held on stderr and exits 1.
 
+## SSH Ramdisk
+
+Boot a stopped machine into a self-contained SSH Ramdisk (`rd=md0`) with the persistent virtual disk and SEP attached so you can inspect or modify System (`/mnt1`), Data (`/mnt2`), Preboot (`/mnt6`), and xART (`/mnt7`) while iOS is not running:
+
+```sh
+vphone-cli vm launch myphone --ramdisk [--ipsw /path/to/Restore.ipsw] [--ssh-port <port>] [--headless] [--detach]
+```
+
+- The ramdisk image is extracted on demand from a matching local IPSW in `~/.vphone/ipsws` (or the path given to `--ipsw`) and cached under `~/.vphone/ramdisks/`.
+- Without `--headless`, `vphone-hv` opens a built-in terminal window connected to the ramdisk. With `--detach`, `vm launch` waits for the SSH banner and prints the connection command.
+- Launchpad exposes the same workflow under **Start in SSH Ramdisk** (`⇧⌘↩`), prompting for an IPSW when none is cached locally and opening its built-in SSH terminal once ready.
+- Authentication uses the generated Ed25519 key at `~/.vphone/ssh/id_ed25519` (plus any `~/.ssh/id_*.pub` keys), or password `alpine` as fallback.
+- Inside the ramdisk shell, run `mount_filesystems` to mount `/mnt1`, `/mnt2`, `/mnt6`, and `/mnt7`, `snaputil -l /mnt1` to inspect APFS snapshots, and `unmount_filesystems` before stopping the VM. Both `scp` and `sftp` are supported over the forwarded loopback SSH port.
+
 ## Control socket
 
 Each running VM has a control socket at `vphone.sock` in its folder (`~/.vphone/machines/<name>/vphone.sock`): one JSON line in, one JSON line out. Connections are served concurrently, and the socket also exists for a VM without a window, where `tap` and `swipe` go through vphoned's touch injection and screen images come from the guest.

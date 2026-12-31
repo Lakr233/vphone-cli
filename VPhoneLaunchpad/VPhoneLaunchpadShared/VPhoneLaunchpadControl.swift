@@ -168,8 +168,8 @@ nonisolated struct VPhoneLaunchpadControlCommand: Sendable {
 
         Self(name: "vm.list", arguments: [], options: [], flags: [],
              summary: "Machines in every library, with their run state and Core Bundle."),
-        Self(name: "vm.start", arguments: ["name"], options: ["root", "timeout"], flags: ["headless", "wait"],
-             summary: "Launch a machine. --wait blocks until vphoned answers on vphone.sock."),
+        Self(name: "vm.start", arguments: ["name"], options: ["root", "timeout", "ipsw", "ssh-port"], flags: ["headless", "ramdisk", "wait"],
+             summary: "Launch a machine. --ramdisk boots into an SSH ramdisk; --wait blocks until vphoned (or SSH in --ramdisk mode) answers."),
         Self(name: "vm.stop", arguments: ["name"], options: ["root"], flags: [],
              summary: "Stop a machine: the guest shuts down first, and the virtual machine is ended only if it cannot or does not in time."),
         Self(name: "vm.wait", arguments: ["name"], options: ["root", "timeout"], flags: [],

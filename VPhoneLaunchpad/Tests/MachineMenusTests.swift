@@ -26,7 +26,7 @@ final class MachineMenusRun {
         "Change Core Bundle…": "", "Install Custom Firmware": "", "Update Guest Environment": "",
         "Open Console": "⌥⌘l", "Show Console Log": "", "Show Patch Log": "", "Show Maintenance Log": "", "Show Creation Steps": "",
     ]
-    private static let stopped = ["Start": "⌘↩", "Start Headless": "⌥⌘↩"]
+    private static let stopped = ["Start": "⌘↩", "Start Headless": "⌥⌘↩", "Start in SSH Ramdisk": "⇧⌘↩"]
     private static let running = ["Stop": "⇧⌘.", "Terminate": "", "Connect over USB": ""]
     private static let several = [
         "Start": "⌘↩", "Start Headless": "⌥⌘↩", "Stop": "⇧⌘.", "Terminate": "", "Settings…": "⌘i",

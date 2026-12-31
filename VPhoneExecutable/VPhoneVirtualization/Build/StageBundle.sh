@@ -175,6 +175,9 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 /bin/cp "$guest_products/homepodsetup/com.vphone.homepod-setup.plist" "$guest/com.vphone.homepod-setup.plist"
 /bin/cp "$guest_products/visionospreferences/vphone-visionos-preferences" "$guest/vphone-visionos-preferences"
 /bin/cp "$guest_products/visionospreferences/com.vphone.visionos-preferences.plist" "$guest/com.vphone.visionos-preferences.plist"
+for ramdisk_bin in ramdisk-init ramdisk-dropbear ramdisk-sftp-server ramdisk-sh ramdisk-box; do
+    /bin/cp "$guest_products/ramdisk/$ramdisk_bin" "$guest/$ramdisk_bin"
+done
 /bin/cp "$guest_products/gpu/libAppleParavirtCompilerPluginIOGPUFamily.dylib" \
     "$guest/libAppleParavirtCompilerPluginIOGPUFamily.dylib"
 # The HAL plugin is a bundle, signed whole by the Makefile; copied as a tree so
@@ -257,6 +260,9 @@ for component in MobileRecoveryCore MobileRestoreCore; do
     /bin/cp "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/$component/COPYING" \
         "$resources/Licenses/vendor/$component/COPYING"
 done
+/bin/mkdir -p "$resources/Licenses/vendor/dropbear"
+/bin/cp "$root/VPhoneGuestComponents/Vendor/dropbear/LICENSE" \
+    "$resources/Licenses/vendor/dropbear/COPYING"
 
 "${0:a:h}/SyncStrings.sh"
 /usr/bin/xcrun xcstringstool compile \

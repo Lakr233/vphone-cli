@@ -11,6 +11,19 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String?
     @Flag(name: .shortAndLong, help: "Boot into DFU mode (headless)") var dfu = false
+    @Flag(name: .customLong("ramdisk"), help: "Boot into an SSH ramdisk (mounts guest filesystems on demand without starting normal iOS)")
+    var ramdisk = false
+    @Option(
+        name: .customLong("ipsw"),
+        help: "With --ramdisk: cloudOS IPSW containing RestoreRamDisk when not already in ~/.vphone/ipsws",
+        transform: URL.init(fileURLWithPath:),
+    )
+    var ipsw: URL?
+    @Option(
+        name: .customLong("ssh-port"),
+        help: "With --ramdisk: host loopback TCP port forwarded to guest SSH port 22 (default: automatic)",
+    )
+    var sshPort: Int?
     @Flag(name: .customLong("headless"), help: "Boot without a VM window or menu bar") var headless = false
     @Option(help: "Expose the guest HTTP/WebSocket API on host:port (for example 127.0.0.1:8765)")
     var apiListen: String?
@@ -40,11 +53,25 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var inheritedLaunchLock = false
 
     func validate() throws {
-        if dfu, bluetoothSerial != nil {
-            throw ValidationError("--bluetooth-serial is unavailable with --dfu.")
+        if dfu, ramdisk {
+            throw ValidationError("`--dfu` and `--ramdisk` cannot be used together.")
         }
-        if dfu, bluetoothTCP != nil {
-            throw ValidationError("--bluetooth-tcp is unavailable with --dfu.")
+        if ipsw != nil, !ramdisk {
+            throw ValidationError("`--ipsw` is only valid with `--ramdisk`.")
+        }
+        if let sshPort {
+            guard ramdisk else {
+                throw ValidationError("`--ssh-port` is only valid with `--ramdisk`.")
+            }
+            guard (0 ... 65535).contains(sshPort) else {
+                throw ValidationError("`--ssh-port` must be between 0 and 65535.")
+            }
+        }
+        if dfu || ramdisk, bluetoothSerial != nil {
+            throw ValidationError("--bluetooth-serial is unavailable with \(dfu ? "--dfu" : "--ramdisk").")
+        }
+        if dfu || ramdisk, bluetoothTCP != nil {
+            throw ValidationError("--bluetooth-tcp is unavailable with \(dfu ? "--dfu" : "--ramdisk").")
         }
         if bluetoothSerial != nil, bluetoothTCP != nil {
             throw ValidationError("--bluetooth-serial and --bluetooth-tcp cannot be used together.")
@@ -52,8 +79,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let bluetoothTCP, VPhoneBluetoothTCPEndpoint.parse(bluetoothTCP) == nil {
             throw ValidationError("`--bluetooth-tcp` requires host:port with a nonzero port, for example 127.0.0.1:6402.")
         }
-        if dfu, apiListen != nil {
-            throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        if dfu || ramdisk, apiListen != nil {
+            throw ValidationError("`--api-listen` is unavailable with `\(dfu ? "--dfu" : "--ramdisk")`.")
         }
         let parsedFeatures: [VPhoneMachineFeature]
         do {
@@ -89,7 +116,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
         if bundle.manifest.hasRemoteDisk {
-            try VPhoneBootCommand(config: bundle.configURL, dfu: dfu).requireDiskSupport(of: bundle)
+            try VPhoneBootCommand(config: bundle.configURL, dfu: dfu, ramdisk: ramdisk).requireDiskSupport(of: bundle)
             // Before anything is written or a detached child is started.
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         }
@@ -106,14 +133,24 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             launchLock = nil
         }
         defer { launchLock?.release() }
+        let resources = projectRoot.map { VPhoneResources(base: URL(fileURLWithPath: $0)) } ?? .resolve()
+        if ramdisk {
+            // Prepare & stage <vmDir>/.ramdisk-fw/ synchronously before detaching
+            // so a missing IPSW fails immediately with a clean message.
+            try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
+            do {
+                _ = try VPhoneSSHRamdiskBuilder.prepare(for: bundle, resources: resources, explicitIPSW: ipsw)
+            } catch {
+                throw fail("\(error)")
+            }
+        }
         if detach { return try runDetached(bundle, lock: launchLock) }
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
-        if !dfu { VPhonePatchPresetStore.warnOnBluetoothMismatch(bundle) }
+        if !dfu && !ramdisk { VPhonePatchPresetStore.warnOnBluetoothMismatch(bundle) }
         defer {
             do { try VPhoneHostFilePermissions.makeAccessible(at: bundle.url) }
             catch { fputs("warning: could not set VM file permissions: \(error)\n", stderr) }
         }
-        let resources = projectRoot.map { VPhoneResources(base: URL(fileURLWithPath: $0)) } ?? .resolve()
         let layout = VPhoneLaunchLayout(resources: resources)
 
         // The guest runs in `vphone-hv`, not in this process: preflight checks
@@ -125,7 +162,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             throw ExitCode(1)
         }
-        if !dfu {
+        if !dfu && !ramdisk {
             // A system the restore installed customised (`minimal`) is sealed and
             // boots on a stock AMFI: a vphoned the host pushed would never run,
             // and the host would push it again on every probe. Without the
@@ -140,6 +177,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let boot = VPhoneBootCommand(
             config: bundle.configURL,
             dfu: dfu,
+            ramdisk: ramdisk,
+            sshPort: sshPort,
             headless: headless,
             apiListen: apiListen,
             bluetoothSerial: bluetoothSerial,
@@ -147,7 +186,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             kernelDebugPort: kernelDebugPort,
             enableFeature: enableFeature,
         )
-        if !dfu {
+        if !dfu && !ramdisk {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         }
         let args = boot.bootArguments
@@ -196,6 +235,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if lock != nil { arguments.append("--inherited-launch-lock") }
         arguments += libraryArguments
         if headless { arguments.append("--headless") }
+        if ramdisk { arguments.append("--ramdisk") }
+        if let ipsw { arguments += ["--ipsw", ipsw.path] }
+        if let sshPort { arguments += ["--ssh-port", String(sshPort)] }
         if let apiListen { arguments += ["--api-listen", apiListen] }
         if let bluetoothSerial { arguments += ["--bluetooth-serial", bluetoothSerial] }
         if let bluetoothTCP { arguments += ["--bluetooth-tcp", bluetoothTCP] }
@@ -233,10 +275,19 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
         var scanner = VPhoneConsolePanicScanner(url: log)
         var status: Int32?
+        let isRamdisk = ramdisk
         let outcome = VPhoneGuestWait.run(
             budget: .seconds(timeoutSeconds),
             pollInterval: 1,
-            pingWithin: { VPhoneControlSocket.pingAny(in: bundle.url, within: $0) },
+            pingWithin: { timeout in
+                if isRamdisk {
+                    guard let session = VPhoneSSHRamdiskSession.loadActive(in: bundle.url) else {
+                        return false
+                    }
+                    return VPhoneSSHRamdiskBannerProbe.probe(port: session.sshPort, timeoutSeconds: min(timeout ?? 2.0, 2.0))
+                }
+                return VPhoneControlSocket.pingAny(in: bundle.url, within: timeout)
+            },
             exited: {
                 if status == nil { status = VPhoneDetachedProcess.exitStatus(pid: pid) }
                 return status != nil
@@ -250,17 +301,26 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let stop = "stop it with `\(stopArguments.map(Self.shellWord).joined(separator: " "))`"
         switch outcome {
         case let .answered(seconds):
-            print("vphoned answered after \(seconds)s")
+            if isRamdisk {
+                print("SSH ramdisk ready after \(seconds)s")
+                if let session = VPhoneSSHRamdiskSession.loadActive(in: bundle.url) {
+                    print("ssh \(session.sshCommandLine)")
+                }
+            } else {
+                print("vphoned answered after \(seconds)s")
+            }
             if VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) != nil {
                 print("usbmuxd \(VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(in: bundle.url))")
             }
         case .exited:
             let how = status.map(VPhoneDetachedProcess.describe(status:)) ?? "unknown"
-            throw fail("`\(name)` stopped before vphoned answered (\(how))\nlog: \(log.path)\n\(Self.tail(of: log))")
+            let service = isRamdisk ? "SSH ramdisk became ready" : "vphoned answered"
+            throw fail("`\(name)` stopped before \(service) (\(how))\nlog: \(log.path)\n\(Self.tail(of: log))")
         case .panicked:
             throw fail("`\(name)` had a kernel panic; it is still running (pid \(pid))\nlog: \(log.path)\n\(stop)")
         case .timedOut, .cancelled:
-            throw fail("vphoned did not answer within \(timeoutSeconds)s; `\(name)` is still running (pid \(pid))\nlog: \(log.path)\n\(stop)")
+            let service = isRamdisk ? "SSH ramdisk" : "vphoned"
+            throw fail("\(service) did not answer within \(timeoutSeconds)s; `\(name)` is still running (pid \(pid))\nlog: \(log.path)\n\(stop)")
         }
     }
 

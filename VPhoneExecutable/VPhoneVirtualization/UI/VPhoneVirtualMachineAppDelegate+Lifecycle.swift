@@ -260,6 +260,13 @@ extension VPhoneVirtualMachineAppDelegate {
         hostAutomationServer?.stop()
         portForwarder?.stop()
         apiProxy?.stop()
+        ramdiskTerminalWindowController?.close()
+        ramdiskTerminalWindowController = nil
+        ramdiskSSHProxy?.stop()
+        ramdiskSSHProxy = nil
+        if command.ramdisk {
+            VPhoneSSHRamdiskSession.remove(in: command.config.deletingLastPathComponent())
+        }
         networkPolicyTask?.cancel()
         hasPendingNetworkPolicy = false
         control?.stop()
@@ -398,6 +405,9 @@ extension VPhoneVirtualMachineAppDelegate {
         batteryController?.stop()
         stopAllHostPeripherals()
         vm?.stopHostDevices()
+        if command.ramdisk {
+            VPhoneSSHRamdiskSession.remove(in: command.config.deletingLastPathComponent())
+        }
         // NSApplication would exit 0.
         if VPhoneHypervisorBackend.lostDiskWrites() {
             exit(VPhoneHypervisorBackend.lostDiskWritesExitCode)

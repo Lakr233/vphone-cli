@@ -209,6 +209,12 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     private let usbLabel = VPhoneLabel("", .secondary)
     private lazy var usbButton = VPhoneButton { [state, model] in
         let machine = state.machine.path
+        if model.machines.state(of: machine) == .running,
+           let session = model.machines.ramdiskSession(of: machine)
+        {
+            VPhoneLaunchpadSSHTerminalWindowController.shared.open(machine: machine, session: session)
+            return
+        }
         Task {
             if model.usb.state(of: machine) == .connected {
                 await model.usb.disconnect(machine)
@@ -219,7 +225,20 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     }.small()
 
     private func updateUSB() {
-        let state = model.usb.state(of: self.state.machine.path)
+        let path = self.state.machine.path
+        if library.state(of: path) == .running, let session = library.ramdiskSession(of: path) {
+            usbRow.title = String(localized: "SSH Ramdisk")
+            usbRow.isEnabled = true
+            usbLabel.toolTip = session.sshCommandLine
+            usbStatus.isHidden = false
+            usbStatus.status = .passed
+            usbLabel.text = ":\(session.sshPort)"
+            usbButton.isHidden = false
+            usbButton.title = String(localized: "Open Terminal")
+            return
+        }
+        usbRow.title = String(localized: "USB Connection")
+        let state = model.usb.state(of: path)
         // A machine that is not running keeps the row, dimmed.
         if case let .unavailable(obstacle) = state {
             usbRow.isEnabled = false

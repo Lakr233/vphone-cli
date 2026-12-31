@@ -114,6 +114,20 @@ iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다.
 
 `vm stop`은 머신 자신의 프로세스인 `vphone-hv`만 종료합니다. 크기를 측정하는 Launchpad, Spotlight, 백업 도구처럼 디스크를 열고 있는 다른 프로그램은 이름만 표시하고 그대로 둡니다. 그런 다음 `vm stop`은 머신의 파일, 제어 소켓, 시작 잠금이 해제될 때까지 약 3초 기다립니다. `stopped`를 출력하고 0으로 종료하거나, 아직 해제되지 않은 것을 표준 오류에 표시하고 1로 종료합니다.
 
+## SSH Ramdisk
+
+중지된 머신을 영구 가상 디스크와 SEP가 연결된 독립 SSH Ramdisk(`rd=md0`)로 부팅하면 iOS가 실행되지 않은 상태에서 System(`/mnt1`), Data(`/mnt2`), Preboot(`/mnt6`), xART(`/mnt7`)를 확인하거나 수정할 수 있습니다.
+
+```sh
+vphone-cli vm launch myphone --ramdisk [--ipsw /path/to/Restore.ipsw] [--ssh-port <port>] [--headless] [--detach]
+```
+
+- Ramdisk 이미지는 `~/.vphone/ipsws`에 있는 일치하는 로컬 IPSW(또는 `--ipsw`로 지정한 경로)에서 필요 시 추출되어 `~/.vphone/ramdisks/`에 캐시됩니다.
+- `--headless`를 지정하지 않으면 `vphone-hv`가 Ramdisk에 연결된 내장 터미널 창을 엽니다. `--detach`를 지정하면 SSH 배너를 기다린 뒤 접속 명령을 출력합니다.
+- Launchpad에서도 **SSH Ramdisk로 시작**(`⇧⌘↩`)으로 동일한 흐름을 실행할 수 있으며, 로컬 IPSW가 없으면 파일 선택 창이 열리고 준비가 완료되면 내장 SSH 터미널이 열립니다.
+- 인증에는 자동 생성된 Ed25519 키 `~/.vphone/ssh/id_ed25519`(및 `~/.ssh/id_*.pub`)가 사용되며, 대체 비밀번호로 `alpine`을 사용할 수 있습니다.
+- Ramdisk 셸에서 `mount_filesystems`를 실행해 `/mnt1`, `/mnt2`, `/mnt6`, `/mnt7`을 마운트하고 `snaputil -l /mnt1`로 APFS 스냅샷을 확인할 수 있으며, VM을 중지하기 전에 `unmount_filesystems`를 실행하세요. 포워딩된 루프백 SSH 포트를 통해 `scp`와 `sftp`를 모두 사용할 수 있습니다.
+
 ## 제어 소켓
 
 실행 중인 각 가상 머신은 자신의 폴더에 제어 소켓 `vphone.sock`(`~/.vphone/machines/<name>/vphone.sock`)을 둡니다. JSON 한 줄을 보내면 JSON 한 줄이 돌아옵니다. 연결은 동시에 처리되며, 창이 없는 가상 머신에도 소켓이 있습니다. 이 경우 `tap`과 `swipe`는 vphoned의 터치 주입으로 처리되고 화면 이미지는 게스트에서 가져옵니다.

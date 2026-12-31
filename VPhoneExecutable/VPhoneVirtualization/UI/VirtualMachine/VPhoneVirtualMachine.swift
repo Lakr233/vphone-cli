@@ -152,6 +152,7 @@ class VPhoneVirtualMachine: NSObject {
         var screenRefreshRate: Int = 60
         var kernelDebugPort: Int?
         var isDFU = false
+        var isRamdisk = false
         var headless = false
         var snapshotLoadDir: String? = nil
         var enabledFeatures: [VPhoneMachineFeature] = []
@@ -312,10 +313,10 @@ class VPhoneVirtualMachine: NSObject {
         var bounceLinkAfterSnapshotLoad = false
         let snapshotLoadDir = options.snapshotLoadDir.flatMap { $0.isEmpty ? nil : $0 }
         let savedSnapshotLease = snapshotLoadDir.flatMap(Self.readSnapshotLease(fromSnapshotDirectory:))
-        if options.isDFU {
+        if options.isDFU || options.isRamdisk {
             networkPlan = nil
             userspaceNetwork = nil
-            print("[vphone] Network: disabled (DFU mode)")
+            print("[vphone] Network: disabled (\(options.isDFU ? "DFU" : "SSH ramdisk") mode)")
         } else {
             let plan = try VPhoneNetworking.plan(
                 manifest.networkConfig,
@@ -358,7 +359,7 @@ class VPhoneVirtualMachine: NSObject {
         }
         needsSnapshotNetworkLinkBounce = bounceLinkAfterSnapshotLoad
 
-        let balloonActive = Self.isBalloonActive(options: options, bundleURL: bundleURL)
+        let balloonActive = options.isRamdisk ? false : Self.isBalloonActive(options: options, bundleURL: bundleURL)
         let balloonFloorBytes: UInt64 = balloonActive ? (options.minimumMemorySize ?? 0) : 0
         if balloonActive {
             if balloonFloorBytes > 0 {

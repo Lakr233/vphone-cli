@@ -250,6 +250,20 @@ VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
 ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(PRODUCTTYPE) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(MEMORY_WARNING) $(CELLULAR) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(HOMEVIEW) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
+RAMDISK_BUILD := $(OUT)/ramdisk-build
+RAMDISK_STAGE := $(STAGE)/ramdisk
+RAMDISK_ARTIFACTS := $(RAMDISK_STAGE)/ramdisk-init $(RAMDISK_STAGE)/ramdisk-dropbear $(RAMDISK_STAGE)/ramdisk-sftp-server $(RAMDISK_STAGE)/ramdisk-sh $(RAMDISK_STAGE)/ramdisk-box
+ARTIFACTS += $(RAMDISK_ARTIFACTS)
+RAMDISK_INPUTS := $(sort $(shell find Ramdisk Vendor/dropbear -type f))
+
+$(RAMDISK_STAGE)/.built: $(RAMDISK_INPUTS)
+	@mkdir -p $(RAMDISK_BUILD) $(RAMDISK_STAGE)
+	$(MAKE) -C Ramdisk BUILD_DIR="$(abspath $(RAMDISK_BUILD))" STAGE_DIR="$(abspath $(RAMDISK_STAGE))" all
+	@touch $@
+
+$(RAMDISK_ARTIFACTS): $(RAMDISK_STAGE)/.built
+	@:
+
 ifneq ($(wildcard libvmapplekrw/Makefile),)
 VMAPPLEKRW_BUILD := $(OUT)/libvmapplekrw-build
 VMAPPLEKRW_STAGE := $(STAGE)/libvmapplekrw
@@ -304,7 +318,7 @@ gpu: $(GPU_PLUGIN)
 
 package: all
 	@rm -f $(ARCHIVE)
-	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) ios16desktop ios16migration ios17desktop camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge bthci producttype foldguard attitude memorywarning cellular videodecode homepoddisplay cryptexstaging homepodpersona homepodmisfix homepodsetup tvsetupfocus homeview gpu virtiosound folddisplay visionosipc visionospreferences
+	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) ios16desktop ios16migration ios17desktop camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge bthci producttype foldguard attitude memorywarning cellular videodecode homepoddisplay cryptexstaging homepodpersona homepodmisfix homepodsetup tvsetupfocus homeview gpu virtiosound folddisplay visionosipc visionospreferences ramdisk
 	@echo "Packaged $(ARCHIVE)"
 
 test-loader-links:
@@ -1154,6 +1168,16 @@ $(IOS16DESKTOP): IOS16Desktop/libvphoneios16desktop.m ../VPhoneDaemon/Native/Inc
 	@mkdir -p $(STAGE)/ios16desktop
 	$(CLANG) $(COMMON_FLAGS) -I../VPhoneDaemon/Native/Include -dynamiclib -install_name /usr/lib/libvphoneios16desktop.dylib -o $@ $< -framework Foundation -lobjc -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
+
+RAMDISK_INPUTS := $(sort $(shell find Ramdisk Vendor/dropbear -type f))
+
+$(RAMDISK_STAGE)/.built: $(RAMDISK_INPUTS)
+	@mkdir -p $(RAMDISK_BUILD) $(RAMDISK_STAGE)
+	$(MAKE) -C Ramdisk BUILD_DIR="$(abspath $(RAMDISK_BUILD))" STAGE_DIR="$(abspath $(RAMDISK_STAGE))" all
+	@touch $@
+
+$(RAMDISK_ARTIFACTS): $(RAMDISK_STAGE)/.built
+	@:
 
 ifneq ($(wildcard libvmapplekrw/Makefile),)
 VMAPPLEKRW_INPUTS := $(sort $(shell find libvmapplekrw -type f))

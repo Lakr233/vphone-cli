@@ -46,7 +46,7 @@ To install a local build, move a machine to it, or compare two builds, see [Core
 | Command | Does |
 | --- | --- |
 | `vm list` | Machines in every library with run state, Core Bundle and log path |
-| `vm start <name> [--headless] [--wait]` | Launch with the machine's bundle. `--wait` waits for vphoned |
+| `vm start <name> [--headless] [--ramdisk [--ipsw <path>] [--ssh-port <port>]] [--wait]` | Launch with the machine's bundle. `--ramdisk` boots into SSH Ramdisk and returns the loopback SSH session in `ramdisk`; `--wait` waits for vphoned (or the SSH banner in ramdisk mode) |
 | `vm stop <name>` | Ask the guest to shut down (vphoned `system.shutdown`) and wait up to 30 s. When the guest cannot be asked or does not stop, end the virtual machine |
 | `vm wait <name>` | Wait for vphoned |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | Read a console log |

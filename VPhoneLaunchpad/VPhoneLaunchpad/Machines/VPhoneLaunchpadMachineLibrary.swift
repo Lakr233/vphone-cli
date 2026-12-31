@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -26,6 +27,8 @@ final class VPhoneLaunchpadMachineLibrary {
     /// "No Machines" before it knows.
     private(set) var hasListed = false
     private(set) var startedAt: [Path: Date] = [:]
+    /// Active SSH Ramdisk sessions discovered on running machines.
+    private(set) var ramdiskSessions: [Path: VPhoneSSHRamdiskSession] = [:]
     /// Machines whose console printed a panic since Launchpad last started
     /// them. The console text itself stays in the log file.
     private(set) var panicked: Set<Path> = []
@@ -151,6 +154,13 @@ final class VPhoneLaunchpadMachineLibrary {
 
     func launchedProcess(_ machine: Path) -> VPhoneLaunchpadChildProcess? {
         launched[machine]
+    }
+
+    func ramdiskSession(of machine: Path) -> VPhoneSSHRamdiskSession? {
+        if let live = VPhoneSSHRamdiskSession.loadActive(in: machine.url) {
+            return live
+        }
+        return ramdiskSessions[machine]
     }
 
     func isPhysRWEnabled(_ machine: Path) -> Bool {
@@ -298,14 +308,19 @@ final class VPhoneLaunchpadMachineLibrary {
         }.value
         diskHolders = inspected.0
         var updatedActive: [Path: Bool] = [:]
+        var liveRamdisks: [Path: VPhoneSSHRamdiskSession] = [:]
         for path in paths where state(of: path) == .running {
             if launched[path]?.isRunning == true, let known = activePhysRW[path] {
                 updatedActive[path] = known
             } else if let external = inspected.1[path] {
                 updatedActive[path] = external
             }
+            if let session = VPhoneSSHRamdiskSession.loadActive(in: path.url) {
+                liveRamdisks[path] = session
+            }
         }
         activePhysRW = updatedActive
+        ramdiskSessions = liveRamdisks
         // A stopped machine's guest boots afresh when it starts again.
         pendingGuestRestarts = pendingGuestRestarts.filter { state(of: $0.key) != .stopped }
         noteLateFirstBoots()
@@ -632,6 +647,162 @@ final class VPhoneLaunchpadMachineLibrary {
             }
         } catch {
             actionError = VPhoneLaunchpadError(String(localized: "Unable to Start \(machine.name)"), detail: error.localizedDescription)
+        }
+    }
+
+    /// Starts a machine in SSH Ramdisk mode (`vphone-cli vm launch --ramdisk`).
+    /// Prompts for a cloudOS IPSW if the matching build is not cached locally.
+    func startInSSHRamdisk(
+        _ machine: Path,
+        ipsw: URL? = nil,
+        sshPort: Int? = nil,
+        openTerminalOnStart: Bool = true,
+    ) async {
+        guard let version = bundleVersion(for: machine) else {
+            actionError = VPhoneLaunchpadError(String(localized: "No Core Bundle version is installed. Install one in Core Bundle."))
+            return
+        }
+        let isChecking = !bundles.isChecked(version)
+        if isChecking {
+            activities[machine] = String(localized: "Checking Core Bundle…")
+        }
+        do {
+            try await bundles.prepare(version)
+            if isChecking {
+                activities[machine] = nil
+            }
+        } catch {
+            if isChecking {
+                activities[machine] = nil
+            }
+            actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Start \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            )
+            return
+        }
+        guard let commandLine = bundles.commandLine(version: version) else {
+            return
+        }
+        guard await bundles.probeRamdiskSupport(version) else {
+            actionError = VPhoneLaunchpadError(
+                String(localized: "SSH Ramdisk Needs a Newer Core Bundle"),
+                detail: String(localized: "The Core Bundle bound to \(machine.name) does not support SSH Ramdisk mode. Change Core Bundle to a newer version and try again."),
+            )
+            return
+        }
+
+        var arguments = ["vm", "launch", machine.name] + machine.libraryArguments + ["--ramdisk", "--headless"]
+        if let ipsw {
+            arguments += ["--ipsw", ipsw.path]
+        }
+        if let sshPort {
+            arguments += ["--ssh-port", String(sshPort)]
+        }
+        var usesPhysRW = false
+        if physRWEnabled.contains(machine), await bundles.probeLaunchFeatureSupport(version) {
+            usesPhysRW = true
+            arguments += ["--enable-feature", "phyrw"]
+        }
+
+        panicked.remove(machine)
+        activities[machine] = String(localized: "Preparing SSH Ramdisk…")
+        nonisolated final class OutputCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            nonisolated init() {}
+            nonisolated func append(_ line: String) {
+                lock.lock()
+                if lines.count < 64 { lines.append(line) }
+                lock.unlock()
+            }
+            nonisolated func allLines() -> [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return lines
+            }
+        }
+        let collector = OutputCollector()
+        do {
+            let child = try commandLine.start(arguments, logFile: Self.consoleLog(machine)) { [weak self] line in
+                collector.append(line)
+                if VPhoneLaunchpadCreationPipeline.isPanic(line) {
+                    Task { @MainActor in self?.panicked.insert(machine) }
+                }
+            }
+            launched[machine] = child
+            startedAt[machine] = Date()
+            activePhysRW[machine] = usesPhysRW
+            physRWEnabled.remove(machine)
+            activities[machine] = nil
+
+            Task {
+                let status = await child.wait()
+                let lines = collector.allLines()
+                let missingTag = lines.first { $0.contains("[missing-ramdisk-ipsw:") }
+                if launched[machine] === child {
+                    launched[machine] = nil
+                    startedAt[machine] = nil
+                    activePhysRW[machine] = nil
+                    ramdiskSessions.removeValue(forKey: machine)
+                    VPhoneLaunchpadSSHTerminalWindowController.shared.close(machine: machine)
+                    appendConsoleLog(machine, "vm launch --ramdisk exited with status \(status)")
+                }
+                if status != 0 {
+                    if let missingTag, ipsw == nil, openTerminalOnStart {
+                        let build = Self.extractMissingBuild(from: missingTag)
+                        chooseRamdiskIPSW(for: machine, build: build)
+                    } else if let lastError = lines.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                        actionError = VPhoneLaunchpadError(
+                            String(localized: "Unable to Start \(machine.name)"),
+                            detail: lastError,
+                        )
+                    }
+                }
+                await refresh()
+            }
+
+            if openTerminalOnStart {
+                Task { @MainActor in
+                    for _ in 0 ..< 120 {
+                        guard launched[machine] === child, child.isRunning else { return }
+                        if let session = VPhoneSSHRamdiskSession.loadActive(in: machine.url) {
+                            ramdiskSessions[machine] = session
+                            VPhoneLaunchpadSSHTerminalWindowController.shared.open(machine: machine, session: session)
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+            }
+        } catch {
+            activities[machine] = nil
+            actionError = VPhoneLaunchpadError(String(localized: "Unable to Start \(machine.name)"), detail: error.localizedDescription)
+        }
+    }
+
+    private static func extractMissingBuild(from line: String) -> String? {
+        guard let start = line.range(of: "[missing-ramdisk-ipsw:")?.upperBound,
+              let end = line[start...].firstIndex(of: "]")
+        else { return nil }
+        let build = line[start ..< end].trimmingCharacters(in: .whitespaces)
+        return build.isEmpty ? nil : build
+    }
+
+    private func chooseRamdiskIPSW(for machine: Path, build: String?) {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Choose IPSW for SSH Ramdisk")
+        if let build {
+            panel.message = String(localized: "Select the cloudOS IPSW for build \(build) to extract RestoreRamDisk.")
+        } else {
+            panel.message = String(localized: "Select a cloudOS IPSW to extract RestoreRamDisk.")
+        }
+        panel.prompt = String(localized: "Start")
+        panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.present { url in
+            Task { await self.startInSSHRamdisk(machine, ipsw: url) }
         }
     }
 
@@ -1731,6 +1902,10 @@ final class VPhoneLaunchpadMachineLibrary {
 
         func applyPreview(activePhysRW: [Path: Bool]) {
             self.activePhysRW = activePhysRW
+        }
+
+        func applyPreview(ramdiskSessions: [Path: VPhoneSSHRamdiskSession]) {
+            self.ramdiskSessions = ramdiskSessions
         }
 
         /// The mock list without one machine, as a refresh leaves it after

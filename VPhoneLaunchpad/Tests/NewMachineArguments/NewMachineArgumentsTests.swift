@@ -279,6 +279,7 @@ final class NewMachineArgumentsRun {
         try files.removeItem(at: helpFailMarker)
         expect(await model.bundles.probeLaunchFeatureSupport(supported) == true, "retry after --help failure did not succeed")
         expect(model.bundles.supportsLaunchFeature(supported) == true, "successful probe did not cache true")
+        expect(model.bundles.supportsRamdisk(supported) == true, "successful probe did not cache ramdisk support")
 
         await library.start(machine)
         try await Task.sleep(for: .milliseconds(200))
@@ -304,6 +305,7 @@ final class NewMachineArgumentsRun {
         try await Task.sleep(for: .milliseconds(200))
         expect(try callLines().last == "\(unsupported) vm launch phyrw-vm --library-root \(folder.path)", "unsupported bundle received --enable-feature phyrw: \(try callLines().last ?? "")")
         expect(model.bundles.supportsLaunchFeature(unsupported) == false, "unsupported bundle probe cached true")
+        expect(model.bundles.supportsRamdisk(unsupported) == false, "unsupported bundle probe cached ramdisk true")
         expect(!files.fileExists(atPath: machine.url.appendingPathComponent("config.plist").path), "phyrw wrote config.plist")
 
         // External process argv parsing (KERN_PROCARGS2 format and flag variants).

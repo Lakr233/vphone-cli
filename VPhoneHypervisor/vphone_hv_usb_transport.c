@@ -503,6 +503,10 @@ void vphone_usb_mmio_write(vphone_usb_t *usb, uint64_t off, uint32_t size, uint6
             vphone_usb_int_disconnect_locked(usb);
         } else {
             usb->disabled = 0U;
+            if (usb->simple_enable != 0U && usb->simple_status != 0U) {
+                usb->transport = USB_TRANSPORT_SIMPLE;
+                usb->guest_present = true;
+            }
         }
         pthread_mutex_unlock(&usb->lock);
         break;
@@ -527,17 +531,25 @@ uint32_t vphone_usb_pci_cfg_read(vphone_usb_t *usb, uint32_t off, uint32_t size)
 
 void vphone_usb_pci_cfg_write(vphone_usb_t *usb, uint32_t off, uint32_t size, uint32_t val) {
     if (!usb || off != 0U || size == 0U) return;
+    bool drain = false;
     pthread_mutex_lock(&usb->lock);
     if ((val & 0xffU) != 0U) {
         usb->disabled = 1U;
         vphone_usb_int_disconnect_locked(usb);
     } else {
         usb->disabled = 0U;
+        if (usb->transport == USB_TRANSPORT_PCI && usb->has_vq_ops) {
+            usb->guest_present = true;
+            drain = true;
+        }
         if (usb->guest_present) {
             pthread_cond_broadcast(&usb->mux_rx_cv);
         }
     }
     pthread_mutex_unlock(&usb->lock);
+    if (drain) {
+        vphone_usb_int_drain_vq0(usb);
+    }
 }
 
 void vphone_usb_pci_status_change(vphone_usb_t *usb, uint8_t status) {

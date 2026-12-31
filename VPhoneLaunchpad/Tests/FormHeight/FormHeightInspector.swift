@@ -1,4 +1,5 @@
 import AppKit
+import VPhoneCoreKit
 import VPhoneInterfaceKit
 
 extension FormHeightRun {
@@ -70,6 +71,16 @@ extension FormHeightRun {
                         in: stage,
                     )
                     library.applyPreview(activePhysRW: [research.path: false])
+                    library.applyPreview(ramdiskSessions: [
+                        research.path: VPhoneSSHRamdiskSession(
+                            pid: 4101,
+                            sshPort: 2222,
+                            sshIdentityPath: "~/.vphone/ssh/id_ed25519",
+                            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                        ),
+                    ])
+                    await stage.check("running-ramdisk", dark: true)
+                    library.applyPreview(ramdiskSessions: [:])
                 }
                 for (name, state) in [
                     ("connecting", VPhoneLaunchpadUSBConnections.State.connecting), ("connected", .connected),

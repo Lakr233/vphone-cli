@@ -38,6 +38,9 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     /// The URL of the machine's remote disk, or nil for a disk image.
     /// `diskSizeBytes` is 0 with one.
     public let remoteDisk: String?
+    /// Active SSH Ramdisk session when this VM is currently running in
+    /// `--ramdisk` mode, or `nil` otherwise.
+    public let ramdiskSession: VPhoneSSHRamdiskSession?
 
     public init(bundle: VPhoneBundle) {
         name = bundle.name
@@ -75,5 +78,6 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         usesHardwareBluetooth = bundle.manifest.usesHardwareBluetooth
         capturesBluetooth = bundle.manifest.capturesBluetooth
         remoteDisk = bundle.manifest.hasRemoteDisk ? bundle.manifest.diskImage : nil
+        ramdiskSession = VPhoneSSHRamdiskSession.loadActive(in: bundle.url)
     }
 }

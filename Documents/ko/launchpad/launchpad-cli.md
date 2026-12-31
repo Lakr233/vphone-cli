@@ -46,7 +46,7 @@ Launchpad가 실행 중이 아니면 CLI가 Launchpad를 숨겨진 상태로, �
 | 명령 | 동작 |
 | --- | --- |
 | `vm list` | 모든 보관함의 머신과 실행 상태, Core Bundle, 로그 경로 |
-| `vm start <name> [--headless] [--wait]` | 머신의 번들로 시작. `--wait`는 vphoned를 기다립니다 |
+| `vm start <name> [--headless] [--ramdisk [--ipsw <path>] [--ssh-port <port>]] [--wait]` | 머신의 번들로 시작합니다. `--ramdisk`는 SSH Ramdisk로 부팅하고 `ramdisk` 필드에 루프백 SSH 세션을 반환하며, `--wait`는 vphoned(Ramdisk 모드에서는 SSH 배너)를 기다립니다 |
 | `vm stop <name>` | 게스트에 종료를 요청하고(vphoned `system.shutdown`) 최대 30초 기다립니다. 게스트에 요청할 수 없거나 멈추지 않으면 가상 머신을 종료합니다 |
 | `vm wait <name>` | vphoned를 기다립니다 |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 콘솔 로그 읽기 |

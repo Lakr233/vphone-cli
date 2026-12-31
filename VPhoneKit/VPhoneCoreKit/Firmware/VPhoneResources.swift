@@ -170,6 +170,11 @@ public struct VPhoneResources: Sendable {
         userDataRoot().appendingPathComponent("gpu-drivers", isDirectory: true)
     }
 
+    /// Prepared SSH ramdisk images cached per `(cloudOSBuild, payloadDigest)`.
+    public static func ramdiskCacheDirectory() -> URL {
+        userDataRoot().appendingPathComponent("ramdisks", isDirectory: true)
+    }
+
     // MARK: - No interpreter
 
     // There is deliberately nothing here any more.

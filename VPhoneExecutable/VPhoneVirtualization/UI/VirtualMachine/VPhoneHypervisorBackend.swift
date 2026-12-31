@@ -151,14 +151,16 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         let bundleURL = options.configURL.deletingLastPathComponent()
         let bundle = VPhoneBundle(url: bundleURL, manifest: manifest)
-        let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundle)
+        let fwDir = options.isRamdisk
+            ? VPhoneHypervisorBootPlanner.ramdiskFirmwareDirectory(in: bundleURL)
+            : VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundle)
         if options.disk.isRemote {
             // A snapshot restore below empties hv-fw, which here is not ours.
-            guard !options.isDFU, options.snapshotLoadDir == nil else {
-                throw BackendError.createFailed("DFU boots and warm snapshots need a local disk image")
+            guard !options.isDFU, !options.isRamdisk, options.snapshotLoadDir == nil else {
+                throw BackendError.createFailed("DFU boots, SSH ramdisk boots, and warm snapshots need a local disk image")
             }
         }
-        if !options.isDFU && options.snapshotLoadDir == nil {
+        if !options.isDFU && !options.isRamdisk && options.snapshotLoadDir == nil {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         } else if options.snapshotLoadDir != nil {
             try? FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
@@ -223,7 +225,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.vsock_control_sock = own(controlSockPath)
         cfg.vsock_camera_sock = own(cameraSockPath)
         cfg.mac_address = own(macAddress)
-        cfg.boot_args = own(VPhoneHypervisorBootPlanner.bootArguments(for: bundle, isDFU: options.isDFU))
+        cfg.boot_args = own(VPhoneHypervisorBootPlanner.bootArguments(for: bundle, isDFU: options.isDFU, isRamdisk: options.isRamdisk))
         cfg.ecid = ecid
         cfg.cpu_count = UInt32(max(1, min(options.cpuCount, 8)))
         cfg.memory_bytes = options.memorySize
@@ -233,7 +235,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
         cfg.screen_refresh_hz = UInt32(max(1, options.screenRefreshRate))
-        cfg.shader_cache_path = options.isDFU ? nil : own(shaderCachePath)
+        cfg.shader_cache_path = (options.isDFU || options.isRamdisk) ? nil : own(shaderCachePath)
         let snapLoadCStr = options.snapshotLoadDir.flatMap { strdup($0) }
         defer { if let p = snapLoadCStr { free(p) } }
         cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }

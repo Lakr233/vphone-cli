@@ -26,6 +26,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     var bluetoothIdentity: VPhoneBluetoothIdentity?
     var apiProxy: VPhoneAPIProxy?
     var portForwarder: VPhonePortForwarder?
+    var ramdiskSSHProxy: VPhoneRamdiskSSHProxy?
+    var ramdiskTerminalWindowController: VPhoneRamdiskTerminalWindowController?
     /// Hands the latest network policy to the guest; a newer switch cancels it.
     var networkPolicyTask: Task<Void, Never>?
     /// Deferred guest network policy push queued while the VM was paused.
@@ -124,7 +126,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
         let vm = try VPhoneVirtualMachine(options: options)
         self.vm = vm
-        if !command.dfu {
+        if !command.dfu && !command.ramdisk {
             nonisolated(unsafe) weak var delegate = self
             vm.setHypervisorRebootHandler {
                 Task { @MainActor in
@@ -132,11 +134,42 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        let bluetooth = try await selectBluetoothController(
+        let bluetooth = command.ramdisk ? nil : try await selectBluetoothController(
             for: vm, machineDirectory: options.configURL.deletingLastPathComponent(),
         )
 
         try await vm.start(forceDFU: command.dfu)
+
+        if command.ramdisk {
+            let vmDir = options.configURL.deletingLastPathComponent()
+            let (privKey, _) = try VPhoneSSHRamdiskKeys.ensureHostKeypair()
+            let proxy = VPhoneRamdiskSSHProxy(
+                usbmuxdSocketPath: vm.hypervisorBackend.usbmuxdSocketPath,
+                guestPort: 22,
+            )
+            let requestedPort = UInt16(command.sshPort ?? 0)
+            let boundPort = try proxy.start(requestedPort: requestedPort)
+            ramdiskSSHProxy = proxy
+
+            let session = VPhoneSSHRamdiskSession(
+                pid: getpid(),
+                sshPort: boundPort,
+                sshIdentityPath: privKey.path,
+            )
+            try session.write(in: vmDir)
+            print("[ramdisk] SSH proxy listening on 127.0.0.1:\(boundPort)")
+            print("[ramdisk] Connect: \(session.sshCommandLine)")
+
+            if !command.noGraphics {
+                let termWC = VPhoneRamdiskTerminalWindowController(
+                    vmName: VPhoneDockName.name(forConfig: options.configURL),
+                    session: session,
+                )
+                termWC.showWindow()
+                ramdiskTerminalWindowController = termWC
+            }
+            return
+        }
 
         let control = VPhoneGuestControl()
         control.isHomePodGuest = options.isHomePodGuest

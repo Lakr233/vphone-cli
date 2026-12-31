@@ -328,6 +328,13 @@ struct VPhoneLaunchpadControlCommands {
             report["ios"] = "\(info.ios.version) (\(info.ios.build))"
             report["cloudOS"] = "\(info.cloudOS.version) (\(info.cloudOS.build))"
         }
+        if let session = library.ramdiskSession(of: path) {
+            report["ramdisk"] = [
+                "sshPort": Int(session.sshPort),
+                "sshIdentityPath": session.sshIdentityPath,
+                "sshCommand": session.sshCommandLine,
+            ]
+        }
         return report
     }
 
@@ -386,14 +393,42 @@ struct VPhoneLaunchpadControlCommands {
             emit("note: the disk of \(machine.name) is open in \(VPhoneLaunchpadDiskHolder.describe(others)), which does not run it")
         }
         library.actionError = nil
-        // Checks the machine's own bundle first, once per Launchpad session.
-        await library.start(machine, headless: request.flag("headless"))
+        let isRamdisk = request.flag("ramdisk")
+        if isRamdisk {
+            let ipsw = request.option("ipsw").map { URL(fileURLWithPath: $0) }
+            let sshPort = request.option("ssh-port").flatMap(Int.init)
+            await library.startInSSHRamdisk(machine, ipsw: ipsw, sshPort: sshPort, openTerminalOnStart: false)
+        } else {
+            // Checks the machine's own bundle first, once per Launchpad session.
+            await library.start(machine, headless: request.flag("headless"))
+        }
         guard library.launchedProcess(machine) != nil else {
             throw takeLibraryError() ?? VPhoneLaunchpadError("\(machine.name) could not be started.")
         }
         emit("launched \(machine.name); console log: \(VPhoneLaunchpadMachineLibrary.consoleLog(machine).path)")
         if request.flag("wait") {
-            try await waitReady(machine, timeout: timeout(request), emit: emit)
+            if isRamdisk {
+                let deadline = Date().addingTimeInterval(TimeInterval(try timeout(request)))
+                var ready = false
+                while Date() < deadline {
+                    if let session = VPhoneSSHRamdiskSession.loadActive(in: machine.url),
+                       VPhoneSSHRamdiskBannerProbe.probe(port: session.sshPort, timeoutSeconds: 1.0)
+                    {
+                        emit("SSH ramdisk ready: \(session.sshCommandLine)")
+                        ready = true
+                        break
+                    }
+                    if library.launchedProcess(machine)?.isRunning != true {
+                        throw takeLibraryError() ?? VPhoneLaunchpadError("\(machine.name) exited before SSH ramdisk became ready.")
+                    }
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                if !ready {
+                    throw VPhoneLaunchpadError("\(machine.name) SSH ramdisk did not answer in time.")
+                }
+            } else {
+                try await waitReady(machine, timeout: timeout(request), emit: emit)
+            }
         }
         return report(machine)
     }

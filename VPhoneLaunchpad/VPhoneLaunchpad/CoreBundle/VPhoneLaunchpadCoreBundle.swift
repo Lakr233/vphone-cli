@@ -309,8 +309,9 @@ final class VPhoneLaunchpadCoreBundle {
     private var checkedThisSession: Set<String> = []
     private var checks: [String: Task<Void, Never>] = [:]
     /// Cached per-version probe of whether `vphone-cli vm launch --help`
-    /// advertises `--enable-feature`. Only zero-exit probes are cached.
+    /// advertises `--enable-feature` and `--ramdisk`. Only zero-exit probes are cached.
     private(set) var launchFeatureSupport: [String: Bool] = [:]
+    private(set) var ramdiskSupport: [String: Bool] = [:]
     private var launchFeatureProbes: [String: Task<Bool, Never>] = [:]
     /// Versions whose automatic background probe exited non-zero or failed to
     /// spawn, preventing repeated retries from UI observers until `verify` runs.
@@ -322,10 +323,28 @@ final class VPhoneLaunchpadCoreBundle {
         launchFeatureSupport[version]
     }
 
+    /// Whether `version`'s `vphone-cli vm launch` supports `--ramdisk`,
+    /// or nil until a zero-exit probe succeeds.
+    func supportsRamdisk(_ version: String) -> Bool? {
+        ramdiskSupport[version]
+    }
+
     /// Probes `vphone-cli vm launch --help` for `version` to check whether it
-    /// advertises `--enable-feature`. Only a zero-exit probe is cached; a
-    /// spawn error or non-zero exit (for example, before execution policy is
-    /// registered) returns `false` without caching so a later retry after
+    /// advertises `--ramdisk`. Shares the same zero-exit cached `--help` probe
+    /// as `probeLaunchFeatureSupport`.
+    @discardableResult
+    func probeRamdiskSupport(_ version: String) async -> Bool {
+        if let cached = ramdiskSupport[version] {
+            return cached
+        }
+        _ = await probeLaunchFeatureSupport(version)
+        return ramdiskSupport[version] ?? false
+    }
+
+    /// Probes `vphone-cli vm launch --help` for `version` to check whether it
+    /// advertises `--enable-feature` (and `--ramdisk`). Only a zero-exit probe is
+    /// cached; a spawn error or non-zero exit (for example, before execution policy
+    /// is registered) returns `false` without caching so a later retry after
     /// `verify` can succeed.
     @discardableResult
     func probeLaunchFeatureSupport(_ version: String) async -> Bool {
@@ -345,8 +364,10 @@ final class VPhoneLaunchpadCoreBundle {
                 return false
             }
             let supported = result.lines.contains(where: { $0.contains("--enable-feature") })
+            let supportsRamdisk = result.lines.contains(where: { $0.contains("--ramdisk") })
             launchFeatureProbeFailed.remove(version)
             launchFeatureSupport[version] = supported
+            ramdiskSupport[version] = supportsRamdisk
             return supported
         }
         launchFeatureProbes[version] = task
@@ -616,6 +637,7 @@ final class VPhoneLaunchpadCoreBundle {
             defer { try? handle.close() }
             try await helper.installBundle(version: version, archive: handle, sha256: sha256)
             launchFeatureSupport[version] = nil
+            ramdiskSupport[version] = nil
             launchFeatureProbeFailed.remove(version)
             loadInstalled()
         }
@@ -778,6 +800,7 @@ final class VPhoneLaunchpadCoreBundle {
         if !installed.contains(where: { $0.version == version }) {
             setAccepted(version, false)
             launchFeatureSupport[version] = nil
+            ramdiskSupport[version] = nil
             launchFeatureProbeFailed.remove(version)
         }
     }
@@ -816,11 +839,13 @@ final class VPhoneLaunchpadCoreBundle {
                 return bundle
             }
             launchFeatureSupport = Dictionary(uniqueKeysWithValues: installed.map { ($0.version, true) })
+            ramdiskSupport = Dictionary(uniqueKeysWithValues: installed.map { ($0.version, true) })
             launchFeatureProbeFailed = []
         }
 
-        func applyPreview(launchFeatureSupport: [String: Bool]) {
+        func applyPreview(launchFeatureSupport: [String: Bool], ramdiskSupport: [String: Bool]? = nil) {
             self.launchFeatureSupport = launchFeatureSupport
+            self.ramdiskSupport = ramdiskSupport ?? launchFeatureSupport
             launchFeatureProbeFailed = []
         }
     }

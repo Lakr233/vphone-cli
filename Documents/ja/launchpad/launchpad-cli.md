@@ -46,7 +46,7 @@ Launchpad が実行されていない場合は、CLI が Launchpad を非表示�
 | コマンド | 内容 |
 | --- | --- |
 | `vm list` | すべてのライブラリのマシンと、その実行状態、Core Bundle、ログのパス |
-| `vm start <name> [--headless] [--wait]` | マシンのバンドルで起動します。`--wait` で vphoned を待ちます |
+| `vm start <name> [--headless] [--ramdisk [--ipsw <path>] [--ssh-port <port>]] [--wait]` | マシンのバンドルで起動します。`--ramdisk` は SSH Ramdisk で起動し、`ramdisk` にループバック SSH セッションを返します。`--wait` は vphoned（Ramdisk モードでは SSH バナー）を待ちます |
 | `vm stop <name>` | ゲストにシステム終了を求め（vphoned の `system.shutdown`）、最大 30 秒待ちます。ゲストに求められない場合や停止しない場合は、仮想マシンを終了します |
 | `vm wait <name>` | vphoned を待ちます |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | コンソールログを読み取ります |

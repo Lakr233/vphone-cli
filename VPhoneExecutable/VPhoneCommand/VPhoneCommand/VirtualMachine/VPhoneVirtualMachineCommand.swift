@@ -190,6 +190,10 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
             if let usb = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle.url) {
                 print("usb:   \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(usb.path)")
             }
+            if let ramdisk = report.ramdiskSession {
+                print("ramdisk: 127.0.0.1:\(ramdisk.sshPort)")
+                print("ssh:   \(ramdisk.sshCommandLine)")
+            }
             if let template = report.template {
                 print("template: \(template)")
             }

@@ -114,6 +114,20 @@ iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外
 
 `vm stop` 只会结束虚拟机自己的进程 `vphone-hv`。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。随后 `vm stop` 会等待约 3 秒，让虚拟机的文件、控制套接字和启动锁得到释放。全部释放后，它输出 `stopped` 并以 0 退出；否则在标准错误中列出仍被占用的内容，并以 1 退出。
 
+## SSH Ramdisk
+
+将已停止的虚拟机启动到独立的 SSH Ramdisk（`rd=md0`），同时保留持久化虚拟磁盘与 SEP，以便在 iOS 未运行时查看或修改 System（`/mnt1`）、Data（`/mnt2`）、Preboot（`/mnt6`）和 xART（`/mnt7`）：
+
+```sh
+vphone-cli vm launch myphone --ramdisk [--ipsw /path/to/Restore.ipsw] [--ssh-port <port>] [--headless] [--detach]
+```
+
+- Ramdisk 镜像按需从 `~/.vphone/ipsws` 中匹配的本地 IPSW（或 `--ipsw` 指定的路径）提取，并缓存在 `~/.vphone/ramdisks/` 下。
+- 不带 `--headless` 时，`vphone-hv` 会打开内置终端窗口并自动连接到 Ramdisk；带 `--detach` 时，`vm launch` 会等待 SSH 响应并输出连接命令。
+- 在 Launchpad 中可通过 **进入 SSH Ramdisk**（`⇧⌘↩`）执行同样流程：本地缺少对应 IPSW 时会弹出文件选择器，就绪后自动打开内置 SSH 终端。
+- 认证默认使用自动生成的 Ed25519 密钥 `~/.vphone/ssh/id_ed25519`（同时注入 `~/.ssh/id_*.pub`），也支持使用备用密码 `alpine`。
+- 进入 Ramdisk 终端后，运行 `mount_filesystems` 挂载 `/mnt1`、`/mnt2`、`/mnt6`、`/mnt7`，使用 `snaputil -l /mnt1` 查看 APFS 快照，停止虚拟机前运行 `unmount_filesystems`。通过回环转发端口同时支持 `scp` 与 `sftp`。
+
 ## 控制套接字
 
 每台运行中的虚拟机在其文件夹中都有一个控制套接字 `vphone.sock`（`~/.vphone/machines/<name>/vphone.sock`）：输入一行 JSON，返回一行 JSON。多个连接可以同时处理；没有窗口的虚拟机也有这个套接字，此时 `tap` 和 `swipe` 通过 vphoned 的触摸注入实现，屏幕图像来自客户机。

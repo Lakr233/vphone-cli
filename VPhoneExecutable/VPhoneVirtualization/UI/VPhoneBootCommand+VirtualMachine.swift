@@ -45,6 +45,7 @@ extension VPhoneBootCommand {
             screenRefreshRate: VPhoneDisplayRefreshRate.hertz(forMachineAt: vmDir, family: manifest.guestDevice.family),
             kernelDebugPort: kernelDebugPort,
             isDFU: dfu,
+            isRamdisk: ramdisk,
             headless: noGraphics,
             snapshotLoadDir: snapshotLoad,
             enabledFeatures: enabledFeatures,

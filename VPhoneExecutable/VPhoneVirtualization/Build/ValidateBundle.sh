@@ -162,7 +162,7 @@ done
     exit 1
 }
 "$root/scripts/stage-package-notices.zsh" --check "$resources/Licenses/packages"
-for component in MobileRecoveryCore MobileRestoreCore; do
+for component in MobileRecoveryCore MobileRestoreCore dropbear; do
     [[ -s "$resources/Licenses/vendor/$component/COPYING" ]] || {
         print -u2 "Missing $component licence"
         exit 1
@@ -254,6 +254,13 @@ done
 require_signed_macho "$guest/vphoned-visionos"
 require_signed_macho "$guest/libvphonevisionosipc.dylib"
 require_signed_macho "$guest/vphone-visionos-preferences"
+for ramdisk_bin in ramdisk-init ramdisk-dropbear ramdisk-sftp-server ramdisk-sh ramdisk-box; do
+    require_signed_macho "$guest/$ramdisk_bin"
+    if /usr/bin/nm -u "$guest/$ramdisk_bin" | /usr/bin/grep -Eq '(^| )(_fork|_vfork|_daemon|_popen)$'; then
+        print -u2 "Ramdisk binary $ramdisk_bin must not import fork/vfork/daemon/popen"
+        exit 1
+    fi
+done
 # iOS 18 must be able to resolve the compatibility library without Xcode.
 # /usr/lib/swift remains first for guests whose standard library has Span.
 daemon_rpaths="$(/usr/bin/otool -l "$guest/vphoned" | /usr/bin/awk '
