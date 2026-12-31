@@ -110,13 +110,17 @@ public enum VPhoneGuestDiskMount {
         public let volumes: [VPhoneMountedGuestVolume]
 
         private let workDirectory: URL?
-        private let wholeDisk: String
+        var wholeDisk: String
         private let records: [VolumeRecord]
         private let usesWorkFolderGuard: Bool
         private var launchLock: VPhoneMachineLaunchLock?
         private let unmountLock = NSLock()
         private var remainingVolumes: [VPhoneMountedGuestVolume]
         private var diskDetached = false
+        private var workCleanedUp = false
+        private var reconciledRoles: Set<String> = []
+        private var snapshotRenamed = false
+        private var hvFWInvalidated = false
         private var isUnmounted = false
         var testEjectOverride: (@Sendable (String, Bool) throws -> Void)?
 
@@ -166,8 +170,8 @@ public enum VPhoneGuestDiskMount {
         /// the image is detached before touching raw APFS blocks, restores
         /// POSIX ownership in the APFS B-tree when mounted read-write as a
         /// normal user, and invalidates staged `hv-fw` if `Preboot` was mounted
-        /// read-write. Idempotent once detached; retryable if unmount or eject
-        /// fails.
+        /// read-write. Idempotent once complete; retryable if unmount, eject,
+        /// or post-detach cleanup fails.
         public func unmount(force: Bool = false) throws {
             unmountLock.lock()
             defer { unmountLock.unlock() }
@@ -177,7 +181,7 @@ public enum VPhoneGuestDiskMount {
             }
 
             defer {
-                if diskDetached {
+                if diskDetached, !workCleanedUp {
                     if let work = workDirectory {
                         rmdir(mountRoot.path)
                         rmdir(work.path)
@@ -185,9 +189,7 @@ public enum VPhoneGuestDiskMount {
                     if usesWorkFolderGuard {
                         VPhoneWorkFolderGuard.shared.cleanedUp()
                     }
-                    launchLock?.release()
-                    launchLock = nil
-                    isUnmounted = true
+                    workCleanedUp = true
                 }
             }
 
@@ -211,11 +213,19 @@ public enum VPhoneGuestDiskMount {
                     remainingVolumes.removeLast()
                 }
 
-                let wholeDiskDev = VPhoneGuestDiskMount.devicePath(for: wholeDisk)
                 if let ejectOverride = testEjectOverride {
                     try ejectOverride(wholeDisk, force)
-                } else if access(wholeDiskDev, F_OK) == 0 {
-                    try VPhoneGuestDiskMount.eject(wholeDisk, force: force)
+                } else {
+                    switch VPhoneGuestDiskMount.attachmentState(of: wholeDisk, imageAt: diskURL) {
+                    case .thisImage:
+                        try VPhoneGuestDiskMount.eject(wholeDisk, imageAt: diskURL, force: force)
+                    case .detachedOrOtherDisk:
+                        break
+                    case .unknown:
+                        throw VPhoneGuestDiskMountError.commandFailed(
+                            "Cannot confirm whether \(VPhoneGuestDiskMount.devicePath(for: wholeDisk)) still belongs to \(diskURL.lastPathComponent).",
+                        )
+                    }
                 }
 
                 try VPhoneGuestDiskMount.waitUntilDiskReleased(diskURL, wholeDisk: wholeDisk)
@@ -226,14 +236,18 @@ public enum VPhoneGuestDiskMount {
 
             if !readOnly {
                 if !isPrivileged {
-                    for record in records {
-                        guard let before = record.beforeInodes else { continue }
+                    for record in records where !reconciledRoles.contains(record.role) {
+                        guard let before = record.beforeInodes else {
+                            reconciledRoles.insert(record.role)
+                            continue
+                        }
                         do {
                             try VPhoneGuestDiskMount.reconcileOwnership(
                                 imageAt: diskURL,
                                 selector: record.selector,
                                 before: before,
                             )
+                            reconciledRoles.insert(record.role)
                         } catch {
                             if firstError == nil {
                                 firstError = error
@@ -242,9 +256,10 @@ public enum VPhoneGuestDiskMount {
                     }
                 }
 
-                if records.contains(where: { $0.role == "System" }) {
+                if !snapshotRenamed, records.contains(where: { $0.role == "System" }) {
                     do {
                         try VPhoneAPFSSnapshot.rename(imageAt: diskURL, log: { _ in })
+                        snapshotRenamed = true
                     } catch {
                         if firstError == nil {
                             firstError = error
@@ -252,16 +267,19 @@ public enum VPhoneGuestDiskMount {
                     }
                 }
 
-                if records.contains(where: { $0.role == "Preboot" }) {
+                if !hvFWInvalidated, records.contains(where: { $0.role == "Preboot" }) {
                     let hvFW = bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.firmwareDirectoryName, isDirectory: true)
                     if FileManager.default.fileExists(atPath: hvFW.path) {
                         do {
                             try FileManager.default.removeItem(at: hvFW)
+                            hvFWInvalidated = true
                         } catch {
                             if firstError == nil {
                                 firstError = error
                             }
                         }
+                    } else {
+                        hvFWInvalidated = true
                     }
                 }
             }
@@ -269,6 +287,10 @@ public enum VPhoneGuestDiskMount {
             if let firstError {
                 throw firstError
             }
+
+            launchLock?.release()
+            launchLock = nil
+            isUnmounted = true
         }
     }
 
@@ -333,7 +355,7 @@ public enum VPhoneGuestDiskMount {
                     rmdir(volume.mountPoint.path)
                 }
                 if let whole = attachedWholeDisk {
-                    ejectBestEffort(whole)
+                    ejectBestEffort(whole, imageAt: diskURL)
                 }
                 if let work = workDirectory {
                     rmdir(mountRoot.path)
@@ -361,7 +383,7 @@ public enum VPhoneGuestDiskMount {
             let leftover = disks.wholeDisk.flatMap { VPhoneGuestDiskLayout.isDeviceName($0) ? $0 : nil }
                 ?? attached.range(of: #"/dev/disk[0-9]+"#, options: .regularExpression).map { String(attached[$0]) }
             if let leftover {
-                ejectBestEffort(leftover)
+                ejectBestEffort(leftover, imageAt: diskURL)
             }
             let detail = attachResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw VPhoneGuestDiskMountError.layout(
@@ -641,12 +663,46 @@ public enum VPhoneGuestDiskMount {
         }
     }
 
-    private static func eject(_ device: String, force: Bool) throws {
+    private enum DeviceAttachment {
+        case thisImage
+        case detachedOrOtherDisk
+        case unknown
+    }
+
+    private static func attachmentState(of device: String, imageAt diskURL: URL) -> DeviceAttachment {
+        let devPath = devicePath(for: device)
+        guard access(devPath, F_OK) == 0 else {
+            return .detachedOrOtherDisk
+        }
+        let canonicalDisk = canonicalPath(of: diskURL.path)
+        if let attached = VPhoneWorkFolderGuard.AttachedImage.holding(devPath) {
+            if attached.path == diskURL.path || canonicalPath(of: attached.path) == canonicalDisk {
+                return .thisImage
+            }
+            return .detachedOrOtherDisk
+        }
+        guard let seen = VPhoneWorkFolderGuard.AttachedImage.seen() else {
+            return .unknown
+        }
+        let stillOurs = seen.contains { entry in
+            entry.disk == devPath && (entry.path == diskURL.path || canonicalPath(of: entry.path) == canonicalDisk)
+        }
+        return stillOurs ? .thisImage : .detachedOrOtherDisk
+    }
+
+    private static func eject(_ device: String, imageAt diskURL: URL, force: Bool) throws {
         let devPath = devicePath(for: device)
         var lastError: Error?
         for attempt in 0 ..< 3 {
-            if access(devPath, F_OK) != 0 {
+            switch attachmentState(of: device, imageAt: diskURL) {
+            case .detachedOrOtherDisk:
                 return
+            case .unknown:
+                throw VPhoneGuestDiskMountError.commandFailed(
+                    "Cannot confirm whether \(devPath) still belongs to \(diskURL.lastPathComponent).",
+                )
+            case .thisImage:
+                break
             }
             if attempt > 0 {
                 usleep(100_000)
@@ -659,8 +715,15 @@ public enum VPhoneGuestDiskMount {
             }
         }
 
-        if access(devPath, F_OK) != 0 {
+        switch attachmentState(of: device, imageAt: diskURL) {
+        case .detachedOrOtherDisk:
             return
+        case .unknown:
+            throw lastError ?? VPhoneGuestDiskMountError.commandFailed(
+                "Cannot confirm whether \(devPath) still belongs to \(diskURL.lastPathComponent).",
+            )
+        case .thisImage:
+            break
         }
 
         guard force else {
@@ -668,13 +731,21 @@ public enum VPhoneGuestDiskMount {
         }
 
         _ = try? runTool("/usr/sbin/diskutil", ["unmountDisk", "force", device])
-        if access(devPath, F_OK) == 0 {
+
+        switch attachmentState(of: device, imageAt: diskURL) {
+        case .detachedOrOtherDisk:
+            return
+        case .unknown:
+            throw VPhoneGuestDiskMountError.commandFailed(
+                "Cannot confirm whether \(devPath) still belongs to \(diskURL.lastPathComponent).",
+            )
+        case .thisImage:
             _ = try runTool("/usr/sbin/diskutil", ["eject", device])
         }
     }
 
-    private static func ejectBestEffort(_ device: String) {
-        try? eject(device, force: true)
+    private static func ejectBestEffort(_ device: String, imageAt diskURL: URL) {
+        try? eject(device, imageAt: diskURL, force: true)
     }
 
     private static func waitUntilDiskReleased(_ diskURL: URL, wholeDisk: String) throws {
@@ -683,26 +754,42 @@ public enum VPhoneGuestDiskMount {
         let canonicalDisk = canonicalPath(of: diskURL.path)
 
         var lastHolders: [pid_t] = []
-        var devStillPresent = false
         var stillAttached = false
+        var attachmentUnknown = false
 
         for _ in 0 ..< 100 {
-            devStillPresent = access(devPath, F_OK) == 0
             lastHolders = VPhoneBundleActivity.processesHolding([diskURL]).filter { $0 != selfPID }
-            if !devStillPresent, lastHolders.isEmpty {
-                let images = VPhoneWorkFolderGuard.AttachedImage.all()
-                stillAttached = images?.contains { entry in
-                    entry.disk == devPath || canonicalPath(of: entry.path) == canonicalDisk
-                } ?? false
-                if !stillAttached {
+            let images = VPhoneWorkFolderGuard.AttachedImage.all()
+            if let images {
+                stillAttached = images.contains { entry in
+                    entry.path == diskURL.path || canonicalPath(of: entry.path) == canonicalDisk
+                }
+                attachmentUnknown = false
+            } else {
+                stillAttached = true
+                attachmentUnknown = true
+            }
+
+            if !stillAttached, lastHolders.isEmpty {
+                if access(devPath, F_OK) != 0 {
                     return
+                }
+                switch attachmentState(of: wholeDisk, imageAt: diskURL) {
+                case .detachedOrOtherDisk:
+                    return
+                case .thisImage:
+                    stillAttached = true
+                case .unknown:
+                    attachmentUnknown = true
                 }
             }
             usleep(50_000)
         }
 
         var reasons: [String] = []
-        if devStillPresent || stillAttached {
+        if attachmentUnknown {
+            reasons.append("could not confirm attachment state for \(devPath)")
+        } else if stillAttached {
             reasons.append("\(devPath) is still attached")
         }
         if !lastHolders.isEmpty {

@@ -217,6 +217,114 @@ struct GuestDiskMountTests {
         try verifyContainerClean(fixture.diskURL)
     }
 
+    @Test
+    func `post-detach failure keeps lock held and retry finishes`() throws {
+        let fixture = try makeFixtureBundle()
+        defer {
+            _ = chmod(fixture.hvFW.path, 0o755)
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+
+        let session = try VPhoneGuestDiskMount.mount(bundle: fixture.bundle, readOnly: false)
+        var unmounted = false
+        defer {
+            _ = chmod(fixture.hvFW.path, 0o755)
+            if !unmounted {
+                try? session.unmount(force: true)
+            }
+        }
+
+        let systemRoot = try #require(session.volumes.first(where: { $0.role == "System" })?.mountPoint)
+        let newFile = systemRoot.appendingPathComponent("post-detach-retry-file")
+        try Data("post-detach\n".utf8).write(to: newFile)
+        let inoNew = try inodeNumber(of: newFile)
+
+        // Make hv-fw unwritable so removing hv-fw/kernelcache fails after Disk.img detaches.
+        #expect(chmod(fixture.hvFW.path, 0o500) == 0)
+
+        #expect(throws: Error.self) {
+            try session.unmount()
+        }
+        // Forced fallback must NOT return success while post-detach cleanup is still failing.
+        #expect(throws: Error.self) {
+            try session.unmount(force: true)
+        }
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(FileManager.default.fileExists(atPath: fixture.hvFW.path))
+
+        #expect(chmod(fixture.hvFW.path, 0o755) == 0)
+        try session.unmount()
+        unmounted = true
+
+        #expect(!VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(!FileManager.default.fileExists(atPath: fixture.hvFW.path))
+        let inodes = try VPhoneAPFSInodeTable.readVolumeInodes(
+            imageAt: fixture.diskURL,
+            volume: .role(VPhoneAPFSInodeTable.roleSystem),
+        )
+        #expect(inodes[inoNew]?.uid == 0 && inodes[inoNew]?.gid == 0)
+        try verifyContainerClean(fixture.diskURL)
+    }
+
+    @Test
+    func `retrying unmount after external eject does not eject an unrelated disk sharing the device number`() throws {
+        let fixture = try makeFixtureBundle()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let otherDiskURL = fixture.root.appendingPathComponent("Other.img")
+        _ = try APFSInodeTableTests.run("/usr/sbin/diskutil", [
+            "image", "create", "blank",
+            "--format", "RAW",
+            "--size", "64m",
+            "--fs", "APFS",
+            "--volumeName", "OtherVol",
+            otherDiskURL.path,
+        ])
+
+        let session = try VPhoneGuestDiskMount.mount(bundle: fixture.bundle, readOnly: false)
+        var unmounted = false
+        defer {
+            if !unmounted {
+                try? session.unmount(force: true)
+            }
+        }
+
+        let systemRoot = try #require(session.volumes.first(where: { $0.role == "System" })?.mountPoint)
+        let newFile = systemRoot.appendingPathComponent("external-eject-file")
+        try Data("external-eject\n".utf8).write(to: newFile)
+        let inoNew = try inodeNumber(of: newFile)
+
+        // Simulate the user manually ejecting the guest disk externally.
+        for volume in session.volumes.reversed() {
+            _ = try APFSInodeTableTests.run("/usr/sbin/diskutil", ["unmount", volume.mountPoint.path])
+        }
+        _ = try APFSInodeTableTests.run("/usr/sbin/diskutil", ["eject", session.wholeDisk])
+
+        // Attach an unrelated disk image and guarantee device-number collision with session.wholeDisk.
+        let otherAttached = try APFSInodeTableTests.attachNoMount(otherDiskURL)
+        defer { APFSInodeTableTests.unmountAndEject(wholeDisk: otherAttached.wholeDisk) }
+        session.wholeDisk = otherAttached.wholeDisk
+
+        // Forced unmount must leave the unrelated disk attached while still finishing ownership restore.
+        try session.unmount(force: true)
+        unmounted = true
+
+        let otherDevPath = otherAttached.wholeDisk.hasPrefix("/dev/")
+            ? otherAttached.wholeDisk
+            : "/dev/\(otherAttached.wholeDisk)"
+        #expect(access(otherDevPath, F_OK) == 0)
+        #expect(VPhoneWorkFolderGuard.AttachedImage.holding(otherDevPath) != nil)
+        #expect(!VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(!FileManager.default.fileExists(atPath: fixture.hvFW.path))
+
+        let inodes = try VPhoneAPFSInodeTable.readVolumeInodes(
+            imageAt: fixture.diskURL,
+            volume: .role(VPhoneAPFSInodeTable.roleSystem),
+        )
+        #expect(inodes[inoNew]?.uid == 0 && inodes[inoNew]?.gid == 0)
+        try verifyContainerClean(fixture.diskURL)
+    }
+
     // MARK: - Fixture
 
     private struct Fixture {
