@@ -71,7 +71,7 @@ A guest runs at most 8 interactive sessions and 16 scripts at once. Each one
 is a process, and a script holds its place in the concurrent queue the rest
 of the API shares for as long as its timeout allows, so the request past
 either limit is refused outright — `{"error": …}` and close 1011 for
-`/v1/shell`, `operation_failed` for `script.eval` — rather than answered
+`/v1/shell`, `invalid_operation` for `script.eval` — rather than answered
 slowly with everything else queued behind it.
 
 The session's globals are `ObjC`, `api`, `fs`, `proc`, `console`, `print`
