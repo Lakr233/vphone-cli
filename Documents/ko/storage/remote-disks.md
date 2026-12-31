@@ -80,7 +80,9 @@ vphone-cli vm storage phone1 --disk nbd://192.0.2.11/phone1 --nbd-timeout 120 --
 
 ## 로컬 디스크가 필요한 작업
 
-다음 작업은 메시지를 표시하고 거부합니다: `vm clone`, `vm snapshot`, `vm rebase`, `vm export`, `vm template setup`, `adopt`, `trim`, `vm launch --dfu`, 웜 스냅샷, `restore`, `cfw install`과 `cfw update-` 명령들, `fw prepare`, `patch`, `set-patches`, `kernelcache`, 그리고 OTA 명령들. 스냅샷과 복사는 머신을 중지한 상태에서 스토리지 쪽에서 볼륨과 `MachineState`를 함께 처리하세요. 펌웨어를 바꾸려면 템플릿을 변경한 다음 그 디스크를 다시 복사합니다.
+다음 작업은 메시지를 표시하고 거부합니다: `vm clone`, `vm snapshot`, `vm rebase`, `vm export`, `vm template setup`, `adopt`, `trim`, `vm launch --dfu`, 웜 스냅샷, `restore`, `cfw install`과 `cfw update-` 명령들, `fw prepare`, `patch`, `set-patches`, `kernelcache` 및 독립 실행형 OTA 설치. 스냅샷과 복사는 머신을 중지한 상태에서 스토리지 쪽에서 볼륨과 `MachineState`를 함께 처리하세요. 펌웨어를 바꾸려면 템플릿을 변경한 다음 그 디스크를 다시 복사합니다.
+
+외부 스토리지 관리 도구는 `fw ota`에 `--operation-id`를 지정하고 checkpoint 단계에서 `--external-snapshot`을 전달할 수 있습니다. 이 도구는 스토리지의 독점 사용권을 확보하고 디스크와 `MachineState`의 스냅샷을 함께 만들고 복원하며 별도 임시 디렉터리에서 다시 기록한 데이터를 검증해야 합니다. CLI만으로는 이 업데이트를 수행할 수 없습니다. 읽기 전용인 `fw ota-preflight`와 `fw ota status`는 원격 디스크에서도 사용할 수 있습니다.
 
 ## 함께 보기
 

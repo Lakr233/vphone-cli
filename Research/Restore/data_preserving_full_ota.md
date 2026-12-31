@@ -132,6 +132,77 @@ phase or roll back first. Disk usage includes the shared firmware cache, staged
 OTA, target firmware inputs and changed snapshot blocks; these are not RAM.
 The installer still requires more than 50 GiB free when installation begins.
 
+## External storage coordinator
+
+For a remote-disk machine, ordinary snapshot, firmware, and install commands
+still refuse to modify the machine directly. On multi-host Apple Silicon Mac
+clusters whose fleet control plane stores each VM's NBD `Disk.img` and
+`MachineState` on paired network-replicated block volumes, an external storage
+coordinator can drive a data-preserving full OTA while keeping the real-snapshot
+requirement for local-disk machines. The coordinator is external to this
+project and owns exclusive storage leases, consistent paired snapshots of the
+disk and `MachineState`, detached transfer and whole-disk verification,
+writeback, and paired volume recovery. The CLI cannot inspect a storage
+provider's snapshot or lease by name.
+
+1. Hold an exclusive storage lease for the machine. Capture the running guest
+   with `fw ota capture --operation-id <id>` using a 1–64 ASCII alphanumeric
+   operation ID, and pass that same `--operation-id` to every OTA action. Stop
+   the guest, snapshot both storage volumes together, and run
+   `fw ota checkpoint --operation-id <id> --external-snapshot ota-<name>`
+   (use a fresh `ota-<name>` per attempt so rolled-back journal archives
+   `<machine>-<snapshot>` do not collide). The
+   journal records the remote wrapper's host files (`config.plist`, ROMs, and
+   patch records). Run `fw ota isolate`, start the offline guest, run
+   `fw ota quiesce`, stop the guest, and detach the remote volumes.
+2. Move the remote wrapper aside. At the same path, create a **disposable**
+   offline local wrapper starting from the host files saved in
+   `.ota-updates/<name>/host` (copy `config.plist`, ROMs,
+   `PatchSelection.plist`, `PatchPreset.plist`, `PatchPlan.plist`,
+   `PatchReceipt.plist`, and `restore-info.json`, where present; without
+   `PatchSelection.plist`, `fw ota prepare` silently falls back to the standard
+   preset, and `cfw install` reads `PatchReceipt.plist` to learn which guest
+   patches were live before the update). Change only the disk, state-file, and
+   network fields of the wrapper's `config.plist` (`diskImage = "Disk.img"`,
+   local placeholder `nvram.bin`/`SEPStorage`, networking off, keeping the same
+   `machineIdentifier`), and keep the sibling `.ota-updates/<name>` journal
+   (with its original remote `host/config.plist`). To overlap the sequential
+   remote disk pull with firmware preparation, write a four-line LF-terminated
+   staging marker to `Disk.img`: `VPHONE-OTA-RANGE-1`, the byte length
+   (positive, 512-byte aligned, at most 1 TiB), operation ID, and `ota-`
+   snapshot name. This marker is never bootable; it binds the disposable
+   wrapper to the external checkpoint while `fw ota prepare` runs in parallel
+   with transferring the remote disk image to a local file. (Alternatively, a
+   coordinator that pulls the complete `Disk.img` and takes a local
+   `vm snapshot` first can run or retry `fw ota prepare` directly on that local
+   base.)
+3. Once both the base disk pull and `fw ota prepare` finish, atomically replace
+   the staging marker with the complete local `Disk.img`, take a local
+   `vm snapshot` of the disposable wrapper (`Disk.img`, `SEPStorage`,
+   `nvram.bin`), and run the existing privileged `cfw install` unchanged.
+   Leaving the marker in place causes `cfw install` to refuse before attaching
+   any image because no local snapshot exists.
+4. Under the same storage lease, verify the remote source disk still matches
+   the pre-writeback whole-disk baseline digest before writing any changed
+   extents back, copy the updated `hv-fw`, ROMs, and patch records from the
+   disposable wrapper to `MachineState` and the remote wrapper, and verify the
+   flushed remote disk against an independent whole-disk readback digest.
+   Discard the disposable staging directory and restore the remote wrapper.
+   Before the next boot, give the restored remote wrapper a new epoch with
+   `vm storage <name> --disk-epoch <new>`, which also deletes
+   `RemoteDisk.cache`; the volume was written outside the machine, so any
+   previous read cache is invalid.
+5. Boot the offline remote-disk guest and run `fw ota complete` (including a
+   cold reboot and second `complete` check), stop the guest, run
+   `fw ota commit`, then boot and run `fw ota verify`. On any pre-commit
+   failure, keep the guest stopped, restore both paired storage snapshots and
+   the original remote wrapper first, run `fw ota rollback` to restore the
+   saved host files without touching `MachineState`, and then set a new
+   `--disk-epoch` again with `vm storage <name> --disk-epoch <new>` (because
+   `rollback` restores the `config.plist` and epoch saved at checkpoint, while
+   the offline quiesce boot may have cached post-snapshot blocks). Existing
+   restrictions on discarding post-commit writes remain in force.
+
 ## Retained Apple app programs
 
 The full OTA has placeholders for removable Apple apps. Their old programs

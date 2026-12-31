@@ -151,6 +151,69 @@ struct RemoteDiskMachineTests {
         #expect(created.missingRecords == ["restore-info.json"])
     }
 
+    @Test func `coordinated OTA restores the remote wrapper and leaves the volume pair to its owner`() throws {
+        let fixture = try Fixture()
+        let bundle = try fixture.create().bundle
+        let receipt = bundle.url.appendingPathComponent("PatchReceipt.plist")
+        let state = fixture.state.appendingPathComponent("nvram.bin")
+        let source = try Data(contentsOf: receipt)
+        let config = try Data(contentsOf: bundle.configURL)
+        try VPhoneOTAUpdate.withLock(of: bundle, operationID: "op01") {
+            var record = VPhoneOTAUpdate.Record(bundle: bundle, build: "24A446", version: "27.0.1", source: Data())
+            try VPhoneOTAUpdate.capture(record, of: bundle)
+            #expect(throws: (any Error).self) { try VPhoneOTAUpdate.checkpoint(of: bundle) }
+            #expect(throws: VPhoneOTAUpdate.Failure.self) {
+                try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: "ota-pair")
+            }
+            record.operationID = "op01"
+            try VPhoneOTAUpdate.write(record, of: bundle)
+            try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: "ota-pair")
+            try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: "ota-pair")
+            #expect(throws: VPhoneOTAUpdate.Failure.self) {
+                try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: "ota-other")
+            }
+            record = try VPhoneOTAUpdate.read(of: bundle)
+            #expect(record.externalSnapshot == true)
+            #expect(record.snapshot == "ota-pair")
+            #expect(throws: VPhoneOTAUpdate.Failure.self) { try VPhoneOTAUpdate.requireOperation(nil, record: record) }
+            #expect(throws: VPhoneOTAUpdate.Failure.self) { try VPhoneOTAUpdate.requireOperation("op02", record: record) }
+            try VPhoneOTAUpdate.isolateNetwork(of: bundle)
+            let isolatedConfig = try Data(contentsOf: bundle.configURL)
+            try Data("target".utf8).write(to: receipt)
+            try Data("provider".utf8).write(to: state)
+
+            // Commit refuses a disposable local wrapper, succeeds on the restored remote wrapper,
+            // and restores the source network configuration while keeping the remote NBD disk.
+            record = try VPhoneOTAUpdate.read(of: bundle)
+            record.phase = .completed
+            try VPhoneOTAUpdate.write(record, of: bundle)
+            let localWrapper = try VPhoneVirtualMachineManifest.load(from: fixture.manifest).updating(
+                machineIdentifier: bundle.manifest.machineIdentifier,
+                networkConfig: .init(mode: .off, macAddress: bundle.manifest.networkConfig.macAddress)
+            )
+            try localWrapper.write(to: bundle.configURL)
+            #expect(throws: VPhoneOTAUpdate.Failure.self) {
+                try VPhoneOTAUpdate.commit(of: try VPhoneBundle.load(at: bundle.url))
+            }
+            try isolatedConfig.write(to: bundle.configURL)
+            try VPhoneOTAUpdate.commit(of: try VPhoneBundle.load(at: bundle.url))
+            let committed = try VPhoneBundle.load(at: bundle.url)
+            #expect(try VPhoneOTAUpdate.read(of: committed).phase == .committed)
+            #expect(committed.manifest.diskImage == Self.url)
+            #expect(committed.manifest.networkConfig == bundle.manifest.networkConfig)
+            #expect(throws: VPhoneOTAUpdate.Failure.self) {
+                try VPhoneOTAUpdate.rollback(of: committed)
+            }
+
+            try VPhoneOTAUpdate.rollback(of: committed, discardOnlineWrites: true)
+            #expect(try VPhoneOTAUpdate.read(of: bundle).phase == .rolledBack)
+            #expect(try Data(contentsOf: bundle.configURL) == config)
+            #expect(try Data(contentsOf: receipt) == source)
+            #expect(try Data(contentsOf: state) == Data("provider".utf8))
+            #expect(!exists(bundle.url.appendingPathComponent("Disk.img")))
+        }
+    }
+
     @Test func `boots from the firmware in MachineState and stages nothing`() throws {
         let fixture = try Fixture()
         let bundle = try fixture.create().bundle

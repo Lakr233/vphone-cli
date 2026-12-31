@@ -43,8 +43,12 @@ struct VPhoneFirmwareOTAStageCommand: ParsableCommand {
         ) as? [String: Any], manifest["ProductBuildVersion"] as? String == build else {
             throw ValidationError("The prepared target IPSW restore tree does not match --build. Prepare the target before staging the OTA.")
         }
-        guard (try VPhoneMachineSnapshots.list(of: bundle)).isEmpty == false else {
-            throw ValidationError("Take a stopped VM snapshot first; Disk.img, SEPStorage and NVRAM must roll back together.")
+        if try VPhoneMachineSnapshots.list(of: bundle).isEmpty {
+            let dir = try VPhoneConfinedDirectory(root: bundle.url.path)
+            let disk = try dir.openRegularFile("Disk.img", requireOwner: getuid(), requireSingleLink: true)
+            guard try VPhoneOTARangeDisk.staged(in: dir, disk: disk, phase: .preparing) != nil else {
+                throw ValidationError("Take a stopped VM snapshot first; Disk.img, SEPStorage and NVRAM must roll back together.")
+            }
         }
         let userland = bundle.url.appendingPathComponent(VPhoneOTAArchive.userlandDirectoryName)
         if verifyStaged {

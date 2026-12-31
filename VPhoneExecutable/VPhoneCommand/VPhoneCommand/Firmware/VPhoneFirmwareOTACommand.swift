@@ -19,6 +19,10 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
         complete (running). rollback requires a stopped machine and restores
         disk/SEP/NVRAM plus host configuration. A journal and one APFS snapshot
         are retained. Memory and network settings are preserved.
+        For --external-snapshot the external coordinator owns the disk and state
+        snapshot, detached staging directory, writeback and volume rollback.
+        Supply the operation ID to every action. Restore the volumes before host
+        rollback.
         """
     )
 
@@ -37,6 +41,7 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
     @Option(help: "Full OTA archive, local path or HTTPS URL (prepare)") var source: String?
     @Option(help: "Public AEA symmetric key; not persisted") var key: String?
     @Option(help: "Coordinator operation ID; every phase must match the captured owner") var operationID: String?
+    @Option(help: "Name of the coordinated disk/SEP/NVRAM snapshot (remote checkpoint only)") var externalSnapshot: String?
     @Flag(help: "Allow rollback of even a completed update, discarding subsequent guest writes") var force = false
     @Flag(help: "Explicitly discard writes after networking resumed; only for manual recovery with --force") var discardOnlineWrites = false
 
@@ -49,19 +54,39 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
                 throw ValidationError("Invalid coordinator operation ID.")
             }
         }
-        try VPhoneOTAUpdate.withLock(of: bundle) {
-            if action != .capture {
-                try VPhoneOTAUpdate.requireOperation(operationID, record: VPhoneOTAUpdate.read(of: bundle))
+        if externalSnapshot != nil, action != .checkpoint {
+            throw ValidationError("--external-snapshot is only valid for checkpoint.")
+        }
+        if (bundle.manifest.hasRemoteDisk || externalSnapshot != nil), let operationID,
+           !VPhoneOTARangeDisk.validOperation(operationID) {
+            throw ValidationError("External coordinator --operation-id must be 1–64 ASCII letters or digits.")
+        }
+        if action == .status, bundle.manifest.hasRemoteDisk {
+            try report(bundle)
+            return
+        }
+        try VPhoneOTAUpdate.withLock(of: bundle, operationID: operationID) {
+            if action != .capture, action != .status {
+                let record = try VPhoneOTAUpdate.read(of: bundle)
+                try VPhoneOTAUpdate.requireOperation(operationID, record: record)
+                if action == .quiesce || action == .complete || action == .commit || action == .verify {
+                    try VPhoneOTAUpdate.requireOriginalDisk(record, of: bundle)
+                }
             }
             switch action {
             case .capture: try capture(bundle)
-            case .checkpoint: try VPhoneOTAUpdate.checkpoint(of: bundle)
+            case .checkpoint: try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: externalSnapshot)
             case .isolate: try VPhoneOTAUpdate.isolateNetwork(of: bundle)
             case .quiesce: try quiesce(bundle)
             case .prepare: try prepare(bundle)
             case .complete: try complete(bundle)
             case .commit:
-                try verifyRemovedSystemApps(bundle, source: sourceState(VPhoneOTAUpdate.read(of: bundle)))
+                // External commit runs after the verified guest has stopped.
+                // complete and verify both check the running guest's inventory.
+                let record = try VPhoneOTAUpdate.read(of: bundle)
+                if record.externalSnapshot != true {
+                    try verifyRemovedSystemApps(bundle, source: sourceState(record))
+                }
                 try VPhoneOTAUpdate.commit(of: bundle)
             case .verify: try verifyCommitted(bundle)
             case .rollback:
@@ -72,15 +97,20 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
                 try VPhoneOTAUpdate.rollback(of: bundle, discardOnlineWrites: discardOnlineWrites)
             case .status: break
             }
-            let record = try VPhoneOTAUpdate.read(of: bundle)
-            let result: [String: Any] = [
-                "machine": name, "phase": record.phase.rawValue,
-                "version": record.targetVersion, "build": record.targetBuild,
-                "snapshot": record.snapshot, "journal": VPhoneOTAUpdate.directory(of: bundle).path,
-                "operation_id": record.operationID.map { $0 as Any } ?? NSNull(),
-            ]
-            print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self))
+            try report(bundle)
         }
+    }
+
+    private func report(_ bundle: VPhoneBundle) throws {
+        let record = try VPhoneOTAUpdate.read(of: bundle)
+        if let operationID { try VPhoneOTAUpdate.requireOperation(operationID, record: record) }
+        let result: [String: Any] = [
+            "machine": name, "phase": record.phase.rawValue,
+            "version": record.targetVersion, "build": record.targetBuild,
+            "snapshot": record.snapshot, "journal": VPhoneOTAUpdate.directory(of: bundle).path,
+            "operation_id": record.operationID.map { $0 as Any } ?? NSNull(),
+        ]
+        print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self))
     }
 
     private func call(_ bundle: VPhoneBundle, _ method: String, _ params: [String: Any] = [:], timeout: Int = 30) throws -> [String: Any] {
@@ -197,6 +227,7 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
     }
 
     private func prepare(_ original: VPhoneBundle) throws {
+        try original.requireLocalDisk(for: "OTA firmware preparation")
         guard let iphoneSource, let cloudosSource, let source else {
             throw ValidationError("prepare requires --iphone-source, --cloudos-source and --source (full OTA).")
         }
