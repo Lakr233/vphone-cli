@@ -20,13 +20,53 @@ static void usb_rpc_send_reply(int fd, uint32_t op, uint32_t seq,
     hdr.seq = seq;
     hdr.status = status;
     hdr.payload_len = payload_len;
-    if (!vphone_usb_int_fd_write_exact(fd, &hdr, sizeof(hdr), 5000)) return;
+    struct iovec iov[2];
+    int n = 1;
+    iov[0].iov_base = &hdr;
+    iov[0].iov_len = sizeof(hdr);
     if (payload && payload_len > 0) {
-        (void)vphone_usb_int_fd_write_exact(fd, payload, payload_len, 5000);
+        iov[1].iov_base = (void *)payload;
+        iov[1].iov_len = payload_len;
+        n = 2;
     }
+    (void)vphone_usb_int_fd_writev_exact(fd, iov, n, 5000);
 }
 
-static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
+typedef struct {
+    uint8_t *body;
+    size_t   body_cap;
+    uint8_t *xfer;
+    size_t   xfer_cap;
+    uint8_t *rep;
+    size_t   rep_cap;
+} usb_rpc_scratch_t;
+
+static uint8_t *usb_rpc_scratch_ensure(uint8_t **buf, size_t *cap, size_t need) {
+    if (need == 0) return *buf;
+    if (*cap >= need && *buf != NULL) return *buf;
+    size_t next = (*cap == 0) ? 4096U : *cap;
+    while (next < need) {
+        if (next > SIZE_MAX / 2U) {
+            next = need;
+            break;
+        }
+        next *= 2U;
+    }
+    uint8_t *grown = (uint8_t *)realloc(*buf, next);
+    if (!grown) return NULL;
+    *buf = grown;
+    *cap = next;
+    return grown;
+}
+
+static void usb_rpc_scratch_free(usb_rpc_scratch_t *s) {
+    free(s->body);
+    free(s->xfer);
+    free(s->rep);
+    memset(s, 0, sizeof(*s));
+}
+
+static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd, usb_rpc_scratch_t *scratch) {
     vphone_usb_rpc_hdr_t hdr;
     if (!vphone_usb_int_fd_read_exact(cfd, &hdr, sizeof(hdr), 30000)) return false;
     if (hdr.magic != VPHONE_USB_RPC_MAGIC || hdr.version != VPHONE_USB_RPC_VERSION ||
@@ -37,13 +77,12 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
 
     uint8_t *body = NULL;
     if (hdr.payload_len > 0) {
-        body = (uint8_t *)malloc(hdr.payload_len);
+        body = usb_rpc_scratch_ensure(&scratch->body, &scratch->body_cap, hdr.payload_len);
         if (!body) {
             usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
             return false;
         }
         if (!vphone_usb_int_fd_read_exact(cfd, body, hdr.payload_len, 10000)) {
-            free(body);
             return false;
         }
     }
@@ -81,12 +120,13 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
         }
         uint8_t *xfer_buf = NULL;
         if (req.w_length > 0) {
-            xfer_buf = (uint8_t *)calloc(1, req.w_length);
+            xfer_buf = usb_rpc_scratch_ensure(&scratch->xfer, &scratch->xfer_cap, req.w_length);
             if (!xfer_buf) {
                 usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
                 break;
             }
-            if (!is_in) memcpy(xfer_buf, body + sizeof(req), req.w_length);
+            if (is_in) memset(xfer_buf, 0, req.w_length);
+            else memcpy(xfer_buf, body + sizeof(req), req.w_length);
         }
         uint32_t transferred = 0;
         int32_t st = vphone_usb_int_do_control_transfer(usb, req.bm_request_type, req.b_request,
@@ -95,17 +135,15 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
                                                         &transferred);
         uint32_t rep_data_len = (st == VPHONE_USB_STATUS_OK && is_in) ? transferred : 0U;
         uint32_t rep_len = (uint32_t)sizeof(vphone_usb_rpc_xfer_rep_t) + rep_data_len;
-        uint8_t *rep = (uint8_t *)malloc(rep_len);
+        uint8_t *rep = usb_rpc_scratch_ensure(&scratch->rep, &scratch->rep_cap, rep_len);
         if (rep) {
             vphone_usb_rpc_xfer_rep_t xrep = { .transferred = transferred };
             memcpy(rep, &xrep, sizeof(xrep));
             if (rep_data_len > 0 && xfer_buf) memcpy(rep + sizeof(xrep), xfer_buf, rep_data_len);
             usb_rpc_send_reply(cfd, hdr.op, hdr.seq, st, rep, rep_len);
-            free(rep);
         } else {
             usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
         }
-        free(xfer_buf);
         break;
     }
     case VPHONE_USB_OP_BULK_TRANSFER: {
@@ -123,29 +161,31 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
         }
         uint8_t *xfer_buf = NULL;
         if (req.length > 0) {
-            xfer_buf = (uint8_t *)calloc(1, req.length);
-            if (!xfer_buf) {
-                usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
-                break;
+            if (!is_in) {
+                xfer_buf = body + sizeof(req);
+            } else {
+                xfer_buf = usb_rpc_scratch_ensure(&scratch->xfer, &scratch->xfer_cap, req.length);
+                if (!xfer_buf) {
+                    usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
+                    break;
+                }
+                memset(xfer_buf, 0, req.length);
             }
-            if (!is_in) memcpy(xfer_buf, body + sizeof(req), req.length);
         }
         uint32_t transferred = 0;
         int32_t st = vphone_usb_int_do_bulk_transfer(usb, req.endpoint, xfer_buf,
                                                      req.length, req.timeout_ms, &transferred);
         uint32_t rep_data_len = (st == VPHONE_USB_STATUS_OK && is_in) ? transferred : 0U;
         uint32_t rep_len = (uint32_t)sizeof(vphone_usb_rpc_xfer_rep_t) + rep_data_len;
-        uint8_t *rep = (uint8_t *)malloc(rep_len);
+        uint8_t *rep = usb_rpc_scratch_ensure(&scratch->rep, &scratch->rep_cap, rep_len);
         if (rep) {
             vphone_usb_rpc_xfer_rep_t xrep = { .transferred = transferred };
             memcpy(rep, &xrep, sizeof(xrep));
             if (rep_data_len > 0 && xfer_buf) memcpy(rep + sizeof(xrep), xfer_buf, rep_data_len);
             usb_rpc_send_reply(cfd, hdr.op, hdr.seq, st, rep, rep_len);
-            free(rep);
         } else {
             usb_rpc_send_reply(cfd, hdr.op, hdr.seq, VPHONE_USB_STATUS_IO_ERROR, NULL, 0);
         }
-        free(xfer_buf);
         break;
     }
     case VPHONE_USB_OP_RESET: {
@@ -204,7 +244,6 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
         break;
     }
 
-    free(body);
     return true;
 }
 
@@ -222,6 +261,9 @@ static void *usb_rpc_client_thread(void *arg) {
     int slot = ca->slot;
     free(ca);
 
+    usb_rpc_scratch_t scratch;
+    memset(&scratch, 0, sizeof(scratch));
+
     while (!atomic_load(&usb->stop)) {
         struct pollfd pfd = { .fd = cfd, .events = POLLIN };
         int pr = poll(&pfd, 1, 250);
@@ -233,8 +275,10 @@ static void *usb_rpc_client_thread(void *arg) {
         if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
             if (!(pfd.revents & POLLIN)) break;
         }
-        if (!usb_rpc_handle_one(usb, cfd)) break;
+        if (!usb_rpc_handle_one(usb, cfd, &scratch)) break;
     }
+
+    usb_rpc_scratch_free(&scratch);
 
     /* Detach FD from tracking table before close so teardown cannot shutdown a reused FD */
     pthread_mutex_lock(&usb->lock);
@@ -276,6 +320,9 @@ void *vphone_usb_int_rpc_server_main(void *arg) {
             int cfd = accept(usb->usb_listen_fd, NULL, NULL);
             if (cfd >= 0) {
                 vphone_usb_int_set_nosigpipe(cfd);
+                int sock_buf = 512 * 1024;
+                (void)setsockopt(cfd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
+                (void)setsockopt(cfd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
                 usb_rpc_client_arg_t *ca = (usb_rpc_client_arg_t *)malloc(sizeof(*ca));
                 if (!ca) {
                     close(cfd);

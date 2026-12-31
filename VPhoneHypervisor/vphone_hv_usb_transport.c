@@ -140,9 +140,8 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
             }
             usb->evt_head = ev->next;
             if (!usb->evt_head) usb->evt_tail = NULL;
+            vphone_usb_int_evt_free_locked(usb, ev);
             pthread_mutex_unlock(&usb->lock);
-            free(ev->payload);
-            free(ev);
             continue;
         }
 
@@ -174,12 +173,9 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                     if (!usb->evt_tail) usb->evt_tail = ev;
                 } else {
                     usb_fail_dropped_evt_locked(usb, ev);
+                    vphone_usb_int_evt_free_locked(usb, ev);
                 }
                 pthread_mutex_unlock(&usb->lock);
-                if (stale) {
-                    free(ev->payload);
-                    free(ev);
-                }
                 break;
             }
 
@@ -200,12 +196,11 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                         if (!usb->evt_tail) usb->evt_tail = ev;
                     } else {
                         usb_fail_dropped_evt_locked(usb, ev);
+                        vphone_usb_int_evt_free_locked(usb, ev);
                     }
                     pthread_mutex_unlock(&usb->lock);
-                    if (stale) {
-                        free(ev->payload);
-                        free(ev);
-                        if (stop_or_switched) break;
+                    if (stale && stop_or_switched) {
+                        break;
                     }
                     continue;
                 }
@@ -214,18 +209,16 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                         ev->hdr.type, ev->hdr.endpoint,
                         (unsigned)(sizeof(ev->hdr) + (ev->has_setup ? 8U : 0U) + ev->payload_len),
                         w_cap);
+                pthread_mutex_lock(&usb->lock);
                 if (ev->hdr.type == VPHONE_USB_EVT_TRANSFER) {
-                    pthread_mutex_lock(&usb->lock);
                     usb_fail_dropped_evt_locked(usb, ev);
-                    pthread_mutex_unlock(&usb->lock);
                 }
-                free(ev->payload);
-                free(ev);
+                vphone_usb_int_evt_free_locked(usb, ev);
+                pthread_mutex_unlock(&usb->lock);
                 continue;
             }
             atomic_fetch_add_explicit(&usb->stat_vq0, 1ULL, memory_order_relaxed);
-            free(ev->payload);
-            free(ev);
+            vphone_usb_int_evt_free(usb, ev);
             continue;
         }
 

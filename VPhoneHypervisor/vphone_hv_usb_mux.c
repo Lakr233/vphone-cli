@@ -35,7 +35,7 @@ static void usbmux_client_close_if_match(vphone_usb_t *usb, usbmux_client_t *cli
 
 /* Flush queued outbound bytes non-blocking (ONLY called on usbmuxd_server_main thread). */
 static bool usbmux_try_flush_client(vphone_usb_t *usb, usbmux_client_t *cli, int cfd) {
-    uint8_t tmp[16384];
+    uint8_t tmp[65536];
     for (;;) {
         pthread_mutex_lock(&usb->lock);
         if (!cli->active || cli->fd != cfd) {
@@ -326,8 +326,9 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
             if (cfd >= 0) {
                 vphone_usb_int_set_nosigpipe(cfd);
                 vphone_usb_int_set_nonblock(cfd);
-                int rcv = 128 * 1024;
-                (void)setsockopt(cfd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv));
+                int sock_buf = 2 * 1024 * 1024;
+                (void)setsockopt(cfd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
+                (void)setsockopt(cfd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
                 pthread_mutex_lock(&usb->lock);
                 int slot = -1;
                 for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
@@ -386,7 +387,7 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
                 if (!established || wnd_avail <= 0) continue;
                 /* Match AppleUSBDeviceMux TCP MSS (16332B; total mux+tcp+payload = 16368B <= 16 KiB). */
                 uint8_t chunk[16332];
-                for (int burst = 0; burst < 32 && wnd_avail > 0; burst++) {
+                for (int burst = 0; burst < 256 && wnd_avail > 0; burst++) {
                     size_t want = (size_t)wnd_avail < sizeof(chunk) ? (size_t)wnd_avail : sizeof(chunk);
                     ssize_t n = recv(cfd, chunk, want, MSG_DONTWAIT);
                     if (n > 0) {
@@ -402,14 +403,17 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
                             (uint32_t)n
                         ) : VPHONE_USB_STATUS_NO_DEVICE;
                         if (tx_st == VPHONE_USB_STATUS_OK) {
+                            bool has_ack = false;
                             pthread_mutex_lock(&usb->lock);
                             if (cli->active && cli->fd == cfd && !cli->close_after_flush) {
                                 wnd_avail = usbmux_client_wnd_avail_locked(cli);
                                 ep_out = usb->mux_ep_out;
+                                has_ack = cli->pending_ack;
                             } else {
                                 wnd_avail = 0;
                             }
                             pthread_mutex_unlock(&usb->lock);
+                            if (has_ack) break;
                         } else {
                             pthread_mutex_lock(&usb->lock);
                             bool closing_gracefully = cli->active && cli->fd == cfd &&

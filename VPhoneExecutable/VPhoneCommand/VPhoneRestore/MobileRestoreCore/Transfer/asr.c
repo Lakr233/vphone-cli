@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <libimobiledevice/libimobiledevice.h>
@@ -487,58 +488,209 @@ void vphone_restore_asr_sha1(const void *data, size_t size,
 #pragma clang diagnostic pop
 }
 
-int asr_send_payload(asr_client_t asr, ipsw_file_handle_t file)
+#define ASR_RING_SLOTS 8
+
+typedef struct {
+	char* data;
+	uint32_t payload_size;
+	uint32_t send_size;
+} asr_ring_slot_t;
+
+typedef struct {
+	ipsw_file_handle_t file;
+	uint64_t length;
+	uint8_t checksum_chunks;
+
+	asr_ring_slot_t slots[ASR_RING_SLOTS];
+	int head;
+	int tail;
+	int count;
+	int done;
+	int read_error;
+	int abort;
+
+	pthread_mutex_t lock;
+	pthread_cond_t not_empty;
+	pthread_cond_t not_full;
+} asr_pipeline_t;
+
+static void* asr_producer_main(void* arg)
 {
-	char *data = NULL;
-	uint64_t i, length, bytes = 0;
-	double progress = 0;
-
-	length = ipsw_file_size(file);
-	ipsw_file_seek(file, 0, SEEK_SET);
-
-	data = (char*)malloc(ASR_PAYLOAD_CHUNK_SIZE + 20);
-
-	i = length;
+	asr_pipeline_t* p = (asr_pipeline_t*)arg;
+	uint64_t remaining = p->length;
 	int retry = 10;
-	while(i > 0 && retry >= 0) {
-		uint32_t size = ASR_PAYLOAD_CHUNK_SIZE;
-		uint32_t sendsize = 0;
 
-		if (i < ASR_PAYLOAD_CHUNK_SIZE) {
-			size = (uint32_t)i;
+	while (remaining > 0 && retry >= 0) {
+		pthread_mutex_lock(&p->lock);
+		while (p->count == ASR_RING_SLOTS && !p->abort) {
+			pthread_cond_wait(&p->not_full, &p->lock);
 		}
+		if (p->abort) {
+			pthread_mutex_unlock(&p->lock);
+			return NULL;
+		}
+		int idx = p->tail;
+		pthread_mutex_unlock(&p->lock);
 
-		if (ipsw_file_read(file, data, size) != (int64_t)size) {
+		uint32_t size = ASR_PAYLOAD_CHUNK_SIZE;
+		if (remaining < ASR_PAYLOAD_CHUNK_SIZE) {
+			size = (uint32_t)remaining;
+		}
+		char* buf = p->slots[idx].data;
+		if (ipsw_file_read(p->file, buf, size) != (int64_t)size) {
 			logger(LL_ERROR, "Error reading filesystem\n");
 			retry--;
-			/* Read the same chunk again: the next one would skip what this
-			 * read left out. */
-			ipsw_file_seek(file, (int64_t)(length - i), SEEK_SET);
+			ipsw_file_seek(p->file, (int64_t)(p->length - remaining), SEEK_SET);
 			continue;
 		}
 
-		sendsize = size;
-		if (asr->checksum_chunks) {
-			vphone_restore_asr_sha1(data, size, (uint8_t*)(data+size));
+		uint32_t sendsize = size;
+		if (p->checksum_chunks) {
+			vphone_restore_asr_sha1(buf, size, (uint8_t*)(buf + size));
 			sendsize += 20;
 		}
-		if (asr_send_buffer(asr, data, sendsize) < 0) {
-			/* Part of it may have gone out: sending this chunk or the next
-			 * one now would corrupt the stream, so stop. */
+		p->slots[idx].payload_size = size;
+		p->slots[idx].send_size = sendsize;
+		remaining -= size;
+
+		pthread_mutex_lock(&p->lock);
+		p->tail = (p->tail + 1) % ASR_RING_SLOTS;
+		p->count++;
+		pthread_cond_signal(&p->not_empty);
+		pthread_mutex_unlock(&p->lock);
+	}
+
+	pthread_mutex_lock(&p->lock);
+	if (remaining > 0) {
+		p->read_error = 1;
+	}
+	p->done = 1;
+	pthread_cond_signal(&p->not_empty);
+	pthread_mutex_unlock(&p->lock);
+	return NULL;
+}
+
+int asr_send_payload(asr_client_t asr, ipsw_file_handle_t file)
+{
+	uint64_t length = ipsw_file_size(file);
+	uint64_t bytes = 0;
+	double progress = 0;
+
+	ipsw_file_seek(file, 0, SEEK_SET);
+
+	int fd = -1;
+	if (idevice_connection_get_fd(asr->connection, &fd) == IDEVICE_E_SUCCESS && fd >= 0) {
+		int sndbuf = 2 * 1024 * 1024;
+		(void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+	}
+
+	asr_pipeline_t pipe;
+	memset(&pipe, 0, sizeof(pipe));
+	pipe.file = file;
+	pipe.length = length;
+	pipe.checksum_chunks = asr->checksum_chunks;
+
+	size_t slot_stride = (size_t)ASR_PAYLOAD_CHUNK_SIZE + 20U;
+	char* slab = (char*)malloc(slot_stride * ASR_RING_SLOTS);
+	if (slab == NULL) {
+		logger(LL_ERROR, "Out of memory allocating ASR pipeline buffer\n");
+		return -1;
+	}
+	for (int s = 0; s < ASR_RING_SLOTS; s++) {
+		pipe.slots[s].data = slab + (size_t)s * slot_stride;
+	}
+
+	pthread_mutex_init(&pipe.lock, NULL);
+	pthread_cond_init(&pipe.not_empty, NULL);
+	pthread_cond_init(&pipe.not_full, NULL);
+
+	pthread_t producer;
+	int created = (pthread_create(&producer, NULL, asr_producer_main, &pipe) == 0);
+	int send_failed = 0;
+
+	if (!created) {
+		/* Fallback to synchronous single-buffer send if thread creation fails. */
+		char* data = slab;
+		uint64_t i = length;
+		int retry = 10;
+		while (i > 0 && retry >= 0) {
+			uint32_t size = (i < ASR_PAYLOAD_CHUNK_SIZE) ? (uint32_t)i : ASR_PAYLOAD_CHUNK_SIZE;
+			if (ipsw_file_read(file, data, size) != (int64_t)size) {
+				logger(LL_ERROR, "Error reading filesystem\n");
+				retry--;
+				ipsw_file_seek(file, (int64_t)(length - i), SEEK_SET);
+				continue;
+			}
+			uint32_t sendsize = size;
+			if (asr->checksum_chunks) {
+				vphone_restore_asr_sha1(data, size, (uint8_t*)(data + size));
+				sendsize += 20;
+			}
+			if (asr_send_buffer(asr, data, sendsize) < 0) {
+				logger(LL_ERROR, "Unable to send filesystem payload chunk\n");
+				send_failed = 1;
+				break;
+			}
+			bytes += size;
+			progress = ((double)bytes / (double)length);
+			if (asr->progress_cb && ((int)(progress * 100) > asr->lastprogress)) {
+				asr->progress_cb(progress, asr->progress_cb_data);
+				asr->lastprogress = (int)(progress * 100);
+			}
+			i -= size;
+		}
+		pthread_cond_destroy(&pipe.not_full);
+		pthread_cond_destroy(&pipe.not_empty);
+		pthread_mutex_destroy(&pipe.lock);
+		free(slab);
+		return (!send_failed && i == 0) ? 0 : -1;
+	}
+
+	while (1) {
+		pthread_mutex_lock(&pipe.lock);
+		while (pipe.count == 0 && !pipe.done) {
+			pthread_cond_wait(&pipe.not_empty, &pipe.lock);
+		}
+		if (pipe.count == 0 && pipe.done) {
+			pthread_mutex_unlock(&pipe.lock);
+			break;
+		}
+		int idx = pipe.head;
+		uint32_t payload_size = pipe.slots[idx].payload_size;
+		uint32_t send_size = pipe.slots[idx].send_size;
+		const char* buf = pipe.slots[idx].data;
+		pthread_mutex_unlock(&pipe.lock);
+
+		if (asr_send_buffer(asr, buf, send_size) < 0) {
 			logger(LL_ERROR, "Unable to send filesystem payload chunk\n");
+			send_failed = 1;
+			pthread_mutex_lock(&pipe.lock);
+			pipe.abort = 1;
+			pthread_cond_signal(&pipe.not_full);
+			pthread_mutex_unlock(&pipe.lock);
 			break;
 		}
 
-		bytes += size;
-		progress = ((double)bytes / (double)length);
-		if (asr->progress_cb && ((int)(progress*100) > asr->lastprogress)) {
-			asr->progress_cb(progress, asr->progress_cb_data);
-			asr->lastprogress = (int)(progress*100);
-		}
+		pthread_mutex_lock(&pipe.lock);
+		pipe.head = (pipe.head + 1) % ASR_RING_SLOTS;
+		pipe.count--;
+		pthread_cond_signal(&pipe.not_full);
+		pthread_mutex_unlock(&pipe.lock);
 
-		i -= size;
+		bytes += payload_size;
+		progress = ((double)bytes / (double)length);
+		if (asr->progress_cb && ((int)(progress * 100) > asr->lastprogress)) {
+			asr->progress_cb(progress, asr->progress_cb_data);
+			asr->lastprogress = (int)(progress * 100);
+		}
 	}
 
-	free(data);
-	return (i == 0) ? 0 : -1;
+	pthread_join(producer, NULL);
+	int ok = (!send_failed && !pipe.read_error && bytes == length);
+
+	pthread_cond_destroy(&pipe.not_full);
+	pthread_cond_destroy(&pipe.not_empty);
+	pthread_mutex_destroy(&pipe.lock);
+	free(slab);
+	return ok ? 0 : -1;
 }
