@@ -12,7 +12,7 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         commandName: "network",
         abstract: "Inspect the NIC, change link state, or condition VM traffic",
         discussion: """
-        Without options, prints the NIC's state. --mode switches the running VM to nat, tunnel \
+        Without options, prints the NIC's state. --mode switches the running VM to nat, bridged, tunnel \
         or none without restarting it, and saves the choice for the next launch. --link down \
         unplugs the guest's cable and --link up plugs it back in; the guest sees the link drop \
         and come back. Neither --link nor conditioner options are saved.
@@ -22,7 +22,7 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String?
     @Option(name: .long, help: "up | down") var link: String?
-    @Option(name: .long, help: "nat | tunnel | none: switch the running VM's network now, saved for the next launch")
+    @Option(name: .long, help: "nat | bridged | tunnel | none: switch the running VM's network now, saved for the next launch")
     var mode: String?
     @Flag(name: .shortAndLong, help: "Emit JSON") var json = false
 
@@ -75,8 +75,8 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         if let link, link != "up", link != "down" {
             throw ValidationError("--link must be up or down.")
         }
-        if let mode, !["nat", "tunnel", "none"].contains(mode) {
-            throw ValidationError("--mode must be nat, tunnel or none.")
+        if let mode, !["nat", "bridged", "tunnel", "none"].contains(mode) {
+            throw ValidationError("--mode must be nat, bridged, tunnel or none.")
         }
         if mode != nil, !settings.isEmpty || link != nil {
             throw ValidationError("Use --mode separately from link and conditioner options.")

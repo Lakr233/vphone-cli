@@ -522,10 +522,8 @@ struct ManifestTests {
         #expect(loaded.networkConfig.macAddress == "02:11:22:33:44:55")
     }
 
-    /// A 2.x configuration may still carry the backend it ran on, bridged
-    /// networking with its interface, and the nat peers flag. It loads: the
-    /// backend and the flags are ignored, bridged becomes nat, and the Apple
-    /// ROMs it names stay named until `adoptBundledROMs` replaces them.
+    /// A 2.x configuration may still carry the backend it ran on and the nat
+    /// peers flag. Bridged stays bridged, including its LAN address.
     @Test func `decodes a 2.x manifest with a backend and bridged networking`() throws {
         let data = try PropertyListEncoder().encode(sampleManifest())
         var plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
@@ -539,21 +537,14 @@ struct ManifestTests {
         let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
 
         let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: legacy)
-        #expect(loaded.networkConfig.mode == .nat)
-        #expect(loaded.networkConfig.ipv4 == nil, "the LAN address bridged used is dropped")
+        #expect(loaded.networkConfig.mode == .bridged)
+        #expect(loaded.networkConfig.bridgeInterface == "en0")
+        #expect(loaded.networkConfig.ipv4?.address == "203.0.113.50")
         #expect(loaded.cpuCount == 8)
         #expect(loaded.romImages?.avpBooter == "AVPBooter.vresearch1.bin")
         #expect(loaded.romImages?.avpSEPBooter == "AVPSEPBooter.vresearch1.bin")
-
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .xml
-        let rewritten = try #require(String(data: encoder.encode(loaded), encoding: .utf8))
-        for key in ["backend", "bridgeInterface", "reachesPeers", "bridged"] {
-            #expect(!rewritten.contains(key))
-        }
     }
 
-    /// Only a bridged configuration loses its fixed address; nat keeps it.
     @Test func `a nat configuration keeps its fixed address`() throws {
         let loaded = try decodeManifest(networkConfig: [
             "mode": "nat", "macAddress": "",

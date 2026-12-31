@@ -151,6 +151,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                     [
                         ("nat", String(localized: "NAT")),
                         ("tunnel", String(localized: "Tunnel")),
+                        ("bridged", String(localized: "Bridged")),
                         ("none", String(localized: "None")),
                     ],
                     selected: draft.network,

@@ -8,7 +8,7 @@ vphone 1.x 和 2.x 已弃用，不再获得修复。没有任何 Mac 需要它�
 
 虚拟机会有以下变化：
 
-- **网络：** 3.x 没有 `bridged` 模式。这样的虚拟机会以 `nat` 启动，它的固定地址会被丢弃，因为那是局域网中的地址。它会通过 DHCP 获取地址；如有需要，请用 [`vm config --ip`](../networking/addresses.md) 重新设置固定地址。
+- **网络：** 2.x 的 `bridged` 虚拟机仍以 `bridged` 启动。客户机仍在局域网上获取地址。
 - **启动 ROM：** 2.x 设为使用 Apple 启动 ROM 的虚拟机会改用 bundle 自带的 OpenAVB 和 OpenSEP 启动。
 - **补丁计划：** 更新客户机环境需要虚拟机记录的 `PatchPlan.plist`。2.1.0 之前创建的虚拟机没有该文件，无法使用这项更新；更改它们的 bundle 时，请关闭 **Update guest environment**（更新客户机环境）。不要在这样的虚拟机上运行 `fw set-patches`，否则 `cfw update-kernel` 也会拒绝它。
 - **屏幕：** 用较旧的 bundle 创建的 iPhone17,3 虚拟机保留其配置中记录的 1290x2796 面板。新建的虚拟机使用 iPhone 16 的 1179x2556 面板。

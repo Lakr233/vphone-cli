@@ -58,8 +58,8 @@ enum VPhoneRuntimeVersion {
     }
 
     /// Schema version 2 is read by every vphone from 2.0 on. 3.0 dropped the
-    /// settings it no longer has (the backend, bridged networking) without a
-    /// new schema: a configuration that still carries them loads.
+    /// backend setting without a new schema: a configuration that still
+    /// carries it loads.
     static func requireSchema2Reader() throws {
         let parts = current.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2, let major = Int(parts[0]), major >= 2,
@@ -296,10 +296,14 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         /// that subnet so it reaches the guest at the guest's own address. Nil,
         /// the default, offers none. See `VPhoneNetworking.plan`.
         public let hostLinkPort: Int?
+        /// Host interface a `bridged` guest is attached to, for example `en0`.
+        /// Nil in every other mode.
+        public let bridgeInterface: String?
 
-        /// Both modes with a NIC carry it in this process, as a userspace
+        /// `nat` and `tunnel` carry the NIC in this process, as a userspace
         /// network whose egress leaves through ordinary host sockets, so it
-        /// follows the host's routing table and therefore a VPN.
+        /// follows the host's routing table and therefore a VPN. `bridged`
+        /// attaches the NIC to a host interface through a root vmnet relay.
         public enum NetworkMode: String, Codable, Sendable {
             case nat
             /// Not supported: `VPhoneNetworking.plan` refuses it. It decodes so
@@ -309,20 +313,12 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             /// `nat` that can also carry the guest's traffic through a SOCKS5
             /// proxy (`intercept`).
             case tunnel
+            /// The guest is attached to a host interface and takes an address
+            /// on that LAN. Needs a root vmnet relay.
+            case bridged
             /// No network device. Named `off` (not `none`) so a `NetworkMode?`
             /// literal `.none` can't silently bind to `Optional.none`.
             case off = "none"
-
-            /// 2.x also had `bridged`, which needed Virtualization.framework.
-            /// A configuration that still names it loads as `nat`.
-            public init(from decoder: Decoder) throws {
-                let container = try decoder.singleValueContainer()
-                let raw = try container.decode(String.self)
-                guard let mode = NetworkMode(rawValue: raw == "bridged" ? NetworkMode.nat.rawValue : raw) else {
-                    throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown network mode '\(raw)'.")
-                }
-                self = mode
-            }
         }
 
         public static let `default` = NetworkConfig(mode: .nat, macAddress: "")
@@ -331,19 +327,14 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             case mode, macAddress, ipv4, portForwards, localHostName, resolvesMacName, reachesPeers
             case intercept, interceptBlockQUIC, interceptUDP, interceptDNS
             case hostLinkPort
+            case bridgeInterface
         }
 
-        /// A 2.x `bridged` configuration loads as `nat` without its fixed
-        /// address: that address, router and DNS were the LAN's, and on the
-        /// in-process network they would take over the Mac's own subnet (or,
-        /// when public, stop the machine from booting). DHCP hands out one
-        /// instead.
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            let bridged = (try? container.decode(String.self, forKey: .mode)) == "bridged"
             mode = try container.decode(NetworkMode.self, forKey: .mode)
             macAddress = try container.decode(String.self, forKey: .macAddress)
-            ipv4 = bridged ? nil : try container.decodeIfPresent(IPv4Config.self, forKey: .ipv4)
+            ipv4 = try container.decodeIfPresent(IPv4Config.self, forKey: .ipv4)
             portForwards = try container.decodeIfPresent([PortForward].self, forKey: .portForwards)
             localHostName = try container.decodeIfPresent(String.self, forKey: .localHostName)
             resolvesMacName = try container.decodeIfPresent(Bool.self, forKey: .resolvesMacName)
@@ -353,6 +344,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptUDP = try container.decodeIfPresent(Bool.self, forKey: .interceptUDP)
             interceptDNS = try container.decodeIfPresent(String.self, forKey: .interceptDNS)
             hostLinkPort = try container.decodeIfPresent(Int.self, forKey: .hostLinkPort)
+            bridgeInterface = try container.decodeIfPresent(String.self, forKey: .bridgeInterface)
         }
 
         public init(
@@ -368,6 +360,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptUDP: Bool? = nil,
             interceptDNS: String? = nil,
             hostLinkPort: Int? = nil,
+            bridgeInterface: String? = nil,
         ) {
             self.mode = mode
             self.macAddress = macAddress
@@ -381,6 +374,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             self.interceptUDP = interceptUDP
             self.interceptDNS = interceptDNS
             self.hostLinkPort = hostLinkPort
+            self.bridgeInterface = bridgeInterface
         }
 
         /// The same configuration with one field replaced.
@@ -397,6 +391,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             interceptUDP: Bool? = nil,
             interceptDNS: String?? = nil,
             hostLinkPort: Int?? = nil,
+            bridgeInterface: String?? = nil,
         ) -> NetworkConfig {
             NetworkConfig(
                 mode: mode ?? self.mode,
@@ -411,6 +406,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
                 interceptUDP: interceptUDP ?? self.interceptUDP,
                 interceptDNS: interceptDNS ?? self.interceptDNS,
                 hostLinkPort: hostLinkPort ?? self.hostLinkPort,
+                bridgeInterface: bridgeInterface ?? self.bridgeInterface,
             )
         }
 

@@ -101,6 +101,10 @@ done
 /bin/cp -R "$TARGET_BUILD_DIR/GhosttyKit_GhosttyTerminal.bundle" \
     "$resources/GhosttyKit_GhosttyTerminal.bundle"
 /bin/cp "$command_products/vphone-cli" "$macos/vphone-cli"
+/usr/bin/xcrun clang -arch arm64 -mmacosx-version-min=15.0 -O2 -Wall -Werror \
+    -fobjc-arc -framework vmnet \
+    -o "$macos/vphone-vmnet-relay" \
+    "$root/VPhoneExecutable/VPhoneCommand/VPhoneVmnetRelay/VPhoneVmnetRelay.c"
 # kmutil of another macOS, inserted into its ad hoc signed copy to link a
 # kernelcache mix as the user (KernelCollectionToolchain). Universal arm64e +
 # arm64e.x1 when Xcode supports arm64e.x1, so M6 / macOS 27 X1-only hosts can
@@ -291,6 +295,7 @@ compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 
 /usr/bin/codesign --force --sign - "$frameworks/VPhonePatchKit.framework"
 /usr/bin/codesign --force --sign - "$macos/vphone-cli"
+/usr/bin/codesign --force --sign - "$macos/vphone-vmnet-relay"
 /usr/bin/codesign --force --sign - --entitlements "$root/VPhoneDaemon/Configuration/VPhoneDaemon.entitlements" "$guest/vphoned"
 /usr/bin/codesign --force --sign - --entitlements "$root/VPhoneDaemon/Configuration/VPhoneDaemon.entitlements" "$guest/vphoned-tvos"
 /usr/bin/codesign --force --sign - --entitlements "$root/VPhoneDaemon/Configuration/VPhoneDaemon.entitlements" "$guest/vphoned-visionos"

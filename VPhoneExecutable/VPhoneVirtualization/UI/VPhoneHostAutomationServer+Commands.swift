@@ -121,10 +121,10 @@ extension VPhoneHostAutomationServer {
                 var proxyingDisabled = false
                 if let mode = json["mode"] {
                     guard let text = mode as? String,
-                          ["nat", "tunnel", "none"].contains(text),
+                          ["nat", "bridged", "tunnel", "none"].contains(text),
                           let networkMode = VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode(rawValue: text)
                     else {
-                        return Self.makeReply(ok: false, error: "mode must be nat, tunnel or none")
+                        return Self.makeReply(ok: false, error: "mode must be nat, bridged, tunnel or none")
                     }
                     guard let onNetworkModeChange else {
                         return Self.makeReply(ok: false, error: "the network mode cannot be changed in DFU mode")

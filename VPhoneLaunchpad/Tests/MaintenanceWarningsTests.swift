@@ -15,6 +15,7 @@ struct MaintenanceWarningsTests {
         "/dev/disk8  \tGUID_partition_scheme",
         "[*] Guest Environment Update: fz-b",
         "  [·] usr/lib/libmisfix.plist: already present, left as it is",
+        "  [·] system-campo-cfw-entitlements: Campo not on this VM, left out",
         "      [+] 0x1BDD2: 2573 -> 4141 (\"%s/%s.gl\" -> \"%s/AA.gl\")",
         "  [+] seputil gigalocker name pinned to \"AA.gl\"",
         "  [!] system-launchd-cfw-jetsam: patch step failed, left in its prior state: not found",

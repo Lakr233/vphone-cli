@@ -109,6 +109,19 @@ nonisolated protocol VPhoneLaunchpadHelperProtocol {
         reply: @escaping @Sendable (Int32, String?) -> Void,
     )
 
+    /// Starts `vphone-vmnet-relay` from a store bundle as root, for one
+    /// machine the caller owns. The relay binds that machine's vmnet socket
+    /// and bridges the named host interface. Replies with an error message,
+    /// or nil on success.
+    func startBridgedRelay(
+        authorization: Data,
+        bundleVersion: String,
+        machineName: String,
+        libraryRoot: String,
+        interface: String,
+        reply: @escaping @Sendable (String?) -> Void,
+    )
+
     /// Runs `vphone-cli vm leases --release-orphans --json` from a store
     /// bundle as root, against the machines of `libraryRoots`, each of which
     /// the caller must own. It removes the DHCP leases on the shared NAT

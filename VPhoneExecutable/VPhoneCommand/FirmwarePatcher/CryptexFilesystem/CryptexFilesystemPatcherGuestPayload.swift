@@ -362,7 +362,7 @@ extension CryptexFilesystemPatcher {
         let target = try pinTargetMount(targetMount)
         let relative = CustomFirmwareDebugserver.guestPath
         guard try target.isRegularFile(relative) else {
-            print("  [!] debugserver absent in the merged image; re-sign skipped")
+            print("  [·] debugserver: not in the merged image, left out")
             return
         }
         try editGuestFile(relative, targetMount: targetMount, mode: 0o755) { file in

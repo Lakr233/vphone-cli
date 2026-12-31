@@ -86,6 +86,12 @@ final class VPhoneLaunchpadHelperClient {
         throw NotHere()
     }
 
+    func startBridgedRelay(
+        bundleVersion _: String, machineName _: String, libraryRoot _: String, interface _: String,
+    ) async throws {
+        throw NotHere()
+    }
+
     func releaseOrphanedLeases(bundleVersion _: String, libraryRoots _: [String]) async throws -> Data {
         throw NotHere()
     }

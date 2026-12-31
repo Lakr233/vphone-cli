@@ -45,6 +45,7 @@ final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
         [
             ("nat", String(localized: "NAT")),
             ("tunnel", String(localized: "Tunnel")),
+            ("bridged", String(localized: "Bridged")),
             ("none", String(localized: "None")),
         ]
     }
@@ -54,6 +55,7 @@ final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
         switch mode {
         case "nat": String(localized: "The guest shares this Mac's connection, and its traffic follows the Mac's VPN.")
         case "tunnel": String(localized: "Like NAT, and the guest's TCP can also be sent through a SOCKS5 proxy on the Mac.")
+        case "bridged": String(localized: "The guest joins this Mac's LAN and gets its own address on that network.")
         case "none": String(localized: "The guest has no network device and stays offline.")
         default: ""
         }

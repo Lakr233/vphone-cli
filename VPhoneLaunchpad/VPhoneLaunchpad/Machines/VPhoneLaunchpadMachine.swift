@@ -209,6 +209,7 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
         switch network.mode {
         case "nat": String(localized: "NAT")
         case "tunnel": String(localized: "Tunnel")
+        case "bridged": String(localized: "Bridged")
         case "hostOnly": String(localized: "Host only")
         default: String(localized: "None")
         }

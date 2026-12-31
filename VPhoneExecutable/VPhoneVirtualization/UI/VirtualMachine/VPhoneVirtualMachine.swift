@@ -55,6 +55,7 @@ class VPhoneVirtualMachine: NSObject {
     /// The in-process network carrying the guest's NIC. Held because the
     /// sockets live only as long as this reference does.
     var userspaceNetwork: VPhoneUserspaceNetwork?
+    var bridgedNetwork: VPhoneBridgedNetwork?
     lazy var networkConditioner = userspaceNetwork.map { VPhoneNetworkConditioner($0) }
     /// How the manifest's network was realized: attachment, MAC, the address
     /// vphoned should hold the guest to, and the ports forwarded into it.
@@ -324,7 +325,21 @@ class VPhoneVirtualMachine: NSObject {
             )
             networkPlan = plan
 
-            if var userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
+            if case let .bridged(interface) = plan.attachment {
+                try Self.startBridgedRelay(
+                    interface: interface,
+                    machineDirectory: options.configURL.deletingLastPathComponent(),
+                )
+                let network = try VPhoneBridgedNetwork(
+                    relaySocket: VPhoneVmnetRelay.socketURL(
+                        forMachineDirectory: options.configURL.deletingLastPathComponent(),
+                    ),
+                    guestFileDescriptorOut: &guestNetFD,
+                )
+                bridgedNetwork = network
+                userspaceNetwork = nil
+                print("[vphone] Network: \(Self.describe(plan)) (bridged \(interface))")
+            } else if var userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
                 for: manifest.networkConfig,
                 vmName: vmName,
                 vmID: identity.udid,
@@ -505,6 +520,8 @@ class VPhoneVirtualMachine: NSObject {
         stopBalloonMonitoring()
         userspaceNetwork?.stop()
         userspaceNetwork = nil
+        bridgedNetwork?.stop()
+        bridgedNetwork = nil
         exitForwarder.clear()
         hypervisorRebootHandler.withLock { $0 = nil }
         suppressExitCallback.withLock { $0 = true }
@@ -672,41 +689,64 @@ class VPhoneVirtualMachine: NSObject {
         defer { isSwitchingNetworkMode = false }
 
         let plan = try VPhoneNetworking.plan(config, vmName: vmName, vmID: udid)
-        let userspace = try VPhoneNetworking.userspaceConfiguration(
-            for: config,
-            vmName: vmName,
-            vmID: udid,
-        )
-        let old = userspaceNetwork
-        var guestFD: Int32 = -1
-        let network = try userspace.map {
-            try VPhoneUserspaceNetwork(
-                configuration: $0,
-                replacing: old,
-                guestFileDescriptorOut: &guestFD,
-            )
-        }
-        if let network {
-            // `start()` may resolve a SOCKS5 proxy host with a 5 s deadline;
-            // keep it off `@MainActor` so the UI and control server stay responsive.
-            await Task.detached(priority: .userInitiated) {
+        let oldUserspace = userspaceNetwork
+        let oldBridged = bridgedNetwork
+        let wasLinkUp = hypervisorBackend.isNetworkLinkUp
+        var newUserspace: VPhoneUserspaceNetwork?
+        var newBridged: VPhoneBridgedNetwork?
+        var guestFD: Int32?
+        do {
+            if case let .bridged(interface) = plan.attachment {
+                try Self.startBridgedRelay(
+                    interface: interface,
+                    machineDirectory: configURL.deletingLastPathComponent(),
+                )
+                var fd: Int32 = -1
+                let network = try VPhoneBridgedNetwork(
+                    relaySocket: VPhoneVmnetRelay.socketURL(forMachineDirectory: configURL.deletingLastPathComponent()),
+                    guestFileDescriptorOut: &fd,
+                )
                 network.start()
-            }.value
+                newBridged = network
+                guestFD = fd
+            } else if let userspace = try VPhoneNetworking.userspaceConfiguration(
+                for: config,
+                vmName: vmName,
+                vmID: udid,
+            ) {
+                var fd: Int32 = -1
+                let network = try VPhoneUserspaceNetwork(
+                    configuration: userspace,
+                    replacing: oldUserspace,
+                    guestFileDescriptorOut: &fd,
+                )
+                // `start()` may resolve a SOCKS5 proxy host with a 5 s deadline;
+                // keep it off `@MainActor` so the UI and control server stay responsive.
+                await Task.detached(priority: .userInitiated) {
+                    network.start()
+                }.value
+                newUserspace = network
+                guestFD = fd
+            }
+        } catch {
+            newUserspace?.stop()
+            newBridged?.stop()
+            throw error
         }
 
-        let wasLinkUp = hypervisorBackend.isNetworkLinkUp
-        let createdConditioner = network != nil && networkConditioner == nil
-        if let network {
+        let createdConditioner = newUserspace != nil && networkConditioner == nil
+        if let newUserspace {
             if let conditioner = networkConditioner {
-                conditioner.retarget(network)
+                conditioner.retarget(newUserspace)
             } else {
-                networkConditioner = VPhoneNetworkConditioner(network)
+                networkConditioner = VPhoneNetworkConditioner(newUserspace)
             }
         } else {
             networkConditioner?.retarget(nil)
         }
         do {
-            if old != nil, network != nil, wasLinkUp {
+            let hadBackend = oldUserspace != nil || oldBridged != nil
+            if hadBackend, guestFD != nil, wasLinkUp {
                 // Bounce the carrier so the guest observes the backend change,
                 // drops stale sockets, and renews DHCP if its settings changed.
                 try hypervisorBackend.setNetworkLink(up: false)
@@ -714,21 +754,22 @@ class VPhoneVirtualMachine: NSObject {
                 try? await Task.sleep(for: .milliseconds(150))
                 try hypervisorBackend.setNetworkLink(up: true)
             } else {
-                try hypervisorBackend.setNetworkBackend(fd: network == nil ? nil : guestFD, hostLink: plan.hostLink)
-                try hypervisorBackend.setNetworkLink(up: network != nil)
+                try hypervisorBackend.setNetworkBackend(fd: guestFD, hostLink: plan.hostLink)
+                try hypervisorBackend.setNetworkLink(up: guestFD != nil)
             }
         } catch {
             // Nothing may be left half switched: restore the old backend before
             // stopping the failed replacement, unless the VM was torn down while
             // we suspended.
-            if userspaceNetwork === old {
+            if userspaceNetwork === oldUserspace, bridgedNetwork === oldBridged {
                 try? hypervisorBackend.setNetworkBackend(
-                    fd: old?.guestSocketFileDescriptor,
+                    fd: oldUserspace?.guestSocketFileDescriptor ?? oldBridged?.guestSocketFileDescriptor,
                     hostLink: networkPlan?.hostLink,
                 )
-                try? hypervisorBackend.setNetworkLink(up: old != nil && wasLinkUp)
+                try? hypervisorBackend.setNetworkLink(up: (oldUserspace != nil || oldBridged != nil) && wasLinkUp)
             }
-            network?.stop()
+            newUserspace?.stop()
+            newBridged?.stop()
             if createdConditioner {
                 networkConditioner = nil
             } else {
@@ -736,19 +777,41 @@ class VPhoneVirtualMachine: NSObject {
             }
             throw error
         }
-        userspaceNetwork = network
+        userspaceNetwork = newUserspace
+        bridgedNetwork = newBridged
         networkPlan = plan
         networkMode = config.mode
         currentNetworkConfig = config
-        VPhoneUserspaceNetwork.completeReplacement(old: old, new: network)
-        let description = Self.describe(plan, leasedGuestAddress: network?.configuration.guestAddress)
-        let leasedNote = network.flatMap { net in
+        VPhoneUserspaceNetwork.completeReplacement(old: oldUserspace, new: newUserspace)
+        if oldBridged !== newBridged {
+            oldBridged?.stop()
+        }
+        let description = Self.describe(plan, leasedGuestAddress: newUserspace?.configuration.guestAddress)
+        let leasedNote = newUserspace.flatMap { net in
             (net.configuration.hasFixedAddress || plan.attachment != .sharedNAT)
                 ? nil
                 : "  lease \(net.configuration.guestAddress)/\(net.configuration.prefixLength)"
         } ?? ""
         print("[vphone] Network: \(description)\(leasedNote)")
         return plan
+    }
+
+    private static func startBridgedRelay(interface: String, machineDirectory: URL) throws {
+        let socket = VPhoneVmnetRelay.socketURL(forMachineDirectory: machineDirectory)
+        if VPhoneVmnetRelay.isListening(socket) { return }
+        try VPhoneLaunchpadBridgedRelay.start(
+            machineDirectory: machineDirectory,
+            interface: interface,
+        )
+        let relay = URL(fileURLWithPath: CommandLine.arguments[0])
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+            .appendingPathComponent("vphone-vmnet-relay")
+        try VPhoneVmnetRelay.ensureRunning(
+            interface: interface,
+            machineDirectory: machineDirectory,
+            relayExecutable: relay,
+        )
     }
 
 }
