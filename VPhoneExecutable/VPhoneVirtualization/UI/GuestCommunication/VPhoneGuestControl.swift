@@ -234,6 +234,37 @@ final class VPhoneGuestControl {
         forgetOrientation()
     }
 
+    func applyAgentUpdate(hash: String) async throws {
+        do {
+            _ = try await rpc("agent.apply_update", params: ["sha256": hash], limits: .agentUpdate)
+        } catch let failure as GuestRPCFailure
+            where failure.body["code"] as? String == "invalid_operation" && failure.message == "Could not install update"
+        {
+            // Older guests can create a URL cache at the proxy's fixed executable path.
+            // Preserve only a recognizable cache and let the next probe recheck the digest.
+            let root = "/var/root/Library/Caches"
+            let path = root + "/vphoned"
+            let siblings = try await listFiles(path: root)
+            guard let target = siblings.first(where: { $0["name"] as? String == "vphoned" }),
+                  target["type"] as? String == "dir", target["is_symlink"] as? Bool == false,
+                  !siblings.contains(where: { $0["name"] as? String == "vphoned.urlcache" })
+            else { throw failure }
+
+            let entries = try await listFiles(path: path)
+            let types = ["Cache.db": "file", "Cache.db-shm": "file", "Cache.db-wal": "file",
+                         "Cache.db-journal": "file", "fsCachedData": "dir"]
+            guard entries.contains(where: { $0["name"] as? String == "Cache.db" }),
+                  entries.allSatisfy({ entry in
+                      guard let name = entry["name"] as? String, let type = types[name] else { return false }
+                      return entry["type"] as? String == type && entry["is_symlink"] as? Bool == false
+                  })
+            else { throw failure }
+
+            try Task.checkCancellation()
+            try await renameFile(from: path, to: path + ".urlcache")
+        }
+    }
+
     func probe() async {
         guard !isGuestPaused else { return }
         do {
@@ -263,7 +294,7 @@ final class VPhoneGuestControl {
                 print("[control] updating vphoned over HTTP...")
                 try await createDirectory(path: "/var/root/Library/Caches")
                 try await uploadFile(path: "/var/root/Library/Caches/vphoned.next", data: data)
-                _ = try await call("agent.apply_update", params: ["sha256": hash], limits: .agentUpdate)
+                try await applyAgentUpdate(hash: hash)
                 guard !Task.isCancelled else { return }
                 setDisconnected()
                 return
