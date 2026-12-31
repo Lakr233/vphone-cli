@@ -98,6 +98,15 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         guard reply["ok"] as? Bool == true, let status = reply["result"] as? [String: Any] else {
             throw ValidationError(reply["error"] as? String ?? "the VM refused the request")
         }
+        if let mode {
+            // Older VMs ignore the mode field and answer with their usual status.
+            guard let active = status["mode"] as? String else {
+                throw ValidationError("The running VM did not confirm the network mode. Restart it with an updated vphone-hv.")
+            }
+            guard active == mode else {
+                throw ValidationError("Requested network mode \(mode), but the VM reported \(active).")
+            }
+        }
         if status["proxying_disabled"] as? Bool == true {
             FileHandle.standardError.write(Data("proxying disabled (requires tunnel mode)\n".utf8))
         }
