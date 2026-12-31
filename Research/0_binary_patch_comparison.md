@@ -16,7 +16,7 @@ A new patch goes to the page of its subject as a `##` section with its date, abo
 - [Boot ROMs, research board and NVRAM](0_binary_patch_comparison/research-board.md)
 - [Device identity](0_binary_patch_comparison/device-identity.md)
 - [Signing, trust and personal teams](0_binary_patch_comparison/signing.md)
-- [Installing from Xcode and DDI identity](0_binary_patch_comparison/xcode-install.md)
+- [Installing from Xcode, DDI identity and long OS version](0_binary_patch_comparison/xcode-install.md)
 - [launchd and the trust cache](0_binary_patch_comparison/launchd-and-trust.md)
 - [ARM64E_X1 lowering](0_binary_patch_comparison/x1-lowering.md)
 - [Graphics, display and video](0_binary_patch_comparison/graphics.md)

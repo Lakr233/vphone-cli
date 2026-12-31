@@ -2233,7 +2233,15 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         return false;
     }
     vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus); vphone_dt_remove_child(root, "vram");
-    vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
+    vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen");
+    /* Rebuild iBoot's long OS version handoff even when the code came from AOT.
+     * Use the selected kernel, never a sidecar manifest for a raw override.
+     * Do this before taking child pointers: it may add manifest-properties. */
+    if (!resolve_fw_candidate(k_kc_names, kc_p, sizeof(kc_p)) ||
+        !vphone_fw_forward_manifest_love(kc_p, chosen)) {
+        fprintf(stderr, "[VMM] Selected kernel has no usable MANP/love; leaving DeviceTree LOVE unchanged\n");
+    }
+    vphone_dt_node_t *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
     uint64_t ecid = vphone_hv_g_ecid; uint32_t z32 = 0, dscl = vphone_hv_g_scale, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&vphone_hv_g_use_sep) ? 1U : 0U;
     uint32_t security_domain = 1U; // Match the platform identity without an iBoot handoff.
     // iBoot selects the DDI trust root and publishes the certificate epoch.
