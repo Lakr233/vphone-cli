@@ -145,6 +145,17 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 客户机继续运行时，它的时钟会重新设为 Mac 的时间。用上述任一方式停止已暂停的虚拟机时，会先让客户机继续运行，因此它仍会正常关闭。暂停时间过长可能超过客户机所连接服务器的超时时间，就像 iPhone 长时间休眠一样。
 
+## 离线挂载客户机磁盘
+
+要在 iOS 未运行时查看或修改系统文件，无需启动虚拟机或获取 root 权限，可直接将已停止虚拟机的未加密 APFS 宗卷（`System`、`Preboot`、`xART`）挂载到 Mac 上：
+
+```sh
+vphone-cli vm mount myphone --open       # 以读写方式挂载并在访达中打开
+vphone-cli vm mount myphone --read-only  # 只读查看，不写入
+```
+
+按 Control-C 或回车即可卸载。卸载读写会话时，`vphone-cli` 会推出 `Disk.img`，在 APFS B-tree 中恢复 POSIX 属主（新建或替换的文件设为 `0:0`，已有 inode 保留原属主），并在挂载过 `Preboot` 时清理已暂存的 `hv-fw` 产物以便下次启动生效。在 Launchpad 中，可使用 **维护 > 挂载客户机磁盘** 与 **维护 > 卸载客户机磁盘**。加密的 `Data` 宗卷在离线状态下保持锁定，需在开机后通过 `vphone.sock` 或 SSH 访问。
+
 ## 手动运行各个阶段
 
 排查问题或重复某个阶段时使用。`restore` 与虚拟机通信期间，要让 DFU 启动保持运行：

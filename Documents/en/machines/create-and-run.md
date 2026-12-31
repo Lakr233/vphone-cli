@@ -145,6 +145,17 @@ While the guest is paused:
 
 When the guest resumes, its clock is set to the Mac's again. Stopping a paused VM in any of the ways above resumes it first, so the guest still shuts down cleanly. A long pause can outlast the timeouts of servers the guest was connected to, as a long sleep of an iPhone would.
 
+## Mount guest disk offline
+
+To inspect or edit system files while iOS is not running, mount a stopped VM's unencrypted APFS volumes (`System`, `Preboot`, `xART`) directly on the Mac without starting the VM or needing root:
+
+```sh
+vphone-cli vm mount myphone --open       # mount read-write and reveal in Finder
+vphone-cli vm mount myphone --read-only  # inspect without writing
+```
+
+Press Control-C or Return to unmount. When unmounting a read-write session, `vphone-cli` ejects `Disk.img`, restores POSIX ownership in the APFS B-tree (`0:0` for new or replaced files, original owners for existing inodes), and clears staged `hv-fw` artifacts if `Preboot` was mounted so the next boot picks up changes. In Launchpad, use **Maintenance > Mount Guest Disk** and **Maintenance > Unmount Guest Disk**. Encrypted `Data` volumes stay locked offline and are accessed while booted over `vphone.sock` or SSH.
+
 ## Run each stage by hand
 
 Use these when you investigate or repeat one phase. Keep a DFU boot running while `restore` talks to it:

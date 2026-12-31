@@ -40,6 +40,12 @@ struct ControlTests {
         let (root, _) = try parse(["vm", "stop", "lab-01", "--root", "/tmp/a/../b"])
         precondition(root.option("root") == "/tmp/b", "Root standardized: \(String(describing: root.option("root")))")
 
+        let (mount, _) = try parse(["vm", "mount", "lab-01", "--read-only", "--open", "--mount-point", "/tmp/a/../mnt"])
+        precondition(mount.command == "vm.mount" && mount.arguments == ["lab-01"], "Mount: \(mount)")
+        precondition(mount.flag("read-only") && mount.flag("open") && mount.option("mount-point") == "/tmp/mnt", "Mount options: \(mount)")
+        let (unmount, _) = try parse(["vm", "unmount", "lab-01"])
+        precondition(unmount.command == "vm.unmount" && unmount.arguments == ["lab-01"], "Unmount: \(unmount)")
+
         // The host side of a copy is resolved here; the guest side stays as typed.
         let cwd = FileManager.default.currentDirectoryPath
         let (push, _) = try parse(["guest", "push", "lab-01", "build/./tool", "/var/jb/usr/bin/", "--mode", "755"])

@@ -14,6 +14,7 @@ struct VPhoneVirtualMachineCommand: ParsableCommand {
             VPhoneVirtualMachineNewCommand.self,
             VPhoneVirtualMachineConfigCommand.self,
             VPhoneVirtualMachineStorageCommand.self,
+            VPhoneVirtualMachineMountCommand.self,
             VPhoneMemoryWarningCommand.self,
             VPhoneVirtualMachineNetworkCommand.self,
             VPhoneVirtualMachineUSBIPCommand.self,

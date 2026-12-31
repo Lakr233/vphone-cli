@@ -119,6 +119,11 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
         return info["variant"] == nil
     }
 
+    static func hasRemoteDisk(at path: VPhoneLaunchpadMachinePath) -> Bool {
+        let manifest = NSDictionary(contentsOf: path.url.appendingPathComponent("config.plist"))
+        return (manifest?["diskImage"] as? String)?.contains("://") == true
+    }
+
     /// The inspector's Template row: nil for a machine not cloned from a
     /// template, or when the bundle did not say how it matches.
     var templateOrigin: VPhoneLaunchpadTemplateOrigin? {

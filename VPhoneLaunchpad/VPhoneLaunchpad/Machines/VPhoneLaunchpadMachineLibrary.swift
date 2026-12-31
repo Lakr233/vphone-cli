@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -51,6 +52,8 @@ final class VPhoneLaunchpadMachineLibrary {
     private let bundles: VPhoneLaunchpadCoreBundle
     private let helper: VPhoneLaunchpadHelperClient
     private var launched: [Path: VPhoneLaunchpadChildProcess] = [:]
+    private var mountedDisks: [Path: VPhoneGuestDiskMount.Session] = [:]
+    private var diskMountTransitions: Set<Path> = []
     /// The processes other than Launchpad that the last `lsof` listed for each
     /// machine's disk image, the machine's own VM included.
     private var diskHolders: [Path: [VPhoneLaunchpadDiskHolder]] = [:]
@@ -127,6 +130,9 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         if exports[machine]?.isWaiting == true {
             return .busy(String(localized: "Waiting to export…"))
+        }
+        if mountedDisks[machine] != nil {
+            return .busy(String(localized: "Guest disk mounted"))
         }
         // Only a VM process holding the disk runs the machine; a reader such
         // as `tail` or a backup tool leaves it stopped (see `otherDiskHolders`).
@@ -1507,6 +1513,117 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         for task in running {
             await task.value
+        }
+    }
+
+    // MARK: - Guest disk mounts
+
+    func isDiskMounted(_ machine: Path) -> Bool {
+        mountedDisks[machine] != nil
+    }
+
+    func isChangingDiskMount(_ machine: Path) -> Bool {
+        diskMountTransitions.contains(machine)
+    }
+
+    var hasMountedDisks: Bool {
+        !mountedDisks.isEmpty || !diskMountTransitions.isEmpty
+    }
+
+    func mountGuestDisk(
+        _ machine: Path,
+        readOnly: Bool = false,
+        mountPoint: URL? = nil,
+        openInFinder: Bool = false,
+    ) async throws -> VPhoneGuestDiskMountReport {
+        guard !diskMountTransitions.contains(machine), mountedDisks[machine] == nil else {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is already mounted."))
+        }
+        guard state(of: machine) == .stopped else {
+            throw VPhoneLaunchpadError(String(localized: "Stop \(machine.name) before mounting its guest disk."))
+        }
+        let others = await currentOtherDiskHolders(of: machine)
+        guard others.isEmpty else {
+            throw VPhoneLaunchpadError(
+                String(localized: "Unable to Mount the Guest Disk of \(machine.name)"),
+                detail: Self.diskHeldDetail(machine, others),
+            )
+        }
+
+        diskMountTransitions.insert(machine)
+        activities[machine] = String(localized: "Mounting guest disk…")
+        defer {
+            diskMountTransitions.remove(machine)
+            activities[machine] = nil
+        }
+
+        let bundleURL = machine.url
+        let session = try await Task.detached {
+            let bundle = try VPhoneBundle.load(at: bundleURL)
+            return try VPhoneGuestDiskMount.mount(
+                bundle: bundle,
+                readOnly: readOnly,
+                mountPoint: mountPoint,
+                useWorkFolderGuard: false,
+            )
+        }.value
+
+        mountedDisks[machine] = session
+        if openInFinder {
+            NSWorkspace.shared.open(session.mountRoot)
+        }
+        await refresh()
+        return session.report
+    }
+
+    func unmountGuestDisk(_ machine: Path) async throws {
+        guard let session = mountedDisks[machine], !diskMountTransitions.contains(machine) else {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is not mounted."))
+        }
+        diskMountTransitions.insert(machine)
+        activities[machine] = String(localized: "Unmounting guest disk…")
+        defer {
+            diskMountTransitions.remove(machine)
+            activities[machine] = nil
+        }
+
+        try await Task.detached {
+            try session.unmount()
+        }.value
+        mountedDisks[machine] = nil
+        await refresh()
+    }
+
+    func mountDiskFromMenu(_ machine: Path) async {
+        do {
+            _ = try await mountGuestDisk(machine, openInFinder: true)
+        } catch let error as VPhoneLaunchpadError {
+            actionError = error
+        } catch {
+            actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Mount the Guest Disk of \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            )
+        }
+    }
+
+    func unmountDiskFromMenu(_ machine: Path) async {
+        do {
+            try await unmountGuestDisk(machine)
+        } catch let error as VPhoneLaunchpadError {
+            actionError = error
+        } catch {
+            actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Unmount the Guest Disk of \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            )
+        }
+    }
+
+    func unmountAllDisks() async {
+        let active = Array(mountedDisks.keys)
+        for machine in active {
+            try? await unmountGuestDisk(machine)
         }
     }
 
