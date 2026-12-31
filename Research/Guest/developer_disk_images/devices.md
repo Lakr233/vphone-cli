@@ -20,10 +20,13 @@ a generic boolean/integer/string enumerator, so searching iBoot for a literal
 `love` does not reveal the publisher.
 
 The selected kernel IMG4 already carries `MANB/MANP/love` as an OCTET STRING.
-It describes the boot kernel, not the displayed iOS version. A same-VM
-LOVE-present / absent / present cold-boot experiment reproduced success /
-authentication failure / success with unmodified CoreDevice 699.4 and 27C47.
-No native image mounter ran in those trials.
+It describes the boot kernel, not the displayed iOS version. On the iOS 27.1
+(24A94425) guest over cloudOS 26.4 (23E5207q), a same-VM LOVE-present / absent /
+present cold-boot experiment reproduced success / authentication failure /
+success with unmodified CoreDevice 699.4 and 27C47. No native image mounter ran
+in those trials. The iOS 26.6.2 run below checks compatibility after forwarding;
+it does not establish that iOS 26 requires LOVE. The earlier iOS 26.6.2 mount
+reported in the next section succeeded before this handoff was added.
 
 The host now reads that property from the **selected kernel file** and writes
 its bytes plus a NUL terminator after cached and uncached boot paths converge.
@@ -39,6 +42,11 @@ types, truncation, DER bounds and existing payload extraction. An independent
 device-tree comparison preserved all 1,546 (iOS 26) and 1,585 (iOS 27) existing
 properties and their template flags. Adding a child can reallocate `/chosen`'s
 child array, so boot obtains its `memory-map` pointer only after forwarding.
+
+`make -C VPhoneHypervisor test-manifest-love` retains synthetic DER regression
+tests for those parser and forwarding cases, including raw/IM4P/IMG4 payload
+loading. It instruments the firmware source with ASan/UBSan and needs no guest,
+Apple firmware or Hypervisor entitlement.
 
 The full bundle built from `745dfdb1631a` plus this change passed admission
 and deep signature verification. Cold boots of iOS 26.6.2 and 27.1, without

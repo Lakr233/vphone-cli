@@ -247,6 +247,13 @@ test-nvram-bank: $(LIB)
 		Tests/NvramBankTests.c $(LIB) $(LDFLAGS) -o $(OUT)/NvramBankTests
 	@$(OUT)/NvramBankTests
 
+.PHONY: test-manifest-love
+test-manifest-love:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/ManifestLoveTests.c -lcompression -o $(OUT)/ManifestLoveTests
+	@$(OUT)/ManifestLoveTests
+
 test-qos:
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
@@ -292,6 +299,7 @@ test-host-link:
 	@$(OUT)/HostLinkTests-tsan
 
 clean:
+	rm -rf $(OUT)/ManifestLoveTests $(OUT)/ManifestLoveTests.dSYM
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
 	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/OwedFlushModel $(OUT)/TLBIStubTests $(OUT)/GuardedCallTests $(OUT)/SavedGfniTests $(OUT)/PhysRWTests $(OUT)/SepMboxTests $(OUT)/SepIdleTests $(OUT)/RamEntryTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuTaskTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blk-queue-bench blk-queue-tests blk-queue-tests.o blk-queue-tests-asan blk-queue-tests-asan.o blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
