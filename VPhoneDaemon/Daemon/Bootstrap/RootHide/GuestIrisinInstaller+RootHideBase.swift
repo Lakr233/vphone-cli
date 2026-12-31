@@ -49,13 +49,15 @@ extension GuestIrisinInstaller {
             }
         }
         // Before the databases, so their freshness check rebuilds from the
-        // rewritten master.passwd rather than a stale one.
+        // rewritten master.passwd rather than a stale one. Pass `force` so a
+        // guest clock lagging behind the existing databases still triggers
+        // pwd_mkdb.
         let shells = try ensureInteractiveShells(root: root)
         if !shells.isEmpty {
             created.append("/etc/master.passwd login shell: " + shells.joined(separator: ", "))
         }
 
-        switch try ensureAccountDatabases(root: root) {
+        switch try ensureAccountDatabases(root: root, force: !shells.isEmpty) {
         case true?:
             created += ["/etc/pwd.db", "/etc/spwd.db"]
         case false?:
@@ -188,19 +190,16 @@ extension GuestIrisinInstaller {
     /// Procursus tools look users up through libiosexec, which reads the
     /// Berkeley databases rather than the text files. Without them every
     /// getpwnam and getpwuid under vroot fails with EINVAL while group lookups
-    /// work. They are rebuilt only when missing or older than master.passwd,
-    /// so a password changed with passwd survives a refresh. Returns nil while
-    /// the bootstrap has no pwd_mkdb.
-    private static func ensureAccountDatabases(root: String) throws -> Bool? {
-        let etc = root + "/etc/"
-        guard let master = try modificationTime(etc + "master.passwd") else {
-            throw GuestAPIError.operationFailed("RootHide account file is missing: \(etc)master.passwd")
-        }
-        if let database = try modificationTime(etc + "pwd.db"), database >= master,
-           let shadow = try modificationTime(etc + "spwd.db"), shadow >= master
-        {
+    /// work. They are rebuilt when missing, older than master.passwd, forced
+    /// after a shell rewrite, or when master.passwd and passwd disagree on
+    /// account fields, so a password changed with passwd survives a refresh
+    /// while clock-skew drift still self-heals. Returns nil while the
+    /// bootstrap has no pwd_mkdb.
+    private static func ensureAccountDatabases(root: String, force: Bool = false) throws -> Bool? {
+        guard try GuestBootstrapAccounts.needsRebuild(in: root, force: force) else {
             return false
         }
+        let etc = root + "/etc/"
         let tool = root + "/usr/sbin/pwd_mkdb"
         guard FileManager.default.isExecutableFile(atPath: tool) else {
             return nil
@@ -241,17 +240,6 @@ extension GuestIrisinInstaller {
         }
         try runBootstrapTool(tool, ["-A"])
         return true
-    }
-
-    private static func modificationTime(_ path: String) throws -> Double? {
-        var info = stat()
-        guard lstat(path, &info) == 0 else {
-            if errno == ENOENT {
-                return nil
-            }
-            throw GuestAPIError.operationFailed("Could not inspect \(path): \(String(cString: strerror(errno)))")
-        }
-        return Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
     }
 
     /// Runs a bootstrap tool by its physical path. It loads libroothide
