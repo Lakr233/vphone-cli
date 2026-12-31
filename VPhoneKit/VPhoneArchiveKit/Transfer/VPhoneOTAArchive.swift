@@ -3,6 +3,7 @@ import ArchiveKit
 import CryptoKit
 import Darwin
 import Foundation
+import Synchronization
 import System
 import VPhoneCoreKit
 
@@ -598,10 +599,18 @@ public enum VPhoneOTAArchive {
         }
     }
 
+    public struct PayloadChunk: Sendable {
+        public let url: URL
+        public let independent: Bool
+        public let useLZFSE: Bool
+    }
+
     /// Before a privileged extraction, inspect every chunk as one filesystem.
     /// Absolute symlink targets are normal in a guest; a member below such a
     /// link is not. No extraction is attempted until all chunks pass.
-    public static func validatePayloadPaths(_ chunks: [URL], hardLinks linkList: Data? = nil) throws {
+    @discardableResult
+    public static func validatePayloadPaths(_ chunks: [URL], hardLinks linkList: Data? = nil) throws -> [PayloadChunk] {
+        var plan: [PayloadChunk] = []
         var nodes: [String: UInt64] = [:]
         var hardLinks: [String: String] = [:]
         func canonical(_ path: String, file: URL) throws -> String {
@@ -615,6 +624,9 @@ public enum VPhoneOTAArchive {
             return path
         }
         for chunk in chunks {
+            var independent = true
+            var count = 0
+            var bytes: UInt64 = 0
             let opened = try openArchive(chunk, key: nil)
             try withExtendedLifetime(opened) {
                 defer {
@@ -631,6 +643,21 @@ public enum VPhoneOTAArchive {
                         throw Error.unreadable(chunk, "payload contains an unsupported filesystem object")
                     }
                     let path = try canonical(rawPath, file: chunk)
+                    // Only fresh regular leaves below already archived directories may
+                    // run side by side. A duplicate is a barrier, even for the same type.
+                    if type != regularFile || nodes[path] != nil {
+                        independent = false
+                    } else if independent {
+                        if let slash = path.lastIndex(of: "/"), nodes[String(path[..<slash])] != directoryEntry {
+                            independent = false
+                        }
+                        count += 1
+                        if case let .blob(_, size, _)? = header.field(forKey: datKey) {
+                            let sum = bytes.addingReportingOverflow(size)
+                            if sum.overflow { independent = false }
+                            bytes = sum.partialValue
+                        }
+                    }
                     if path.isEmpty {
                         guard type == directoryEntry else {
                             throw Error.unreadable(chunk, "payload replaces its extraction root")
@@ -649,6 +676,10 @@ public enum VPhoneOTAArchive {
                     }
                 }
             }
+            // Small-file archives can lose their compressed flag when recompressed.
+            let eligible = independent && count > 0
+            plan.append(PayloadChunk(url: chunk, independent: eligible,
+                                     useLZFSE: eligible && bytes / UInt64(count) >= 128 * 1024))
         }
         let label = chunks.first ?? URL(fileURLWithPath: "payload")
         if let linkList {
@@ -674,6 +705,43 @@ public enum VPhoneOTAArchive {
         }
         for (path, target) in hardLinks where nodes[target] != regularFile {
             throw Error.unreadable(label, "hard link \(path) does not target an archived regular file")
+        }
+        return plan
+    }
+
+    /// Run each independent span behind a barrier. Drain every in-flight
+    /// extraction before returning an error so cleanup cannot race a writer.
+    public static func extractPayload(
+        _ plan: [PayloadChunk],
+        parallel: Bool,
+        extract: @Sendable (PayloadChunk) throws -> Void
+    ) throws {
+        var index = 0
+        while index < plan.count {
+            guard parallel, plan[index].independent else {
+                try extract(plan[index])
+                index += 1
+                continue
+            }
+            let first = index
+            while index < plan.count, plan[index].independent { index += 1 }
+            // Start from the small-file end of the span to avoid a long tail.
+            let state = Mutex((next: index, failure: Optional<any Swift.Error>.none))
+            DispatchQueue.concurrentPerform(iterations: min(4, index - first)) { _ in
+                while let chunk = state.withLock({ state -> PayloadChunk? in
+                    guard state.failure == nil, state.next > first else { return nil }
+                    state.next -= 1
+                    return plan[state.next]
+                }) {
+                    do {
+                        try extract(chunk)
+                    } catch {
+                        state.withLock { if $0.failure == nil { $0.failure = error } }
+                        return
+                    }
+                }
+            }
+            if let error = state.withLock({ $0.failure }) { throw error }
         }
     }
 
@@ -723,11 +791,28 @@ public enum VPhoneOTAArchive {
     @discardableResult
     public static func installHardLinks(_ data: Data, in directory: VPhoneConfinedDirectory) throws -> Int {
         let links = try parseHardLinks(data)
+        // The private tree has settled: only new leaves are linked during this
+        // pass. Bound the open descriptors and keep every lookup confined.
+        var pinned = [String: VPhoneConfinedDirectory]()
+        func parent(_ path: String) throws -> (directory: VPhoneConfinedDirectory, leaf: String) {
+            var current = directory
+            var prefix = ""
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+            for part in parts.dropLast() {
+                prefix += "/" + part
+                if let cached = pinned[prefix] {
+                    current = cached
+                } else {
+                    current = try current.directory(String(part))
+                    if pinned.count >= 96 { pinned.removeAll(keepingCapacity: true) }
+                    pinned[prefix] = current
+                }
+            }
+            return (current, String(parts.last!))
+        }
         for link in links {
-            // One confined walk per side; the source and the readback use
-            // the parents already pinned.
-            let from = try directory.parent(of: link.source)
-            let to = try directory.parent(of: link.destination)
+            let from = try parent(link.source)
+            let to = try parent(link.destination)
             let source = try from.directory.openRegularFile(from.leaf)
             guard linkat(from.directory.descriptor, from.leaf, to.directory.descriptor, to.leaf, 0) == 0 else {
                 throw VPhoneConfinedDirectoryError.system(link.destination, errno)

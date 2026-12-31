@@ -57,6 +57,21 @@ checkpoint are the rollback unit. Restoring Disk.img without its corresponding
 SEPStorage and NVRAM is not a valid rollback. Normal VM snapshots still exclude
 config.plist and patch selection; OTA saves these separately.
 
+## Payload extraction
+
+Before clearing System, validate the whole payload and its hard-link list.
+A chunk can run in parallel only if it adds exclusively new regular files
+under directories already declared in earlier chunks. Other chunks stay in
+order and wait for all preceding work, including on failure. The installer
+only runs parallel workers when the mounted volume reports case-sensitive
+names. It uses at most four aa processes with four reader and writer threads
+apiece. Independent chunks averaging at least 128 KiB per file use LZFSE
+filesystem compression. Ownership accounting stays serial.
+
+After extraction the hard-link pass keeps up to 96 parent directories open
+to amortize repeated path walks. It still opens each source as a regular file
+and verifies that the new destination refers to that inode.
+
 ## Running the coordinated update
 
 The source must be running, responsive and finished with migration and Setup.
