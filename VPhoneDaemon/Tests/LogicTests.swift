@@ -326,6 +326,17 @@ enum LogicTests {
         try write("passwd", passwdZsh, at: 200)
         try write("master.passwd", masterZsh, at: 300)
         expectEqual(try GuestBootstrapAccounts.needsRebuild(in: root.path), true, "newer master.passwd triggers rebuild")
+
+        // Non-UTF-8 bytes in comments, CRLF endings, and empty numeric IDs stay lossless and settle.
+        var nonUTF8Master = Data([0x23, 0x20, 0xFF, 0xFE, 0x0D, 0x0A])
+        nonUTF8Master.append(Data("root:*::::0:0:System Administrator:/var/root:/usr/bin/zsh\r\n".utf8))
+        let nonUTF8Passwd = "root:*:0:0:System Administrator:/var/root:/usr/bin/zsh\n"
+        try nonUTF8Master.write(to: etc.appendingPathComponent("master.passwd"))
+        try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 400)], ofItemAtPath: etc.appendingPathComponent("master.passwd").path)
+        try write("passwd", nonUTF8Passwd, at: 400)
+        try write("pwd.db", at: 400)
+        try write("spwd.db", at: 400)
+        expectEqual(try GuestBootstrapAccounts.needsRebuild(in: root.path), false, "non-UTF-8 comment, CRLF, and empty ID still match")
     }
 
     /// `ui.element.*` parameter validation and the native error codes' mapping.

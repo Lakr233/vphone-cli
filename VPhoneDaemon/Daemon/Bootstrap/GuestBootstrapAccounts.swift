@@ -45,11 +45,15 @@ enum GuestBootstrapAccounts {
     /// Numeric IDs are normalized to `UInt32` so signed system entries such as
     /// `nobody:*:-2:-2:` match `pwd_mkdb -p`'s unsigned `%u` output (`4294967294`).
     static func entriesMatch(etc: String) -> Bool {
-        guard let masterText = try? String(contentsOfFile: etc + "master.passwd", encoding: .utf8) else {
+        guard let masterData = try? Data(contentsOf: URL(fileURLWithPath: etc + "master.passwd")),
+              let masterText = String(bytes: masterData, encoding: .isoLatin1)
+        else {
             return false
         }
         let masterEntries = parseMaster(masterText)
-        guard let passwdText = try? String(contentsOfFile: etc + "passwd", encoding: .utf8) else {
+        guard let passwdData = try? Data(contentsOf: URL(fileURLWithPath: etc + "passwd")),
+              let passwdText = String(bytes: passwdData, encoding: .isoLatin1)
+        else {
             return masterEntries.isEmpty
         }
         return masterEntries == parsePasswd(passwdText)
