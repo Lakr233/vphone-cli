@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -51,6 +52,7 @@ final class VPhoneLaunchpadMachineLibrary {
     private let bundles: VPhoneLaunchpadCoreBundle
     private let helper: VPhoneLaunchpadHelperClient
     private var launched: [Path: VPhoneLaunchpadChildProcess] = [:]
+    private let diskMounts = VPhoneLaunchpadMachineDiskMounts<Path, VPhoneGuestDiskMount.Session>()
     /// The processes other than Launchpad that the last `lsof` listed for each
     /// machine's disk image, the machine's own VM included.
     private var diskHolders: [Path: [VPhoneLaunchpadDiskHolder]] = [:]
@@ -127,6 +129,9 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         if exports[machine]?.isWaiting == true {
             return .busy(String(localized: "Waiting to export…"))
+        }
+        if diskMounts.isMounted(machine) {
+            return .busy(String(localized: "Guest disk mounted"))
         }
         // Only a VM process holding the disk runs the machine; a reader such
         // as `tail` or a backup tool leaves it stopped (see `otherDiskHolders`).
@@ -1507,6 +1512,134 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         for task in running {
             await task.value
+        }
+    }
+
+    // MARK: - Guest disk mounts
+
+    var isStoppingDiskMounts: Bool {
+        diskMounts.isStopping
+    }
+
+    func isDiskMounted(_ machine: Path) -> Bool {
+        diskMounts.isMounted(machine)
+    }
+
+    func isChangingDiskMount(_ machine: Path) -> Bool {
+        diskMounts.isChanging(machine)
+    }
+
+    var hasMountedDisks: Bool {
+        diskMounts.hasActiveMounts
+    }
+
+    func mountGuestDisk(
+        _ machine: Path,
+        readOnly: Bool = false,
+        mountPoint: URL? = nil,
+        openInFinder: Bool = false,
+    ) async throws -> VPhoneGuestDiskMountReport {
+        guard !diskMounts.isStopping else {
+            throw VPhoneLaunchpadError(String(localized: "vphone-launchpad is quitting."))
+        }
+        guard !diskMounts.isChanging(machine), !diskMounts.isMounted(machine) else {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is already mounted."))
+        }
+        guard state(of: machine) == .stopped else {
+            throw VPhoneLaunchpadError(String(localized: "Stop \(machine.name) before mounting its guest disk."))
+        }
+        let others = await currentOtherDiskHolders(of: machine)
+        guard others.isEmpty else {
+            throw VPhoneLaunchpadError(
+                String(localized: "Unable to Mount the Guest Disk of \(machine.name)"),
+                detail: Self.diskHeldDetail(machine, others),
+            )
+        }
+
+        activities[machine] = String(localized: "Mounting guest disk…")
+        defer { activities[machine] = nil }
+
+        let bundleURL = machine.url
+        let session: VPhoneGuestDiskMount.Session
+        do {
+            session = try await diskMounts.mount(machine) {
+                try await Task.detached {
+                    let bundle = try VPhoneBundle.load(at: bundleURL)
+                    return try VPhoneGuestDiskMount.mount(
+                        bundle: bundle,
+                        readOnly: readOnly,
+                        mountPoint: mountPoint,
+                        useWorkFolderGuard: false,
+                    )
+                }.value
+            }
+        } catch VPhoneLaunchpadMachineDiskMountStateError.stopping {
+            throw VPhoneLaunchpadError(String(localized: "vphone-launchpad is quitting."))
+        } catch VPhoneLaunchpadMachineDiskMountStateError.alreadyMounted {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is already mounted."))
+        }
+
+        if openInFinder, !diskMounts.isStopping {
+            NSWorkspace.shared.open(session.mountRoot)
+        }
+        if !diskMounts.isStopping {
+            await refresh()
+        }
+        return session.report
+    }
+
+    func unmountGuestDisk(_ machine: Path) async throws {
+        guard diskMounts.isMounted(machine), !diskMounts.isChanging(machine) else {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is not mounted."))
+        }
+        activities[machine] = String(localized: "Unmounting guest disk…")
+        defer { activities[machine] = nil }
+
+        do {
+            try await diskMounts.unmount(machine, force: false) { session, force in
+                try await Task.detached {
+                    try session.unmount(force: force)
+                }.value
+            }
+        } catch VPhoneLaunchpadMachineDiskMountStateError.notMounted {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is not mounted."))
+        }
+        if !diskMounts.isStopping {
+            await refresh()
+        }
+    }
+
+    func mountDiskFromMenu(_ machine: Path) async {
+        do {
+            _ = try await mountGuestDisk(machine, openInFinder: true)
+        } catch let error as VPhoneLaunchpadError {
+            actionError = error
+        } catch {
+            actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Mount the Guest Disk of \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            )
+        }
+    }
+
+    func unmountDiskFromMenu(_ machine: Path) async {
+        do {
+            try await unmountGuestDisk(machine)
+        } catch let error as VPhoneLaunchpadError {
+            actionError = error
+        } catch {
+            actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Unmount the Guest Disk of \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            )
+        }
+    }
+
+    func unmountAllDisks() async {
+        await diskMounts.unmountAll { session, force in
+            try await Task.detached {
+                try session.unmount(force: force)
+            }.value
         }
     }
 

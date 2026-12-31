@@ -23,14 +23,14 @@ final class MachineMenusRun {
     private static let always = [
         "Settings…": "⌘i", "Guest System…": "", "Snapshots…": "⇧⌘s", "Rename…": "", "Clone…": "⌘d", "Export…": "⌘e",
         "Show in Finder": "⇧⌘r", "Delete…": "",
-        "Change Core Bundle…": "", "Install Custom Firmware": "", "Update Guest Environment": "",
+        "Change Core Bundle…": "", "Install Custom Firmware": "", "Update Guest Environment": "", "Mount Guest Disk": "",
         "Open Console": "⌥⌘l", "Show Console Log": "", "Show Patch Log": "", "Show Maintenance Log": "", "Show Creation Steps": "",
     ]
     private static let stopped = ["Start": "⌘↩", "Start Headless": "⌥⌘↩"]
     private static let running = ["Stop": "⇧⌘.", "Terminate": "", "Connect over USB": ""]
     private static let several = [
         "Start": "⌘↩", "Start Headless": "⌥⌘↩", "Stop": "⇧⌘.", "Terminate": "", "Settings…": "⌘i",
-        "Change Core Bundle…": "", "Install Custom Firmware": "", "Update Guest Environment": "",
+        "Change Core Bundle…": "", "Install Custom Firmware": "", "Update Guest Environment": "", "Mount Guest Disk": "",
         "Export…": "⌘e", "Show in Finder": "⇧⌘r", "Delete…": "",
     ]
 

@@ -55,6 +55,8 @@ struct VPhoneLaunchpadControlCommands {
         case "vm.start": return try await startMachine(request, emit: emit)
         case "vm.stop": return try await stopMachine(request)
         case "vm.wait": return try await waitMachine(request, emit: emit)
+        case "vm.mount": return try await mountMachine(request)
+        case "vm.unmount": return try await unmountMachine(request)
         case "vm.log": return try await log(request)
         case "vm.create": return try await create(request, emit: emit)
         case "vm.set-bundle": return try await setBundle(request, emit: emit)
@@ -426,6 +428,33 @@ struct VPhoneLaunchpadControlCommands {
         let machine = try await machine(request)
         try await waitReady(machine, timeout: timeout(request), emit: emit)
         return report(machine)
+    }
+
+    private func mountMachine(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let machine = try await machine(request)
+        let mountPoint = request.option("mount-point").map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let report = try await library.mountGuestDisk(
+            machine,
+            readOnly: request.flag("read-only"),
+            mountPoint: mountPoint,
+            openInFinder: request.flag("open"),
+        )
+        return [
+            "machine": report.machine,
+            "readOnly": report.readOnly,
+            "mountPoint": report.mountPoint,
+            "volumes": report.volumes.map { [
+                "role": $0.role,
+                "device": $0.device,
+                "mountPoint": $0.mountPoint,
+            ] },
+        ]
+    }
+
+    private func unmountMachine(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let machine = try await machine(request)
+        try await library.unmountGuestDisk(machine)
+        return ["machine": machine.name, "unmounted": true]
     }
 
     /// The first-boot probe: a ping over `vphone.sock` that vphoned answers.

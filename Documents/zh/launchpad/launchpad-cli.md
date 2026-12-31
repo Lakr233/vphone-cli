@@ -49,6 +49,8 @@ Launchpad 未运行时，CLI 会以隐藏方式启动它，不会抢走焦点；
 | `vm start <name> [--headless] [--wait]` | 用虚拟机自己的 bundle 启动。`--wait` 等待 vphoned |
 | `vm stop <name>` | 请求客户机关机（vphoned `system.shutdown`），最多等待 30 秒。无法请求客户机或客户机没有停止时，直接结束虚拟机 |
 | `vm wait <name>` | 等待 vphoned |
+| `vm mount <name> [--read-only] [--mount-point <dir>] [--open]` | 在 Mac 上挂载已停止虚拟机的未加密客户机宗卷（`System`、`Preboot`） |
+| `vm unmount <name>` | 卸载客户机宗卷并恢复 POSIX 属主 |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 读取控制台日志 |
 | `vm create <name> [options]` | New Machine 流程；见[创建虚拟机](#创建虚拟机) |
 | `vm set-bundle <name> <version> [--update-environment]` | 把虚拟机绑定到另一个已安装的版本 |

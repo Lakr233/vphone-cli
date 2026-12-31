@@ -49,6 +49,8 @@ Launchpad가 실행 중이 아니면 CLI가 Launchpad를 숨겨진 상태로, �
 | `vm start <name> [--headless] [--wait]` | 머신의 번들로 시작. `--wait`는 vphoned를 기다립니다 |
 | `vm stop <name>` | 게스트에 종료를 요청하고(vphoned `system.shutdown`) 최대 30초 기다립니다. 게스트에 요청할 수 없거나 멈추지 않으면 가상 머신을 종료합니다 |
 | `vm wait <name>` | vphoned를 기다립니다 |
+| `vm mount <name> [--read-only] [--mount-point <dir>] [--open]` | 중지된 머신의 암호화되지 않은 게스트 볼륨(`System`, `Preboot`)을 Mac에 마운트 |
+| `vm unmount <name>` | 게스트 볼륨 마운트를 해제하고 POSIX 소유권을 복원 |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 콘솔 로그 읽기 |
 | `vm create <name> [options]` | New Machine 파이프라인. [머신 만들기](#머신-만들기)를 참고하세요 |
 | `vm set-bundle <name> <version> [--update-environment]` | 머신을 설치된 다른 버전에 연결 |

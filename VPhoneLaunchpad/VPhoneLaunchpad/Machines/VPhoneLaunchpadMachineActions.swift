@@ -188,7 +188,7 @@ struct VPhoneLaunchpadMachineActions {
                 item(String(localized: "Snapshots…"), key: "s", [.command, .shift], isEnabled: !isBeingCreated) {
                     request(.snapshots(machine.path))
                 },
-                .submenu(String(localized: "Maintenance"), maintenanceItems(isStopped ? machine : nil)),
+                .submenu(String(localized: "Maintenance"), maintenanceItems(isStopped || library.isDiskMounted(machine.path) ? machine : nil)),
                 .submenu(String(localized: "Logs"), logItems(machine)),
                 .separator(),
             ]
@@ -242,11 +242,30 @@ struct VPhoneLaunchpadMachineActions {
     /// - Parameter machine: the one stopped machine they are for; nil dims
     ///   all but Change Core Bundle.
     private func maintenanceItems(_ machine: VPhoneLaunchpadMachine? = nil) -> [NSMenuItem] {
+        let stoppedMachine = machine.flatMap { library.state(of: $0.path) == .stopped ? $0 : nil }
         func run(_ title: String, isEnabled: Bool, _ action: @escaping (VPhoneLaunchpadMachinePath) async -> Void) -> NSMenuItem {
             item(title, isEnabled: isEnabled) {
                 if let machine {
                     Task { await action(machine.path) }
                 }
+            }
+        }
+        let mountItem: NSMenuItem
+        if let machine, library.isDiskMounted(machine.path) {
+            mountItem = item(
+                String(localized: "Unmount Guest Disk"),
+                isEnabled: !library.isChangingDiskMount(machine.path) && !library.isStoppingDiskMounts,
+            ) { [library] in
+                Task { await library.unmountDiskFromMenu(machine.path) }
+            }
+        } else {
+            let canMount = !library.isStoppingDiskMounts
+                && stoppedMachine != nil
+                && stoppedMachine?.restoreInfo != nil
+                && stoppedMachine?.customFirmwareInstalled != false
+                && !VPhoneLaunchpadMachine.hasRemoteDisk(at: stoppedMachine!.path)
+            mountItem = run(String(localized: "Mount Guest Disk"), isEnabled: canMount) { [library] in
+                await library.mountDiskFromMenu($0)
             }
         }
         return [
@@ -255,14 +274,15 @@ struct VPhoneLaunchpadMachineActions {
             // reads is still there. A finished one removes it.
             run(
                 String(localized: "Install Custom Firmware"),
-                isEnabled: machine?.customFirmwareInstalled == false,
+                isEnabled: stoppedMachine?.customFirmwareInstalled == false,
             ) { [library] in await library.installCustomFirmware($0) },
             // The finished-install counterpart: redeploys the machine's own
             // bundle's guest resources without the restore tree.
             run(
                 String(localized: "Update Guest Environment"),
-                isEnabled: machine?.restoreInfo != nil && machine?.customFirmwareInstalled != false,
+                isEnabled: stoppedMachine?.restoreInfo != nil && stoppedMachine?.customFirmwareInstalled != false,
             ) { [library] in await library.updateGuestEnvironment($0) },
+            mountItem,
         ]
     }
 

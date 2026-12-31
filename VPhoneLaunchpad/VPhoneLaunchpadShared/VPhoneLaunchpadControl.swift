@@ -174,6 +174,10 @@ nonisolated struct VPhoneLaunchpadControlCommand: Sendable {
              summary: "Stop a machine: the guest shuts down first, and the virtual machine is ended only if it cannot or does not in time."),
         Self(name: "vm.wait", arguments: ["name"], options: ["root", "timeout"], flags: [],
              summary: "Wait until vphoned answers on the machine's vphone.sock."),
+        Self(name: "vm.mount", arguments: ["name"], options: ["root", "mount-point"], flags: ["read-only", "open"],
+             summary: "Mount a stopped machine's unencrypted guest volumes (System, Preboot) on this Mac without root."),
+        Self(name: "vm.unmount", arguments: ["name"], options: ["root"], flags: [],
+             summary: "Unmount a machine's mounted guest volumes and restore guest file ownership."),
         Self(name: "vm.log", arguments: ["name"], options: ["root", "lines", "kind"], flags: [],
              summary: "The last lines of the console log (--kind create, dfu or patch for those logs)."),
         Self(name: "vm.create", arguments: ["name"], options: [
@@ -320,6 +324,9 @@ extension VPhoneLaunchpadControlRequest {
         }
         if let root = request.options["root"] {
             request.options["root"] = URL(fileURLWithPath: root).standardizedFileURL.path
+        }
+        if let mountPoint = request.options["mount-point"] {
+            request.options["mount-point"] = URL(fileURLWithPath: mountPoint).standardizedFileURL.path
         }
         // A preset file, as `VPhoneLaunchpadPatchSelection.isPresetFile` tells it from a name.
         if let preset = request.options["preset"], preset.contains("/") || preset.hasSuffix(".plist") {

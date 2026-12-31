@@ -49,6 +49,8 @@ To install a local build, move a machine to it, or compare two builds, see [Core
 | `vm start <name> [--headless] [--wait]` | Launch with the machine's bundle. `--wait` waits for vphoned |
 | `vm stop <name>` | Ask the guest to shut down (vphoned `system.shutdown`) and wait up to 30 s. When the guest cannot be asked or does not stop, end the virtual machine |
 | `vm wait <name>` | Wait for vphoned |
+| `vm mount <name> [--read-only] [--mount-point <dir>] [--open]` | Mount a stopped machine's unencrypted guest volumes (`System`, `Preboot`) on the Mac |
+| `vm unmount <name>` | Unmount the machine's guest volumes and restore POSIX ownership |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | Read a console log |
 | `vm create <name> [options]` | The New Machine pipeline; see [Create a machine](#create-a-machine) |
 | `vm set-bundle <name> <version> [--update-environment]` | Bind a machine to another installed version |

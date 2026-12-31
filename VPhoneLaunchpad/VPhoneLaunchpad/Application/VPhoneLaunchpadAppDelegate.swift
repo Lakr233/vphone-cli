@@ -167,17 +167,19 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         if !confirmedClose, model.machines.hasActiveCreation || model.machines.hasActiveTransfer, !confirmStopWork() {
             return .terminateCancel
         }
-        guard model.machines.hasActiveTransfer || model.usb.isBusy else {
+        guard model.machines.hasActiveTransfer || model.usb.isBusy || model.machines.hasMountedDisks else {
             return .terminateNow
         }
         // A `vm import` or `vm export` left behind would go on writing with
         // nobody reading its output. Stopped, each removes what it wrote.
-        // A USB client left behind would keep a machine connected with nothing
-        // to show it.
+        // A USB client or mounted guest disk left behind would leave devices
+        // attached with nothing to show them.
         Task {
             async let disconnected: Void = model.usb.disconnectAll()
+            async let unmounted: Void = model.machines.unmountAllDisks()
             await model.machines.stopTransfers()
             await disconnected
+            await unmounted
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
