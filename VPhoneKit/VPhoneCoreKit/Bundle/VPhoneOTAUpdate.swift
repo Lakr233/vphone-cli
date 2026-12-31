@@ -48,7 +48,8 @@ public enum VPhoneOTAUpdate {
 
     public struct Record: Codable, Sendable {
         public let machinePath: String
-        public let snapshot: String
+        public var snapshot: String
+        public var externalSnapshot: Bool?
         public let targetBuild: String
         public let targetVersion: String
         public let source: Data
@@ -82,14 +83,21 @@ public enum VPhoneOTAUpdate {
         "AVPBooter.vresearch1.bin", "AVPSEPBooter.vresearch1.bin", "OpenAVB.bin", "OpenSEP.bin",
     ]
 
+    // A volume snapshot does not include the local wrapper's patch records.
+    private static let remoteHostNames = hostNames + [
+        "PatchReceipt.plist", "PatchPreset.plist", "restore-info.json",
+    ]
+
     public static func directory(of bundle: VPhoneBundle) -> URL {
         bundle.url.deletingLastPathComponent()
             .appendingPathComponent(".ota-updates", isDirectory: true).appendingPathComponent(bundle.name, isDirectory: true)
     }
 
     /// A second coordinator must not prepare or roll back the same machine.
-    public static func withLock<T>(of bundle: VPhoneBundle, _ body: () throws -> T) throws -> T {
-        try bundle.requireLocalDisk(for: "an OTA update")
+    public static func withLock<T>(of bundle: VPhoneBundle, operationID: String? = nil, _ body: () throws -> T) throws -> T {
+        if !VPhoneOTARangeDisk.validOperation(operationID) {
+            try bundle.requireLocalDisk(for: "an OTA update without an external coordinator")
+        }
         let directory = directory(of: bundle)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // A terminal journal can be archived for a fresh attempt. The lock
@@ -106,9 +114,12 @@ public enum VPhoneOTAUpdate {
     public static func read(of bundle: VPhoneBundle) throws -> Record {
         let data = try Data(contentsOf: directory(of: bundle).appendingPathComponent("Update.plist"))
         let record = try PropertyListDecoder().decode(Record.self, from: data)
+        let external = record.externalSnapshot == true
         guard record.machinePath == bundle.url.resolvingSymlinksInPath().path,
               (try? VPhoneMachineSnapshots.requireValidName(record.snapshot)) != nil,
-              record.hostFiles.allSatisfy(hostNames.contains),
+              record.hostFiles.allSatisfy((external ? remoteHostNames : hostNames).contains),
+              !external || (record.artifacts.isEmpty && record.hostFiles.contains("config.plist")
+                  && record.snapshot.hasPrefix("ota-") && VPhoneOTARangeDisk.validOperation(record.operationID)),
               record.artifacts.allSatisfy(isArtifactName) else {
             throw Failure("OTA journal does not describe this machine or contains invalid backup paths.")
         }
@@ -154,8 +165,22 @@ public enum VPhoneOTAUpdate {
     }
 
     public static func requireOperation(_ operationID: String?, record: Record) throws {
-        if let operationID, record.operationID != operationID {
+        if operationID != nil || record.externalSnapshot == true, record.operationID != operationID {
             throw Failure("The OTA journal belongs to another coordinator operation.")
+        }
+    }
+
+    /// Only prepare and install run in a disposable local wrapper. Never
+    /// publish networking or restore host files into that directory.
+    public static func requireOriginalDisk(_ record: Record, of bundle: VPhoneBundle) throws {
+        if record.externalSnapshot == true {
+            let source = try sourceManifest(of: bundle)
+            guard source.hasRemoteDisk, source.diskImage == bundle.manifest.diskImage,
+                  source.machineIdentifier == bundle.manifest.machineIdentifier else {
+                throw Failure("Restore the original remote disk configuration before continuing the OTA.")
+            }
+        } else {
+            try bundle.requireLocalDisk(for: "an OTA update")
         }
     }
 
@@ -164,6 +189,7 @@ public enum VPhoneOTAUpdate {
         var record = try read(of: bundle)
         guard record.phase == .checkpointed else { throw Failure("Network isolation needs a completed source checkpoint.") }
         let current = try VPhoneBundle.load(at: bundle.url)
+        try requireOriginalDisk(record, of: current)
         let offline = VPhoneVirtualMachineManifest.NetworkConfig(mode: .off, macAddress: current.manifest.networkConfig.macAddress)
         try current.manifest.updating(networkConfig: offline).write(to: current.configURL)
         record.networkIsolated = true
@@ -179,8 +205,9 @@ public enum VPhoneOTAUpdate {
         guard record.phase == .completed || record.phase == .committed else {
             throw Failure("OTA can be committed only after offline verification.")
         }
-        let source = try sourceManifest(of: bundle)
         let current = try VPhoneBundle.load(at: bundle.url)
+        try requireOriginalDisk(record, of: current)
+        let source = try sourceManifest(of: bundle)
         record.phase = .committed
         try write(record, of: bundle)
         try current.manifest.updating(networkConfig: source.networkConfig).write(to: current.configURL)
@@ -192,9 +219,24 @@ public enum VPhoneOTAUpdate {
 
     /// Called before any service or firmware changes. All large backups must
     /// use APFS clones; no full-copy fallback for Disk.img or restore trees.
-    public static func checkpoint(of bundle: VPhoneBundle) throws {
+    /// For remote disks the coordinator snapshots disk, SEP and NVRAM
+    /// together before this call. The CLI owns only the host checkpoint.
+    public static func checkpoint(of bundle: VPhoneBundle, externalSnapshot: String? = nil) throws {
         try VPhoneBundleActivity.requireStopped(bundle)
         var record = try read(of: bundle)
+        if let externalSnapshot {
+            try VPhoneMachineSnapshots.requireValidName(externalSnapshot)
+            guard bundle.manifest.hasRemoteDisk, externalSnapshot.hasPrefix("ota-"),
+                  VPhoneOTARangeDisk.validOperation(record.operationID) else {
+                throw Failure("External snapshots require a remote disk, operation ID and ota- snapshot name.")
+            }
+        } else {
+            try bundle.requireLocalDisk(for: "an OTA update")
+        }
+        if record.phase != .captured {
+            let saved = record.externalSnapshot == true ? record.snapshot : nil
+            guard externalSnapshot == saved else { throw Failure("The OTA checkpoint changed during a retry.") }
+        }
         guard record.phase == .captured || record.phase == .checkpointing else {
             if record.phase == .checkpointed { return }
             throw Failure("Cannot checkpoint OTA in phase \(record.phase.rawValue).")
@@ -202,8 +244,15 @@ public enum VPhoneOTAUpdate {
         let fm = FileManager.default
         let backup = directory(of: bundle).appendingPathComponent("host", isDirectory: true)
         if record.phase == .captured {
-            record.hostFiles = hostNames.filter { fm.fileExists(atPath: bundle.url.appendingPathComponent($0).path) }
-            record.artifacts = try fm.contentsOfDirectory(atPath: bundle.url.path).filter(isArtifactName).sorted()
+            let names = externalSnapshot == nil ? hostNames : remoteHostNames
+            record.hostFiles = names.filter { fm.fileExists(atPath: bundle.url.appendingPathComponent($0).path) }
+            if let externalSnapshot {
+                record.snapshot = externalSnapshot
+                record.externalSnapshot = true
+                record.artifacts = []
+            } else {
+                record.artifacts = try fm.contentsOfDirectory(atPath: bundle.url.path).filter(isArtifactName).sorted()
+            }
             record.phase = .checkpointing
             try write(record, of: bundle)
         }
@@ -216,7 +265,8 @@ public enum VPhoneOTAUpdate {
                 try cloneTree(bundle.url.appendingPathComponent(name), to: destination)
             }
         }
-        if !(try VPhoneMachineSnapshots.list(of: bundle)).contains(where: { $0.name == record.snapshot }) {
+        if record.externalSnapshot != true,
+           !(try VPhoneMachineSnapshots.list(of: bundle)).contains(where: { $0.name == record.snapshot }) {
             try VPhoneMachineSnapshots.create(record.snapshot, note: "Before OTA to \(record.targetVersion) (\(record.targetBuild))", of: bundle)
         }
         record.phase = .checkpointed
@@ -230,6 +280,10 @@ public enum VPhoneOTAUpdate {
         var record = try read(of: bundle)
         guard record.phase == .quiesced || record.phase == .preparing else {
             throw Failure("OTA preparation needs a checkpoint and quiesced source services.")
+        }
+        try bundle.requireLocalDisk(for: "OTA firmware preparation")
+        if record.externalSnapshot == true {
+            try VPhoneOTARangeDisk.requireDetachedPreparation(of: bundle, phase: record.phase)
         }
         record.phase = .preparing
         try write(record, of: bundle)
@@ -250,6 +304,7 @@ public enum VPhoneOTAUpdate {
         guard record.phase != .captured && record.phase != .checkpointing else {
             throw Failure("No completed checkpoint exists; firmware has not been changed.")
         }
+        try requireOriginalDisk(record, of: bundle)
         record.phase = .rollingBack
         try write(record, of: bundle)
         let fm = FileManager.default
@@ -262,9 +317,15 @@ public enum VPhoneOTAUpdate {
                 throw Failure("OTA host backup is incomplete: \(name)")
             }
         }
-        try VPhoneMachineSnapshots.revert(to: record.snapshot, of: bundle)
-        let currentArtifacts = try fm.contentsOfDirectory(atPath: bundle.url.path).filter(isArtifactName)
-        for name in Set(hostNames + currentArtifacts + record.artifacts).sorted() {
+        // The external coordinator restores the paired volume snapshots
+        // before requesting host rollback. Never touch MachineState here.
+        var names = remoteHostNames
+        if record.externalSnapshot != true {
+            try VPhoneMachineSnapshots.revert(to: record.snapshot, of: bundle)
+            let current = try fm.contentsOfDirectory(atPath: bundle.url.path).filter(isArtifactName)
+            names = hostNames + current + record.artifacts
+        }
+        for name in Set(names).sorted() {
             let live = bundle.url.appendingPathComponent(name)
             if (record.hostFiles + record.artifacts).contains(name) {
                 let staged = failed.appendingPathComponent(name)

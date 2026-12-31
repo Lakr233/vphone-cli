@@ -49,6 +49,28 @@ struct OTAUpdateTests {
         return (root, bundle)
     }
 
+    @Test func `an external checkpoint cannot replace a local disk snapshot`() throws {
+        let (root, bundle) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var record = try VPhoneOTAUpdate.read(of: bundle)
+        record.operationID = "operation1"
+        try VPhoneOTAUpdate.write(record, of: bundle)
+        #expect(throws: VPhoneOTAUpdate.Failure.self) {
+            try VPhoneOTAUpdate.checkpoint(of: bundle, externalSnapshot: "ota-volume")
+        }
+        #expect(try VPhoneOTAUpdate.read(of: bundle).phase == .captured)
+        try VPhoneOTAUpdate.checkpoint(of: bundle)
+        #expect(try VPhoneMachineSnapshots.list(of: bundle).map(\.name) == [record.snapshot])
+        record = try VPhoneOTAUpdate.read(of: bundle)
+        record.phase = .quiesced
+        record.externalSnapshot = true
+        record.networkIsolated = true
+        try VPhoneOTAUpdate.write(record, of: bundle)
+        #expect(throws: (any Error).self) { try VPhoneOTAUpdate.beginPreparation(of: bundle) }
+        #expect(throws: (any Error).self) { try VPhoneOTAUpdate.rollback(of: bundle) }
+        #expect(try VPhoneOTAUpdate.read(of: bundle).phase == .quiesced)
+    }
+
     @Test func `OTA rollback restores host selection and config with all three disk state files`() throws {
         let (root, bundle) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

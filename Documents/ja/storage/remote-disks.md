@@ -80,7 +80,9 @@ vphone-cli vm storage phone1 --disk nbd://192.0.2.11/phone1 --nbd-timeout 120 --
 
 ## ローカルディスクが必要な操作
 
-次の操作は、メッセージを表示して拒否します：`vm clone`、`vm snapshot`、`vm rebase`、`vm export`、`vm template setup`、`adopt`、`trim`、`vm launch --dfu`、ウォームスナップショット、`restore`、`cfw install` と `cfw update-` の各コマンド、`fw prepare`、`patch`、`set-patches`、`kernelcache`、OTA の各コマンド。スナップショットやコピーは、マシンを停止した状態で、ストレージ側でボリュームと `MachineState` を一緒に行ってください。ファームウェアを変更するには、テンプレートを変更してから、そのディスクをもう一度コピーします。
+次の操作は、メッセージを表示して拒否します：`vm clone`、`vm snapshot`、`vm rebase`、`vm export`、`vm template setup`、`adopt`、`trim`、`vm launch --dfu`、ウォームスナップショット、`restore`、`cfw install` と `cfw update-` の各コマンド、`fw prepare`、`patch`、`set-patches`、`kernelcache`、単独での OTA インストール。スナップショットやコピーは、マシンを停止した状態で、ストレージ側でボリュームと `MachineState` を一緒に行ってください。ファームウェアを変更するには、テンプレートを変更してから、そのディスクをもう一度コピーします。
+
+外部ストレージの管理ツールから `fw ota` に `--operation-id` を指定し、checkpoint 時に `--external-snapshot` を渡すことができます。管理ツールはストレージを排他的に確保し、ディスクと `MachineState` を一緒にスナップショットに保存・復元し、独立した作業ディレクトリからの書き戻しを検証する必要があります。CLI 単体ではこの更新を実行できません。読み取り専用の `fw ota-preflight` と `fw ota status` はリモートディスクでも使えます。
 
 ## 関連項目
 

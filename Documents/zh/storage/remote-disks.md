@@ -80,7 +80,9 @@ vphone-cli vm storage phone1 --disk nbd://192.0.2.11/phone1 --nbd-timeout 120 --
 
 ## 需要本地磁盘的操作
 
-以下操作会拒绝执行并给出说明：`vm clone`、`vm snapshot`、`vm rebase`、`vm export`、`vm template setup`、`adopt` 和 `trim`、`vm launch --dfu`、热快照、`restore`、`cfw install` 和各个 `cfw update-` 命令、`fw prepare`、`patch`、`set-patches` 和 `kernelcache`，以及 OTA 命令。请在虚拟机停止时，在存储端对卷和它的 `MachineState` 一起做快照或复制。要更换固件，请修改模板，然后重新复制它的磁盘。
+以下操作会拒绝执行并给出说明：`vm clone`、`vm snapshot`、`vm rebase`、`vm export`、`vm template setup`、`adopt` 和 `trim`、`vm launch --dfu`、热快照、`restore`、`cfw install` 和各个 `cfw update-` 命令、`fw prepare`、`patch`、`set-patches` 和 `kernelcache`，以及单独执行 OTA 安装。请在虚拟机停止时，在存储端对卷和它的 `MachineState` 一起做快照或复制。要更换固件，请修改模板，然后重新复制它的磁盘。
+
+外部存储协调器可以在调用 `fw ota` 时传入 `--operation-id`，并在 checkpoint 阶段提供 `--external-snapshot`。协调器须独占存储，将磁盘和 `MachineState` 一起快照、恢复，并校验从临时目录写回的数据。仅靠 CLI 无法完成这类更新。远程磁盘虚拟机也支持只读的 `fw ota-preflight` 和 `fw ota status`。
 
 ## 另请参阅
 

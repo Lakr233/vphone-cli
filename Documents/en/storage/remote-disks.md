@@ -80,7 +80,9 @@ A machine whose `config.plist` and `identity.plist` differ does not start: the w
 
 ## What needs a local disk
 
-These refuse with a message: `vm clone`, `vm snapshot`, `vm rebase`, `vm export`, `vm template setup`, `adopt` and `trim`, `vm launch --dfu`, warm snapshots, `restore`, `cfw install` and the `cfw update-` commands, `fw prepare`, `patch`, `set-patches` and `kernelcache`, and the OTA commands. Snapshot and copy the volume on the storage side, together with its `MachineState`, while the machine is stopped. To change the firmware, change the template and copy its disk again.
+These refuse with a message: `vm clone`, `vm snapshot`, `vm rebase`, `vm export`, `vm template setup`, `adopt` and `trim`, `vm launch --dfu`, warm snapshots, `restore`, `cfw install` and the `cfw update-` commands, `fw prepare`, `patch`, `set-patches`, `kernelcache`, and standalone OTA installation. Snapshot and copy the volume on the storage side, together with its `MachineState`, while the machine is stopped. To change the firmware, change the template and copy its disk again.
+
+An external storage coordinator can use `fw ota` with `--operation-id` and an `--external-snapshot` at checkpoint. It must hold the exclusive storage lease, snapshot and restore the disk together with `MachineState`, and verify writeback from a detached staging directory. The CLI alone cannot perform this update. Read-only `fw ota-preflight` and `fw ota status` also work on remote machines.
 
 ## See also
 
