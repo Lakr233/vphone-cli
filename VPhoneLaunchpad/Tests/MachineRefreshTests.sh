@@ -11,3 +11,4 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$launchpad/Tests/MachineRefreshTests.swift" \
     -o "$temporary/machine-refresh-tests"
 "$temporary/machine-refresh-tests" "$@"
+zsh "${0:a:h}/MachineDiskMountsTests.sh" "$@"

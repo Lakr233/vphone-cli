@@ -175,7 +175,7 @@ nonisolated struct VPhoneLaunchpadControlCommand: Sendable {
         Self(name: "vm.wait", arguments: ["name"], options: ["root", "timeout"], flags: [],
              summary: "Wait until vphoned answers on the machine's vphone.sock."),
         Self(name: "vm.mount", arguments: ["name"], options: ["root", "mount-point"], flags: ["read-only", "open"],
-             summary: "Mount a stopped machine's unencrypted guest volumes (System, Preboot, xART) on this Mac without root."),
+             summary: "Mount a stopped machine's unencrypted guest volumes (System, Preboot) on this Mac without root."),
         Self(name: "vm.unmount", arguments: ["name"], options: ["root"], flags: [],
              summary: "Unmount a machine's mounted guest volumes and restore guest file ownership."),
         Self(name: "vm.log", arguments: ["name"], options: ["root", "lines", "kind"], flags: [],

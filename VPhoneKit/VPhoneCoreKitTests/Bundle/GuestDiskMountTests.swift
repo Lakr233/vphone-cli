@@ -112,6 +112,111 @@ struct GuestDiskMountTests {
         #expect(FileManager.default.fileExists(atPath: fixture.hvFW.path))
     }
 
+    @Test
+    func `busy volume unmount leaves image untouched and retry succeeds`() throws {
+        let fixture = try makeFixtureBundle()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let session = try VPhoneGuestDiskMount.mount(bundle: fixture.bundle, readOnly: false)
+        var unmounted = false
+        defer {
+            if !unmounted {
+                try? session.unmount(force: true)
+            }
+        }
+
+        let systemRoot = try #require(session.volumes.first(where: { $0.role == "System" })?.mountPoint)
+        let newFile = systemRoot.appendingPathComponent("busy-new-file")
+        try Data("busy-edit\n".utf8).write(to: newFile)
+        let inoNew = try inodeNumber(of: newFile)
+
+        // Hold System busy via a child process whose working directory is on the volume.
+        let holder = Process()
+        holder.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        holder.arguments = ["30"]
+        holder.currentDirectoryURL = systemRoot
+        try holder.run()
+        defer {
+            if holder.isRunning {
+                holder.terminate()
+                holder.waitUntilExit()
+            }
+        }
+
+        #expect(throws: VPhoneGuestDiskMountError.self) {
+            try session.unmount()
+        }
+        // Failed unmount must keep the lock held and leave hv-fw untouched so retry is safe.
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(FileManager.default.fileExists(atPath: fixture.hvFW.path))
+
+        holder.terminate()
+        holder.waitUntilExit()
+
+        try session.unmount()
+        unmounted = true
+
+        #expect(!VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(!FileManager.default.fileExists(atPath: fixture.hvFW.path))
+
+        let inodes = try VPhoneAPFSInodeTable.readVolumeInodes(
+            imageAt: fixture.diskURL,
+            volume: .role(VPhoneAPFSInodeTable.roleSystem),
+        )
+        #expect(inodes[inoNew]?.uid == 0 && inodes[inoNew]?.gid == 0)
+        try verifyContainerClean(fixture.diskURL)
+    }
+
+    @Test
+    func `failed eject refuses raw Disk.img rewrite and retry succeeds`() throws {
+        let fixture = try makeFixtureBundle()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let session = try VPhoneGuestDiskMount.mount(bundle: fixture.bundle, readOnly: false)
+        var unmounted = false
+        defer {
+            if !unmounted {
+                session.testEjectOverride = nil
+                try? session.unmount(force: true)
+            }
+        }
+
+        let systemRoot = try #require(session.volumes.first(where: { $0.role == "System" })?.mountPoint)
+        let newFile = systemRoot.appendingPathComponent("eject-fail-file")
+        try Data("eject-fail\n".utf8).write(to: newFile)
+        let inoNew = try inodeNumber(of: newFile)
+
+        session.testEjectOverride = { _, _ in
+            throw VPhoneGuestDiskMountError.commandFailed("simulated eject failure")
+        }
+
+        #expect(throws: VPhoneGuestDiskMountError.self) {
+            try session.unmount()
+        }
+        // Lock and hv-fw stay intact and raw Disk.img has not been rewritten while attached.
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(FileManager.default.fileExists(atPath: fixture.hvFW.path))
+        let inodesWhileAttached = try VPhoneAPFSInodeTable.readVolumeInodes(
+            imageAt: fixture.diskURL,
+            volume: .role(VPhoneAPFSInodeTable.roleSystem),
+        )
+        #expect(inodesWhileAttached[inoNew]?.uid == 99 && inodesWhileAttached[inoNew]?.gid == 99)
+
+        // Clearing the failure allows retry to eject, reconcile ownership, and release the lock.
+        session.testEjectOverride = nil
+        try session.unmount()
+        unmounted = true
+
+        #expect(!VPhoneMachineLaunchLock.isHeld(directory: fixture.bundle.url))
+        #expect(!FileManager.default.fileExists(atPath: fixture.hvFW.path))
+        let inodesAfterRetry = try VPhoneAPFSInodeTable.readVolumeInodes(
+            imageAt: fixture.diskURL,
+            volume: .role(VPhoneAPFSInodeTable.roleSystem),
+        )
+        #expect(inodesAfterRetry[inoNew]?.uid == 0 && inodesAfterRetry[inoNew]?.gid == 0)
+        try verifyContainerClean(fixture.diskURL)
+    }
+
     // MARK: - Fixture
 
     private struct Fixture {

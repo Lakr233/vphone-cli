@@ -49,7 +49,7 @@ Launchpad が実行されていない場合は、CLI が Launchpad を非表示�
 | `vm start <name> [--headless] [--wait]` | マシンのバンドルで起動します。`--wait` で vphoned を待ちます |
 | `vm stop <name>` | ゲストにシステム終了を求め（vphoned の `system.shutdown`）、最大 30 秒待ちます。ゲストに求められない場合や停止しない場合は、仮想マシンを終了します |
 | `vm wait <name>` | vphoned を待ちます |
-| `vm mount <name> [--read-only] [--mount-point <dir>] [--open]` | 停止中のマシンの未暗号化ゲストボリューム（`System`、`Preboot`、`xART`）を Mac にマウントします |
+| `vm mount <name> [--read-only] [--mount-point <dir>] [--open]` | 停止中のマシンの未暗号化ゲストボリューム（`System`、`Preboot`）を Mac にマウントします |
 | `vm unmount <name>` | ゲストボリュームのマウントを解除し、POSIX 所有者を復元します |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | コンソールログを読み取ります |
 | `vm create <name> [options]` | New Machine の処理です。[マシンを作成する](#マシンを作成する)をご覧ください |

@@ -31998,6 +31998,40 @@
           }
         }
       }
+    },
+    "vphone-launchpad is quitting." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-launchpad is quitting."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-launchpad を終了しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-launchpad를 종료하는 중입니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-launchpad đang thoát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-launchpad 正在退出。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -75,11 +75,12 @@ public struct VPhoneGuestDiskMountReport: Codable, Equatable, Sendable {
 // MARK: - VPhoneGuestDiskMount
 
 /// Host-side mount of a stopped machine's unencrypted APFS volumes (`System`,
-/// `Preboot`, `xART`) without starting the VM or needing root.
+/// `Preboot`) without starting the VM or needing root.
 ///
 /// Reuses the same unprivileged `diskutil image attach -noMount` + `noowners`
 /// mount path and offline `VPhoneAPFSInodeTable` B-tree ownership restoration
-/// used by `cfw install`. Encrypted volumes (`Data`) remain locked offline.
+/// used by `cfw install`. Encrypted volumes (`Data`) remain locked offline,
+/// and `xART` (the SEP gigalocker paired with `SEPStorage`) is left unmounted.
 public enum VPhoneGuestDiskMount {
     public static let mountTimeout: TimeInterval = 120
 
@@ -92,7 +93,6 @@ public enum VPhoneGuestDiskMount {
     private static let mountableRoles: [RoleSpec] = [
         RoleSpec(name: "System", mask: VPhoneAPFSInodeTable.roleSystem, required: true),
         RoleSpec(name: "Preboot", mask: VPhoneAPFSInodeTable.rolePreboot, required: false),
-        RoleSpec(name: "xART", mask: VPhoneAPFSInodeTable.roleXART, required: false),
     ]
 
     public final class Session: @unchecked Sendable {
@@ -114,8 +114,11 @@ public enum VPhoneGuestDiskMount {
         private let records: [VolumeRecord]
         private let usesWorkFolderGuard: Bool
         private var launchLock: VPhoneMachineLaunchLock?
-        private let lock = NSLock()
+        private let unmountLock = NSLock()
+        private var remainingVolumes: [VPhoneMountedGuestVolume]
+        private var diskDetached = false
         private var isUnmounted = false
+        var testEjectOverride: (@Sendable (String, Bool) throws -> Void)?
 
         fileprivate init(
             bundleURL: URL,
@@ -138,6 +141,7 @@ public enum VPhoneGuestDiskMount {
             self.workDirectory = workDirectory
             self.wholeDisk = wholeDisk
             self.volumes = volumes
+            self.remainingVolumes = volumes
             self.records = records
             self.usesWorkFolderGuard = usesWorkFolderGuard
             self.launchLock = launchLock
@@ -158,47 +162,67 @@ public enum VPhoneGuestDiskMount {
             )
         }
 
-        /// Unmounts every mounted volume, ejects the virtual disk, restores
+        /// Unmounts every mounted volume, ejects the virtual disk, confirms
+        /// the image is detached before touching raw APFS blocks, restores
         /// POSIX ownership in the APFS B-tree when mounted read-write as a
         /// normal user, and invalidates staged `hv-fw` if `Preboot` was mounted
-        /// read-write. Idempotent.
-        public func unmount() throws {
-            lock.lock()
+        /// read-write. Idempotent once detached; retryable if unmount or eject
+        /// fails.
+        public func unmount(force: Bool = false) throws {
+            unmountLock.lock()
+            defer { unmountLock.unlock() }
+
             if isUnmounted {
-                lock.unlock()
                 return
             }
-            isUnmounted = true
-            lock.unlock()
 
             defer {
-                if let work = workDirectory {
-                    rmdir(mountRoot.path)
-                    rmdir(work.path)
+                if diskDetached {
+                    if let work = workDirectory {
+                        rmdir(mountRoot.path)
+                        rmdir(work.path)
+                    }
+                    if usesWorkFolderGuard {
+                        VPhoneWorkFolderGuard.shared.cleanedUp()
+                    }
+                    launchLock?.release()
+                    launchLock = nil
+                    isUnmounted = true
                 }
-                if usesWorkFolderGuard {
-                    VPhoneWorkFolderGuard.shared.cleanedUp()
-                }
-                launchLock?.release()
-                launchLock = nil
             }
 
             let isPrivileged = geteuid() == 0
-            var firstError: Error?
 
-            for volume in volumes.reversed() {
-                do {
-                    try VPhoneGuestDiskMount.unmountVolume(volume.mountPoint, privileged: isPrivileged)
-                } catch {
-                    if firstError == nil {
-                        firstError = error
+            if !diskDetached {
+                while let volume = remainingVolumes.last {
+                    if VPhoneGuestDiskMount.isMountPoint(volume.mountPoint) {
+                        try VPhoneGuestDiskMount.unmountVolume(
+                            volume.mountPoint,
+                            privileged: isPrivileged,
+                            force: force,
+                        )
+                        guard !VPhoneGuestDiskMount.isMountPoint(volume.mountPoint) else {
+                            throw VPhoneGuestDiskMountError.commandFailed(
+                                "Volume \(volume.role) at \(volume.mountPoint.path) remained mounted after unmount.",
+                            )
+                        }
                     }
+                    rmdir(volume.mountPoint.path)
+                    remainingVolumes.removeLast()
                 }
-                rmdir(volume.mountPoint.path)
+
+                let wholeDiskDev = VPhoneGuestDiskMount.devicePath(for: wholeDisk)
+                if let ejectOverride = testEjectOverride {
+                    try ejectOverride(wholeDisk, force)
+                } else if access(wholeDiskDev, F_OK) == 0 {
+                    try VPhoneGuestDiskMount.eject(wholeDisk, force: force)
+                }
+
+                try VPhoneGuestDiskMount.waitUntilDiskReleased(diskURL, wholeDisk: wholeDisk)
+                diskDetached = true
             }
 
-            VPhoneGuestDiskMount.eject(wholeDisk)
-            VPhoneGuestDiskMount.waitUntilDiskReleased(diskURL)
+            var firstError: Error?
 
             if !readOnly {
                 if !isPrivileged {
@@ -305,11 +329,11 @@ public enum VPhoneGuestDiskMount {
         defer {
             if !succeeded {
                 for volume in mounted.reversed() {
-                    try? unmountVolume(volume.mountPoint, privileged: isPrivileged)
+                    try? unmountVolume(volume.mountPoint, privileged: isPrivileged, force: true)
                     rmdir(volume.mountPoint.path)
                 }
                 if let whole = attachedWholeDisk {
-                    eject(whole)
+                    ejectBestEffort(whole)
                 }
                 if let work = workDirectory {
                     rmdir(mountRoot.path)
@@ -337,7 +361,7 @@ public enum VPhoneGuestDiskMount {
             let leftover = disks.wholeDisk.flatMap { VPhoneGuestDiskLayout.isDeviceName($0) ? $0 : nil }
                 ?? attached.range(of: #"/dev/disk[0-9]+"#, options: .regularExpression).map { String(attached[$0]) }
             if let leftover {
-                eject(leftover)
+                ejectBestEffort(leftover)
             }
             let detail = attachResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw VPhoneGuestDiskMountError.layout(
@@ -515,6 +539,12 @@ public enum VPhoneGuestDiskMount {
                 "Cannot create \(root.path): \(String(cString: strerror(errno)))",
             )
         }
+        if geteuid() == 0, let user = VPhoneInvokingUser.current {
+            _ = chown(work.path, 0, user.gid)
+            _ = chmod(work.path, 0o750)
+            _ = chown(root.path, 0, user.gid)
+            _ = chmod(root.path, 0o750)
+        }
         return (root, work)
     }
 
@@ -552,34 +582,137 @@ public enum VPhoneGuestDiskMount {
         }
     }
 
-    private static func unmountVolume(_ mountPoint: URL, privileged: Bool) throws {
-        if privileged {
-            if (try? runTool("/sbin/umount", [mountPoint.path])) == nil {
-                _ = try runTool("/sbin/umount", ["-f", mountPoint.path])
-            }
-        } else {
-            if (try? runTool("/usr/sbin/diskutil", ["unmount", mountPoint.path])) == nil {
-                _ = try runTool("/usr/sbin/diskutil", ["unmount", "force", mountPoint.path])
-            }
-        }
+    private static func devicePath(for device: String) -> String {
+        device.hasPrefix("/dev/") ? device : "/dev/\(device)"
     }
 
-    private static func eject(_ device: String) {
-        if (try? runTool("/usr/sbin/diskutil", ["eject", device])) == nil {
-            _ = try? runTool("/usr/sbin/diskutil", ["unmountDisk", "force", device])
-            _ = try? runTool("/usr/sbin/diskutil", ["eject", device])
+    private static func canonicalPath(of path: String) -> String {
+        if let resolved = realpath(path, nil) {
+            defer { free(resolved) }
+            return String(cString: resolved)
         }
+        return URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
-    private static func waitUntilDiskReleased(_ diskURL: URL) {
-        let selfPID = getpid()
-        for _ in 0 ..< 40 {
-            let others = VPhoneBundleActivity.processesHolding([diskURL]).filter { $0 != selfPID }
-            if others.isEmpty {
+    private static func isMountPoint(_ url: URL) -> Bool {
+        var child = stat()
+        var parent = stat()
+        guard lstat(url.path, &child) == 0,
+              lstat(url.deletingLastPathComponent().path, &parent) == 0
+        else {
+            return false
+        }
+        return child.st_dev != parent.st_dev
+    }
+
+    private static func unmountVolume(_ mountPoint: URL, privileged: Bool, force: Bool) throws {
+        var lastError: Error?
+        for attempt in 0 ..< 3 {
+            if !isMountPoint(mountPoint) {
                 return
+            }
+            if attempt > 0 {
+                usleep(100_000)
+            }
+            do {
+                if privileged {
+                    _ = try runTool("/sbin/umount", [mountPoint.path])
+                } else {
+                    _ = try runTool("/usr/sbin/diskutil", ["unmount", mountPoint.path])
+                }
+                return
+            } catch {
+                lastError = error
+            }
+        }
+
+        if !isMountPoint(mountPoint) {
+            return
+        }
+
+        guard force else {
+            throw lastError ?? VPhoneGuestDiskMountError.commandFailed("Failed to unmount \(mountPoint.path).")
+        }
+
+        if privileged {
+            _ = try runTool("/sbin/umount", ["-f", mountPoint.path])
+        } else {
+            _ = try runTool("/usr/sbin/diskutil", ["unmount", "force", mountPoint.path])
+        }
+    }
+
+    private static func eject(_ device: String, force: Bool) throws {
+        let devPath = devicePath(for: device)
+        var lastError: Error?
+        for attempt in 0 ..< 3 {
+            if access(devPath, F_OK) != 0 {
+                return
+            }
+            if attempt > 0 {
+                usleep(100_000)
+            }
+            do {
+                _ = try runTool("/usr/sbin/diskutil", ["eject", device])
+                return
+            } catch {
+                lastError = error
+            }
+        }
+
+        if access(devPath, F_OK) != 0 {
+            return
+        }
+
+        guard force else {
+            throw lastError ?? VPhoneGuestDiskMountError.commandFailed("Failed to eject \(device).")
+        }
+
+        _ = try? runTool("/usr/sbin/diskutil", ["unmountDisk", "force", device])
+        if access(devPath, F_OK) == 0 {
+            _ = try runTool("/usr/sbin/diskutil", ["eject", device])
+        }
+    }
+
+    private static func ejectBestEffort(_ device: String) {
+        try? eject(device, force: true)
+    }
+
+    private static func waitUntilDiskReleased(_ diskURL: URL, wholeDisk: String) throws {
+        let selfPID = getpid()
+        let devPath = devicePath(for: wholeDisk)
+        let canonicalDisk = canonicalPath(of: diskURL.path)
+
+        var lastHolders: [pid_t] = []
+        var devStillPresent = false
+        var stillAttached = false
+
+        for _ in 0 ..< 100 {
+            devStillPresent = access(devPath, F_OK) == 0
+            lastHolders = VPhoneBundleActivity.processesHolding([diskURL]).filter { $0 != selfPID }
+            if !devStillPresent, lastHolders.isEmpty {
+                let images = VPhoneWorkFolderGuard.AttachedImage.all()
+                stillAttached = images?.contains { entry in
+                    entry.disk == devPath || canonicalPath(of: entry.path) == canonicalDisk
+                } ?? false
+                if !stillAttached {
+                    return
+                }
             }
             usleep(50_000)
         }
+
+        var reasons: [String] = []
+        if devStillPresent || stillAttached {
+            reasons.append("\(devPath) is still attached")
+        }
+        if !lastHolders.isEmpty {
+            let pidList = lastHolders.map(String.init).joined(separator: ", ")
+            reasons.append("held open by PID \(pidList)")
+        }
+        let detail = reasons.isEmpty ? "still in use" : reasons.joined(separator: "; ")
+        throw VPhoneGuestDiskMountError.commandFailed(
+            "Disk image \(diskURL.lastPathComponent) was not released after eject (\(detail)); refusing to modify raw APFS metadata.",
+        )
     }
 
     private static func reconcileOwnership(

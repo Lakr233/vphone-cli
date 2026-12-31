@@ -147,14 +147,14 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 ## 게스트 디스크 오프라인 마운트
 
-iOS가 실행 중이지 않을 때 시스템 파일을 확인하거나 수정하려면, 가상 머신을 시작하거나 root 권한을 쓰지 않고도 중지된 가상 머신의 암호화되지 않은 APFS 볼륨(`System`, `Preboot`, `xART`)을 Mac에 바로 마운트할 수 있습니다.
+iOS가 실행 중이지 않을 때 시스템 파일을 확인하거나 수정하려면, 가상 머신을 시작하거나 root 권한을 쓰지 않고도 중지된 가상 머신의 암호화되지 않은 APFS 볼륨(`System`, `Preboot`)을 Mac에 바로 마운트할 수 있습니다.
 
 ```sh
 vphone-cli vm mount myphone --open       # 읽기/쓰기로 마운트하고 Finder에서 열기
 vphone-cli vm mount myphone --read-only  # 쓰기 없이 읽기 전용으로 확인
 ```
 
-마운트를 해제하려면 Control-C 또는 Return을 누릅니다. 읽기/쓰기 세션을 해제할 때 `vphone-cli`는 `Disk.img`를 추출하고, APFS B-tree의 POSIX 소유권을 복원하며(새로 만들거나 교체한 파일은 `0:0`, 기존 inode는 원래 소유자 유지), `Preboot`를 마운트했다면 다음 부팅에서 변경 사항이 반영되도록 스테이징된 `hv-fw`를 지웁니다. Launchpad에서는 **유지 관리 > 게스트 디스크 마운트** 및 **유지 관리 > 게스트 디스크 마운트 해제**를 사용하세요. 암호화된 `Data` 볼륨은 오프라인에서 잠긴 상태를 유지하며 부팅 후 `vphone.sock` 또는 SSH로 접근합니다.
+마운트를 해제하려면 Control-C 또는 Return을 누릅니다. 읽기/쓰기 세션을 해제할 때 `vphone-cli`는 `Disk.img`를 추출하고, APFS B-tree의 POSIX 소유권을 복원하며(새로 만들거나 교체한 파일은 `0:0`, 기존 inode는 원래 소유자 유지), `Preboot`를 마운트했다면 다음 부팅에서 변경 사항이 반영되도록 스테이징된 `hv-fw`를 지웁니다. Launchpad에서는 **유지 관리 > 게스트 디스크 마운트** 및 **유지 관리 > 게스트 디스크 마운트 해제**를 사용하세요. 디스크가 마운트된 상태에서 Launchpad가 예기치 않게 종료되면 Finder 또는 `diskutil eject`로 디스크를 추출한 뒤 머신을 한 번 다시 마운트했다가 해제하여 소유권을 복원하세요. 암호화된 `Data` 볼륨은 오프라인에서 잠긴 상태를 유지하며 부팅 후 `vphone.sock` 또는 SSH로 접근합니다.
 
 ## 각 단계를 직접 실행하기
 

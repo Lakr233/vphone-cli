@@ -52,8 +52,7 @@ final class VPhoneLaunchpadMachineLibrary {
     private let bundles: VPhoneLaunchpadCoreBundle
     private let helper: VPhoneLaunchpadHelperClient
     private var launched: [Path: VPhoneLaunchpadChildProcess] = [:]
-    private var mountedDisks: [Path: VPhoneGuestDiskMount.Session] = [:]
-    private var diskMountTransitions: Set<Path> = []
+    private let diskMounts = VPhoneLaunchpadMachineDiskMounts<Path, VPhoneGuestDiskMount.Session>()
     /// The processes other than Launchpad that the last `lsof` listed for each
     /// machine's disk image, the machine's own VM included.
     private var diskHolders: [Path: [VPhoneLaunchpadDiskHolder]] = [:]
@@ -131,7 +130,7 @@ final class VPhoneLaunchpadMachineLibrary {
         if exports[machine]?.isWaiting == true {
             return .busy(String(localized: "Waiting to export…"))
         }
-        if mountedDisks[machine] != nil {
+        if diskMounts.isMounted(machine) {
             return .busy(String(localized: "Guest disk mounted"))
         }
         // Only a VM process holding the disk runs the machine; a reader such
@@ -1518,16 +1517,20 @@ final class VPhoneLaunchpadMachineLibrary {
 
     // MARK: - Guest disk mounts
 
+    var isStoppingDiskMounts: Bool {
+        diskMounts.isStopping
+    }
+
     func isDiskMounted(_ machine: Path) -> Bool {
-        mountedDisks[machine] != nil
+        diskMounts.isMounted(machine)
     }
 
     func isChangingDiskMount(_ machine: Path) -> Bool {
-        diskMountTransitions.contains(machine)
+        diskMounts.isChanging(machine)
     }
 
     var hasMountedDisks: Bool {
-        !mountedDisks.isEmpty || !diskMountTransitions.isEmpty
+        diskMounts.hasActiveMounts
     }
 
     func mountGuestDisk(
@@ -1536,7 +1539,10 @@ final class VPhoneLaunchpadMachineLibrary {
         mountPoint: URL? = nil,
         openInFinder: Bool = false,
     ) async throws -> VPhoneGuestDiskMountReport {
-        guard !diskMountTransitions.contains(machine), mountedDisks[machine] == nil else {
+        guard !diskMounts.isStopping else {
+            throw VPhoneLaunchpadError(String(localized: "vphone-launchpad is quitting."))
+        }
+        guard !diskMounts.isChanging(machine), !diskMounts.isMounted(machine) else {
             throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is already mounted."))
         }
         guard state(of: machine) == .stopped else {
@@ -1550,48 +1556,57 @@ final class VPhoneLaunchpadMachineLibrary {
             )
         }
 
-        diskMountTransitions.insert(machine)
         activities[machine] = String(localized: "Mounting guest disk…")
-        defer {
-            diskMountTransitions.remove(machine)
-            activities[machine] = nil
-        }
+        defer { activities[machine] = nil }
 
         let bundleURL = machine.url
-        let session = try await Task.detached {
-            let bundle = try VPhoneBundle.load(at: bundleURL)
-            return try VPhoneGuestDiskMount.mount(
-                bundle: bundle,
-                readOnly: readOnly,
-                mountPoint: mountPoint,
-                useWorkFolderGuard: false,
-            )
-        }.value
+        let session: VPhoneGuestDiskMount.Session
+        do {
+            session = try await diskMounts.mount(machine) {
+                try await Task.detached {
+                    let bundle = try VPhoneBundle.load(at: bundleURL)
+                    return try VPhoneGuestDiskMount.mount(
+                        bundle: bundle,
+                        readOnly: readOnly,
+                        mountPoint: mountPoint,
+                        useWorkFolderGuard: false,
+                    )
+                }.value
+            }
+        } catch VPhoneLaunchpadMachineDiskMountStateError.stopping {
+            throw VPhoneLaunchpadError(String(localized: "vphone-launchpad is quitting."))
+        } catch VPhoneLaunchpadMachineDiskMountStateError.alreadyMounted {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is already mounted."))
+        }
 
-        mountedDisks[machine] = session
-        if openInFinder {
+        if openInFinder, !diskMounts.isStopping {
             NSWorkspace.shared.open(session.mountRoot)
         }
-        await refresh()
+        if !diskMounts.isStopping {
+            await refresh()
+        }
         return session.report
     }
 
     func unmountGuestDisk(_ machine: Path) async throws {
-        guard let session = mountedDisks[machine], !diskMountTransitions.contains(machine) else {
+        guard diskMounts.isMounted(machine), !diskMounts.isChanging(machine) else {
             throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is not mounted."))
         }
-        diskMountTransitions.insert(machine)
         activities[machine] = String(localized: "Unmounting guest disk…")
-        defer {
-            diskMountTransitions.remove(machine)
-            activities[machine] = nil
-        }
+        defer { activities[machine] = nil }
 
-        try await Task.detached {
-            try session.unmount()
-        }.value
-        mountedDisks[machine] = nil
-        await refresh()
+        do {
+            try await diskMounts.unmount(machine, force: false) { session, force in
+                try await Task.detached {
+                    try session.unmount(force: force)
+                }.value
+            }
+        } catch VPhoneLaunchpadMachineDiskMountStateError.notMounted {
+            throw VPhoneLaunchpadError(String(localized: "The guest disk of \(machine.name) is not mounted."))
+        }
+        if !diskMounts.isStopping {
+            await refresh()
+        }
     }
 
     func mountDiskFromMenu(_ machine: Path) async {
@@ -1621,9 +1636,10 @@ final class VPhoneLaunchpadMachineLibrary {
     }
 
     func unmountAllDisks() async {
-        let active = Array(mountedDisks.keys)
-        for machine in active {
-            try? await unmountGuestDisk(machine)
+        await diskMounts.unmountAll { session, force in
+            try await Task.detached {
+                try session.unmount(force: force)
+            }.value
         }
     }
 

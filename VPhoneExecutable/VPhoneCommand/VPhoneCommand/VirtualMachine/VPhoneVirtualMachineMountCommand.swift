@@ -9,7 +9,7 @@ struct VPhoneVirtualMachineMountCommand: ParsableCommand {
         commandName: "mount",
         abstract: "Mount a stopped VM's unencrypted guest volumes on this Mac",
         discussion: """
-        Attaches Disk.img and mounts the guest's unencrypted APFS volumes (System, Preboot, xART) \
+        Attaches Disk.img and mounts the guest's unencrypted APFS volumes (System, Preboot) \
         without starting the VM or needing root. Encrypted Data volumes remain locked offline.
 
         Keeps the volumes mounted until Control-C, SIGTERM, or Return (in an interactive terminal), \
@@ -40,13 +40,17 @@ struct VPhoneVirtualMachineMountCommand: ParsableCommand {
     func run() throws {
         let resolvedName = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: resolvedName)
+
+        let stopWaiter = VPhoneVirtualMachineMountStopWaiter()
+        defer { stopWaiter.cancel() }
+
         let session = try VPhoneGuestDiskMount.mount(
             bundle: bundle,
             readOnly: readOnly,
             mountPoint: mountPoint,
             useWorkFolderGuard: true,
         )
-        defer { try? session.unmount() }
+        defer { try? session.unmount(force: true) }
 
         if json {
             let encoder = JSONEncoder()
@@ -63,7 +67,7 @@ struct VPhoneVirtualMachineMountCommand: ParsableCommand {
         }
         fflush(stdout)
 
-        if openInFinder {
+        if openInFinder, !stopWaiter.isSignaled {
             _ = try? VPhoneProcessRunner.runCapturing(
                 URL(fileURLWithPath: "/usr/bin/open"),
                 [session.mountRoot.path],
@@ -71,44 +75,103 @@ struct VPhoneVirtualMachineMountCommand: ParsableCommand {
             )
         }
 
-        waitForStop(watchStdin: !json && isatty(STDIN_FILENO) == 1)
+        if !json, isatty(STDIN_FILENO) == 1, !stopWaiter.isSignaled {
+            stopWaiter.watchStandardInput()
+        }
 
-        try session.unmount()
+        stopWaiter.wait()
+
+        do {
+            try session.unmount(force: false)
+        } catch {
+            try session.unmount(force: true)
+        }
         if !json {
             print("Unmounted \(bundle.name).")
             fflush(stdout)
         }
     }
+}
 
-    private func waitForStop(watchStdin: Bool) {
-        let queue = DispatchQueue(label: "com.vphone.vm.mount.signals")
-        let done = DispatchSemaphore(value: 0)
-        var sources: [any DispatchSourceProtocol] = []
+/// Captures termination signals from before `VPhoneGuestDiskMount.mount` returns
+/// so an early SIGINT/SIGTERM/SIGHUP cannot bypass `session.unmount()`.
+final class VPhoneVirtualMachineMountStopWaiter: @unchecked Sendable {
+    private static let handledSignals: [Int32] = [SIGINT, SIGTERM, SIGHUP]
 
-        for sig in [SIGINT, SIGTERM, SIGHUP] {
+    private let queue = DispatchQueue(label: "com.vphone.vm.mount.signals")
+    private let done = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var signaled = false
+    private var canceled = false
+    private var sources: [any DispatchSourceProtocol] = []
+
+    init() {
+        for sig in Self.handledSignals {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: queue)
-            source.setEventHandler { done.signal() }
+            source.setEventHandler { [weak self] in
+                self?.markSignaled()
+            }
             source.resume()
             sources.append(source)
         }
+    }
 
-        if watchStdin {
-            let reader = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: queue)
-            reader.setEventHandler {
-                var byte: UInt8 = 0
-                let count = Darwin.read(STDIN_FILENO, &byte, 1)
-                if count <= 0 || byte == 0x0A || byte == 0x0D {
-                    done.signal()
-                }
-            }
-            reader.resume()
-            sources.append(reader)
+    var isSignaled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return signaled
+    }
+
+    func watchStandardInput() {
+        lock.lock()
+        if signaled || canceled {
+            lock.unlock()
+            return
         }
+        let reader = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: queue)
+        reader.setEventHandler { [weak self] in
+            var byte: UInt8 = 0
+            let count = Darwin.read(STDIN_FILENO, &byte, 1)
+            if count <= 0 || byte == 0x0A || byte == 0x0D {
+                self?.markSignaled()
+            }
+        }
+        sources.append(reader)
+        lock.unlock()
+        reader.resume()
+    }
 
+    func wait() {
         done.wait()
-        for source in sources {
+    }
+
+    func cancel() {
+        lock.lock()
+        if canceled {
+            lock.unlock()
+            return
+        }
+        canceled = true
+        let activeSources = sources
+        sources.removeAll()
+        lock.unlock()
+
+        for source in activeSources {
             source.cancel()
+        }
+        for sig in Self.handledSignals {
+            signal(sig, SIG_DFL)
+        }
+    }
+
+    private func markSignaled() {
+        lock.lock()
+        let first = !signaled
+        signaled = true
+        lock.unlock()
+        if first {
+            done.signal()
         }
     }
 }

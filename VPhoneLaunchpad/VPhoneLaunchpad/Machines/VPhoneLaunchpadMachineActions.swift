@@ -254,12 +254,13 @@ struct VPhoneLaunchpadMachineActions {
         if let machine, library.isDiskMounted(machine.path) {
             mountItem = item(
                 String(localized: "Unmount Guest Disk"),
-                isEnabled: !library.isChangingDiskMount(machine.path),
+                isEnabled: !library.isChangingDiskMount(machine.path) && !library.isStoppingDiskMounts,
             ) { [library] in
                 Task { await library.unmountDiskFromMenu(machine.path) }
             }
         } else {
-            let canMount = stoppedMachine != nil
+            let canMount = !library.isStoppingDiskMounts
+                && stoppedMachine != nil
                 && stoppedMachine?.restoreInfo != nil
                 && stoppedMachine?.customFirmwareInstalled != false
                 && !VPhoneLaunchpadMachine.hasRemoteDisk(at: stoppedMachine!.path)

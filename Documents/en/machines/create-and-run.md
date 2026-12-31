@@ -147,14 +147,14 @@ When the guest resumes, its clock is set to the Mac's again. Stopping a paused V
 
 ## Mount guest disk offline
 
-To inspect or edit system files while iOS is not running, mount a stopped VM's unencrypted APFS volumes (`System`, `Preboot`, `xART`) directly on the Mac without starting the VM or needing root:
+To inspect or edit system files while iOS is not running, mount a stopped VM's unencrypted APFS volumes (`System`, `Preboot`) directly on the Mac without starting the VM or needing root:
 
 ```sh
 vphone-cli vm mount myphone --open       # mount read-write and reveal in Finder
 vphone-cli vm mount myphone --read-only  # inspect without writing
 ```
 
-Press Control-C or Return to unmount. When unmounting a read-write session, `vphone-cli` ejects `Disk.img`, restores POSIX ownership in the APFS B-tree (`0:0` for new or replaced files, original owners for existing inodes), and clears staged `hv-fw` artifacts if `Preboot` was mounted so the next boot picks up changes. In Launchpad, use **Maintenance > Mount Guest Disk** and **Maintenance > Unmount Guest Disk**. Encrypted `Data` volumes stay locked offline and are accessed while booted over `vphone.sock` or SSH.
+Press Control-C or Return to unmount. When unmounting a read-write session, `vphone-cli` ejects `Disk.img`, restores POSIX ownership in the APFS B-tree (`0:0` for new or replaced files, original owners for existing inodes), and clears staged `hv-fw` artifacts if `Preboot` was mounted so the next boot picks up changes. In Launchpad, use **Maintenance > Mount Guest Disk** and **Maintenance > Unmount Guest Disk**. If Launchpad quits unexpectedly while a disk is mounted, eject the disk in Finder or with `diskutil eject`, then mount and unmount the machine once to restore ownership. Encrypted `Data` volumes stay locked offline and are accessed while booted over `vphone.sock` or SSH.
 
 ## Run each stage by hand
 
