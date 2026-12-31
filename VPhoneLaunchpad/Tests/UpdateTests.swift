@@ -13,6 +13,8 @@ struct UpdateTests {
             return
         }
         try releases()
+        try cleanup()
+        if CommandLine.arguments[1] == "--cleanup-only" { return }
         URLProtocol.registerClass(ReleaseServer.self)
         try await install(
             old: URL(fileURLWithPath: CommandLine.arguments[1]),
@@ -60,6 +62,45 @@ struct UpdateTests {
         try check(answer(signed("3.4.5", flag: "draft"), signed("3.4.6", flag: "prerelease")) == "up to date", "drafts and prereleases do not count")
         try check(answer(signed("3.4.4", digest: "null")) == "not ready 3.4.4", "nor does a file without a digest")
         try check(answer(signed("nightly-9")) == "up to date", "nor another kind of tag")
+    }
+
+    // MARK: - Cleanup
+
+    private static func cleanup() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let app = folder.appendingPathComponent("vphone-launchpad.app", isDirectory: true)
+        let installer = VPhoneLaunchpadUpdateInstaller(app: app)
+        func staging(_ suffix: String = UUID().uuidString) throws -> URL {
+            let directory = folder.appendingPathComponent(".vphone-launchpad.update-" + suffix, isDirectory: true)
+            let staged = directory.appendingPathComponent(app.lastPathComponent, isDirectory: true)
+            try files.createDirectory(at: staged, withIntermediateDirectories: true)
+            return staged
+        }
+        try files.createDirectory(at: app, withIntermediateDirectories: true)
+        let backup = try staging("backup")
+        try installer.install(backup)
+        let unmarked = try staging()
+        let old = try staging()
+        try installer.install(old)
+        installer.clearLeftovers()
+        check(files.fileExists(atPath: backup.path), "a similarly named backup is kept")
+        check(files.fileExists(atPath: unmarked.path), "a UUID and an app name alone do not identify an old copy")
+        check(!files.fileExists(atPath: old.deletingLastPathComponent().path), "the swapped-out copy is removed")
+
+        let replaced = try staging()
+        try installer.install(replaced)
+        try files.moveItem(at: replaced, to: folder.appendingPathComponent("saved.app"))
+        try files.createDirectory(at: replaced, withIntermediateDirectories: false)
+        let extra = try staging()
+        try installer.install(extra)
+        let note = extra.deletingLastPathComponent().appendingPathComponent("notes.txt")
+        try Data("keep".utf8).write(to: note)
+        installer.clearLeftovers()
+        check(files.fileExists(atPath: replaced.path), "an unrelated replacement at the same path is kept")
+        check(files.fileExists(atPath: extra.path), "the old app is kept when there are extra files")
+        try check(Data(contentsOf: note) == Data("keep".utf8), "extra files beside the old app are kept")
     }
 
     // MARK: - Install

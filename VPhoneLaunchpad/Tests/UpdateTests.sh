@@ -7,6 +7,7 @@
 # third argument, also shows that only the same Developer ID may replace a copy.
 # The quit and relaunch are tried with a stand-in app that shows no window.
 #   UpdateTests.sh [<3.3.3 zip> <3.4.0 zip> [<app>]]
+#   UpdateTests.sh --cleanup-only   (offline, no app launched)
 set -euo pipefail
 
 launchpad="${0:a:h:h}"
@@ -46,6 +47,11 @@ fi
     "$launchpad/VPhoneLaunchpad/Update/VPhoneLaunchpadUpdateRelease.swift" \
     "$launchpad/Tests/UpdateTests.swift" \
     -o "$temporary/update-tests"
+
+if [[ ${1:-} == --cleanup-only ]]; then
+    "$temporary/update-tests" --cleanup-only
+    exit
+fi
 
 # Two versions of the stand-in, the second waiting to be swapped in.
 /usr/bin/xcrun swiftc -swift-version 6 -default-isolation MainActor \
