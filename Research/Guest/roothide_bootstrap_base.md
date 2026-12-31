@@ -65,8 +65,13 @@ Rules:
 - A missing item is created; an existing item is left alone whatever its type,
   owner or mode. A `root/tmp` made by hand keeps its owner. The one
   exception is the dangling `dev → /rootfs/dev` earlier vphoned wrote.
-- The databases are rebuilt only when either is missing or older than
-  `master.passwd`, so a password changed with `passwd` survives a restart.
+- The databases are rebuilt when either is missing or older than
+  `master.passwd`, immediately after `ensureInteractiveShells` rewrites login
+  shells (regardless of guest clock skew), or when `master.passwd` and `passwd`
+  disagree on their shared account fields (`name`, `uid`, `gid`, `gecos`,
+  `home`, `shell`, normalizing signed/unsigned 32-bit IDs). A password changed
+  with `passwd` survives a restart, while guests whose clock lagged behind the
+  databases self-heal on startup.
 - Host keys are generated only when `root/etc/ssh` exists (openssh is
   installed) and a default key is missing. `-A` never replaces a key.
 - vphoned runs `pwd_mkdb`, `id` and `ssh-keygen` by physical path. Each loads
