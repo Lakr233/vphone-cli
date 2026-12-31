@@ -5027,12 +5027,26 @@ struct VPhoneCustomFirmwareInstaller {
             let volume = try? URL(fileURLWithPath: root).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
             let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
             // Reconstruct ownership serially below. No worker mutates the ledger.
+            let outputLock = NSLock()
             try VPhoneOTAArchive.extractPayload(plan, parallel: caseSensitive) { chunk in
                 var args = ["extract", "-t", "4", "-wt", "4", "-d", root, "-i", chunk.url.path]
                 if chunk.useLZFSE { args += ["-afsc", "lzfse"] }
                 let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/bin/aa"), args)
                 guard result.succeeded else {
                     throw ValidationError("aa failed for \(chunk.url.lastPathComponent) (\(result.exitCode)): \(result.stderr)")
+                }
+                if !result.stdout.isEmpty || !result.stderr.isEmpty {
+                    let label = chunk.url.lastPathComponent
+                    outputLock.withLock {
+                        if !result.stdout.isEmpty {
+                            let suffix = result.stdout.hasSuffix("\n") ? "" : "\n"
+                            print("\(label): \(result.stdout)", terminator: suffix)
+                        }
+                        if !result.stderr.isEmpty {
+                            let suffix = result.stderr.hasSuffix("\n") ? "" : "\n"
+                            fputs("\(label): \(result.stderr)\(suffix)", stderr)
+                        }
+                    }
                 }
             }
             print("  [+] OTA validation and cleanup \(started.duration(to: extraction)), extraction \(extraction.duration(to: .now)), parallel: \(caseSensitive), LZFSE chunks: \(plan.filter(\.useLZFSE).count)")

@@ -31,6 +31,7 @@ struct OTAArchiveTests {
         case file(String, Data)
         case directory(String)
         case symlink(String, String)
+        case hardLink(String, String)
         /// A top-level metadata entry: `yop` and an archive of `entries` in its blob.
         case segment(Character, [Entry])
     }
@@ -67,6 +68,11 @@ struct OTAArchiveTests {
                 blob = nil
             case let .symlink(path, target):
                 header.append(field("TYP", ascii("L")))
+                header.append(.string(key: ArchiveHeader.FieldKey("PAT"), value: path))
+                header.append(.string(key: ArchiveHeader.FieldKey("LNK"), value: target))
+                blob = nil
+            case let .hardLink(path, target):
+                header.append(field("TYP", ascii("H")))
                 header.append(.string(key: ArchiveHeader.FieldKey("PAT"), value: path))
                 header.append(.string(key: ArchiveHeader.FieldKey("LNK"), value: target))
                 blob = nil
@@ -304,7 +310,7 @@ struct OTAArchiveTests {
             [.directory("S")], [.file("S/small", Data([1]))],
             [.file("S/large", Data(repeating: 2, count: 131072))],
             [.file("S/small", Data([3]))], [.file("missing/name", Data())],
-            [.symlink("elsewhere", "/tmp")],
+            [.symlink("elsewhere", "/tmp")], [.hardLink("S/hard", "S/small")],
         ]
         let urls = try parts.enumerated().map { i, entries in
             let file = root.appendingPathComponent("chunk-\(i)")
@@ -312,8 +318,8 @@ struct OTAArchiveTests {
             return file
         }
         let plan = try VPhoneOTAArchive.validatePayloadPaths(urls)
-        #expect(plan.map(\.independent) == [false, true, true, false, false, false])
-        #expect(plan.map(\.useLZFSE) == [false, false, true, false, false, false])
+        #expect(plan.map(\.independent) == [false, true, true, false, false, false, false])
+        #expect(plan.map(\.useLZFSE) == [false, false, true, false, false, false, false])
         let order = Mutex([URL]())
         try VPhoneOTAArchive.extractPayload(plan, parallel: true) { chunk in
             order.withLock { $0.append(chunk.url) }
@@ -328,12 +334,26 @@ struct OTAArchiveTests {
         }
         #expect(serial.withLock { $0 } == urls)
         let failed = Mutex([URL]())
+        let slowStarted = DispatchSemaphore(value: 0)
+        let fastFailed = DispatchSemaphore(value: 0)
+        let slowFinished = Mutex(false)
         #expect(throws: CocoaError.self) {
             try VPhoneOTAArchive.extractPayload(plan, parallel: true) { chunk in
                 failed.withLock { $0.append(chunk.url) }
-                if chunk.independent { throw CocoaError(.fileReadUnknown) }
+                if chunk.url == urls[1] {
+                    slowStarted.wait()
+                    fastFailed.signal()
+                    throw CocoaError(.fileReadUnknown)
+                }
+                if chunk.url == urls[2] {
+                    slowStarted.signal()
+                    fastFailed.wait()
+                    usleep(20_000)
+                    slowFinished.withLock { $0 = true }
+                }
             }
         }
+        #expect(slowFinished.withLock { $0 })
         #expect(failed.withLock { $0 }.allSatisfy { urls.prefix(3).contains($0) })
     }
 
