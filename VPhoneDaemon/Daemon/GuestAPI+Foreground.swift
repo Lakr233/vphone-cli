@@ -34,16 +34,36 @@ extension GuestAPI {
         let front = frontmostApp()
         let source = front["source"] as? String ?? ""
         guard let bundle = front["bundle_id"] as? String, !bundle.isEmpty else {
-            throw IcliError.unavailable("Cannot verify the foreground application for accessibility input")
+            throw foregroundFailure(front)
         }
         let verified = foregroundBoolean(front["verified"])
         let springboard = verified == false && bundle == springboardBundle
             && (source == "unavailable" || source == "springboard_query")
         guard verified == true || springboard else {
-            throw IcliError.unavailable("Cannot verify the foreground application for accessibility input")
+            throw foregroundFailure(front)
         }
         let pid = bundle == springboardBundle ? try springboardPID() : try appPID(bundle)
         return ForegroundApp(bundle: bundle, pid: pid, verified: verified == true, source: source)
+    }
+
+    // Use the same observation that failed verification. A second lookup can
+    // see a different app. Never include process lists or raw handle errors.
+    private static func foregroundFailure(_ front: [String: Any]) -> IcliError {
+        let message = "Cannot verify the foreground application for accessibility input"
+        let diagnostics = front["runningboard"] as? [String: Any]
+        let detail: String
+        switch diagnostics?["reason"] as? String {
+        case "runningboard_unavailable": detail = "RunningBoard is unavailable"
+        case "process_list_failed": detail = "could not list processes"
+        case "no_process_handles": detail = "no process handles were available"
+        case "no_process_states": detail = "no process states were available"
+        case "several_focal_apps": detail = "multiple apps reported focus"
+        case "several_focal_roles": detail = "multiple apps had a foreground role"
+        case "several_hidden_apps": detail = "multiple hidden apps reported focus"
+        case "no_focal_app": detail = "no app reported focus"
+        default: return .unavailable(message)
+        }
+        return .unavailable(message + ": " + detail)
     }
 
     private static let uniqueProcess = "Cannot verify a unique foreground process for accessibility input"

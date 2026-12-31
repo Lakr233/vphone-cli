@@ -2516,6 +2516,25 @@ enum LogicTests {
             setForeground(state, pid: pid)
             do { _ = try GuestAPI.verifiedForeground(); expect(false, "foreground accepted: \(name)") } catch {}
         }
+        let failure = "Cannot verify the foreground application for accessibility input"
+        let diagnostics: [(Any, String)] = [
+            ("several_focal_apps", ": multiple apps reported focus"),
+            ("no_process_states", ": no process states were available"),
+            ("unknown-private-value", ""),
+            (42, ""),
+        ]
+        for (reason, suffix) in diagnostics {
+            setForeground([
+                "bundle_id": "com.example.reader", "verified": false, "source": "springboard_query",
+                "runningboard": ["reason": reason, "handle_error": "private", "focal": ["com.example.other"]] as [String: Any],
+            ])
+            do {
+                _ = try GuestAPI.verifiedForeground()
+                expect(false, "foreground: diagnostics must never authorize an unverified app")
+            } catch IcliError.unavailable(let message) {
+                expect(message == failure + suffix, "foreground: only known failure reasons are public")
+            }
+        }
         let unverifiedBoard: [String: Any] = ["bundle_id": board, "verified": false, "source": "unavailable"]
         setForeground(unverifiedBoard)
         SemanticInputWitness.processes = [["executable": "/usr/libexec/locationd", "pid": 7]]
