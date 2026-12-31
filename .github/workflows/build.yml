@@ -266,6 +266,9 @@ jobs:
           zsh VPhoneExecutable/VPhoneVirtualization/Build/ValidateBundle.sh \
             .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
 
+      - name: Network mode CLI replies
+        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-network-mode-tests.zsh
+
       - name: Device tree tests
         if: needs.changes.outputs.firmware_patcher == 'true'
         env:
