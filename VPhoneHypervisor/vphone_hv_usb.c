@@ -71,6 +71,14 @@ bool vphone_usb_int_fd_read_exact(int fd, void *buf, size_t len, uint32_t timeou
     size_t got = 0;
     int tmo = clamp_poll_timeout(timeout_ms);
     while (got < len) {
+        ssize_t n = recv(fd, p + got, len - got, MSG_DONTWAIT);
+        if (n > 0) {
+            got += (size_t)n;
+            continue;
+        }
+        if (n == 0) return false;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
         int pr = poll(&pfd, 1, tmo);
         if (pr < 0) {
@@ -78,22 +86,41 @@ bool vphone_usb_int_fd_read_exact(int fd, void *buf, size_t len, uint32_t timeou
             return false;
         }
         if (pr == 0) return false;
-        ssize_t n = recv(fd, p + got, len - got, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
-            return false;
-        }
-        if (n == 0) return false;
-        got += (size_t)n;
     }
     return true;
 }
 
 bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t timeout_ms) {
-    const uint8_t *p = (const uint8_t *)buf;
-    size_t sent = 0;
+    struct iovec iov = { .iov_base = (void *)buf, .iov_len = len };
+    return vphone_usb_int_fd_writev_exact(fd, &iov, 1, timeout_ms);
+}
+
+bool vphone_usb_int_fd_writev_exact(int fd, struct iovec *iov, int iovcnt, uint32_t timeout_ms) {
+    int idx = 0;
     int tmo = clamp_poll_timeout(timeout_ms);
-    while (sent < len) {
+    while (idx < iovcnt) {
+        if (iov[idx].iov_len == 0) {
+            idx++;
+            continue;
+        }
+        ssize_t n = writev(fd, iov + idx, iovcnt - idx);
+        if (n > 0) {
+            size_t adv = (size_t)n;
+            while (idx < iovcnt && adv > 0) {
+                if (adv >= iov[idx].iov_len) {
+                    adv -= iov[idx].iov_len;
+                    idx++;
+                } else {
+                    iov[idx].iov_base = (uint8_t *)iov[idx].iov_base + adv;
+                    iov[idx].iov_len -= adv;
+                    adv = 0;
+                }
+            }
+            continue;
+        }
+        if (n == 0) return false;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
         struct pollfd pfd = { .fd = fd, .events = POLLOUT };
         int pr = poll(&pfd, 1, tmo);
         if (pr < 0) {
@@ -101,15 +128,56 @@ bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t
             return false;
         }
         if (pr == 0) return false;
-        ssize_t n = send(fd, p + sent, len - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
-            return false;
-        }
-        if (n == 0) return false;
-        sent += (size_t)n;
     }
     return true;
+}
+
+usb_pending_evt_t *vphone_usb_int_evt_alloc_locked(vphone_usb_t *usb) {
+    usb_pending_evt_t *ev = NULL;
+    if (usb->evt_pool_head) {
+        ev = usb->evt_pool_head;
+        usb->evt_pool_head = ev->next;
+        if (usb->evt_pool_count > 0) usb->evt_pool_count--;
+        memset(ev, 0, offsetof(usb_pending_evt_t, inline_buf));
+        ev->from_pool = true;
+        return ev;
+    }
+    ev = (usb_pending_evt_t *)malloc(sizeof(*ev));
+    if (!ev) return NULL;
+    memset(ev, 0, offsetof(usb_pending_evt_t, inline_buf));
+    ev->from_pool = true;
+    return ev;
+}
+
+void vphone_usb_int_evt_free_locked(vphone_usb_t *usb, usb_pending_evt_t *ev) {
+    if (!ev) return;
+    if (ev->payload && ev->payload != ev->inline_buf) {
+        free(ev->payload);
+    }
+    ev->payload = NULL;
+    ev->payload_len = 0;
+    if (usb && ev->from_pool && usb->evt_pool_count < USB_EVT_POOL_CAP) {
+        ev->next = usb->evt_pool_head;
+        usb->evt_pool_head = ev;
+        usb->evt_pool_count++;
+        return;
+    }
+    free(ev);
+}
+
+void vphone_usb_int_evt_free(vphone_usb_t *usb, usb_pending_evt_t *ev) {
+    if (!ev) return;
+    if (ev->payload && ev->payload != ev->inline_buf) {
+        free(ev->payload);
+        ev->payload = NULL;
+    }
+    if (!usb) {
+        free(ev);
+        return;
+    }
+    pthread_mutex_lock(&usb->lock);
+    vphone_usb_int_evt_free_locked(usb, ev);
+    pthread_mutex_unlock(&usb->lock);
 }
 
 uint64_t vphone_usb_int_monotonic_deadline_ns(uint32_t timeout_ms) {
@@ -159,7 +227,17 @@ static void free_pending_events_locked(vphone_usb_t *usb) {
     usb->evt_head = usb->evt_tail = NULL;
     while (cur) {
         usb_pending_evt_t *next = cur->next;
-        free(cur->payload);
+        vphone_usb_int_evt_free_locked(usb, cur);
+        cur = next;
+    }
+}
+
+static void destroy_evt_pool_locked(vphone_usb_t *usb) {
+    usb_pending_evt_t *cur = usb->evt_pool_head;
+    usb->evt_pool_head = NULL;
+    usb->evt_pool_count = 0;
+    while (cur) {
+        usb_pending_evt_t *next = cur->next;
         free(cur);
         cur = next;
     }
@@ -327,6 +405,11 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
     while (usb->active_rpc_workers > 0) {
         pthread_cond_wait(&usb->rpc_workers_cv, &usb->lock);
     }
+    for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
+        if (usb->usbmux_clients[i].active && usb->usbmux_clients[i].fd >= 0) {
+            (void)shutdown(usb->usbmux_clients[i].fd, SHUT_RDWR);
+        }
+    }
     pthread_mutex_unlock(&usb->lock);
 
     if (usb->usbmuxd_thread_running) pthread_join(usb->usbmuxd_thread, NULL);
@@ -350,6 +433,7 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
 
     pthread_mutex_lock(&usb->lock);
     free_pending_events_locked(usb);
+    destroy_evt_pool_locked(usb);
     pthread_mutex_unlock(&usb->lock);
 
     for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) {

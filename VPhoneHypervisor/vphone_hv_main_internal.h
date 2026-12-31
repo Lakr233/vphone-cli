@@ -375,6 +375,7 @@ void vphone_hv_set_err(char *buf, size_t cap, const char *msg);
 bool vphone_hv_parse_mac(const char *s, uint8_t out[6]);
 void vphone_hv_reset_globals(void);
 void vphone_hv_teardown_engine(bool print_stats);
+void vphone_hv_teardown_engine_ex(bool print_stats, bool for_process_exit);
 /* Writes the "sptm_calls", "gxf_exceptions" and "interrupts" members of the --bench-json object, each with a comma behind it. */
 void vphone_hv_write_call_stats(FILE *f, const vphone_hv_ap_cpu_t *cpus, uint32_t cpu_cnt);
 void vphone_hv_snap_restore_abort(void);

@@ -92,6 +92,13 @@ struct PatchOutcomes: Equatable {
         leftOut.merge(patcher.patchesLeftOut) { first, _ in first }
     }
 
+    mutating func merge(_ other: PatchOutcomes) {
+        inPlace.formUnion(other.inPlace)
+        notNeeded.merge(other.notNeeded) { first, _ in first }
+        untriedByVersion.formUnion(other.untriedByVersion)
+        leftOut.merge(other.leftOut) { first, _ in first }
+    }
+
     /// Takes the facts `patcher` learned while it applied its patches. A patch
     /// that has a record was written, so a fact that says it was not is a fault
     /// of the patcher, and neither of the two can be trusted.

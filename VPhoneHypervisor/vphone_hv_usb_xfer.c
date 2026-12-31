@@ -11,7 +11,7 @@ static bool usb_enqueue_evt_locked(vphone_usb_t *usb,
                                    uint8_t type, uint8_t ep, uint32_t hdr_len,
                                    const uint8_t *setup8,
                                    const uint8_t *payload, uint32_t payload_len) {
-    usb_pending_evt_t *ev = (usb_pending_evt_t *)calloc(1, sizeof(*ev));
+    usb_pending_evt_t *ev = vphone_usb_int_evt_alloc_locked(usb);
     if (!ev) return false;
     ev->hdr.length = hdr_len;
     ev->hdr.endpoint = ep;
@@ -24,10 +24,14 @@ static bool usb_enqueue_evt_locked(vphone_usb_t *usb,
         memcpy(ev->setup, setup8, 8);
     }
     if (payload && payload_len > 0) {
-        ev->payload = (uint8_t *)malloc(payload_len);
-        if (!ev->payload) {
-            free(ev);
-            return false;
+        if (payload_len <= sizeof(ev->inline_buf)) {
+            ev->payload = ev->inline_buf;
+        } else {
+            ev->payload = (uint8_t *)malloc(payload_len);
+            if (!ev->payload) {
+                vphone_usb_int_evt_free_locked(usb, ev);
+                return false;
+            }
         }
         memcpy(ev->payload, payload, payload_len);
         ev->payload_len = payload_len;
@@ -57,8 +61,7 @@ static void usb_remove_queued_transfer_locked(vphone_usb_t *usb, uint8_t ep, uin
             if (usb->evt_tail == cur) {
                 usb->evt_tail = prev;
             }
-            free(cur->payload);
-            free(cur);
+            vphone_usb_int_evt_free_locked(usb, cur);
         } else {
             prev = cur;
         }

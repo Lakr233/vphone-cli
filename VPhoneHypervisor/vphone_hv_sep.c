@@ -552,9 +552,9 @@ void vphone_sep_stop(vphone_sep_t *s) {
     atomic_store(&s->shm->stop, 1);
     if (s->cmd_wr >= 0) { poke_fd(s->cmd_wr, 'Q'); close(s->cmd_wr); s->cmd_wr = -1; }
     if (s->child_pid > 0) {
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 500; i++) {
             if (waitpid(s->child_pid, NULL, WNOHANG) == s->child_pid) { s->child_pid = 0; break; }
-            usleep(25000);
+            usleep(2000);
         }
         if (s->child_pid > 0) { kill(s->child_pid, SIGKILL); waitpid(s->child_pid, NULL, 0); s->child_pid = 0; }
     }

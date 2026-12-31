@@ -44,7 +44,7 @@ public final class FirmwarePipeline {
     /// Abstraction over IM4P vs raw firmware loading.
     ///
     /// Provide a conforming type to override the default IM4P/raw handling.
-    public protocol FirmwareLoader {
+    public protocol FirmwareLoader: Sendable {
         /// Load firmware from `url`, returning the mutable payload data.
         func load(from url: URL) throws -> Data
         /// Save patched `data` back to `url`, repackaging as needed.
@@ -52,7 +52,7 @@ public final class FirmwarePipeline {
     }
 
     /// Default loader: transparently handles IM4P containers and raw payloads.
-    public struct ContainerFirmwareLoader: FirmwareLoader {
+    public struct ContainerFirmwareLoader: FirmwareLoader, Sendable {
         public init() {}
         public func load(from url: URL) throws -> Data {
             try IM4PHandler.load(contentsOf: url).payload
@@ -100,6 +100,12 @@ public final class FirmwarePipeline {
         /// properties rather than the shipped kernel's.
         var replacement: (() throws -> (container: Data, records: [PatchRecord]))? = nil
 
+        /// Optional ordering group for components that share mutable state (for
+        /// example `RestoreRamDisk` and `RestoreTrustCache`). Components with
+        /// the same non-nil group run sequentially in pipeline order inside one
+        /// worker while independent groups execute concurrently.
+        var serialGroup: String? = nil
+
         /// The same descriptor with more patchers appended after the existing ones.
         func appending(_ factories: [(Data, Bool) throws -> any Patcher]) -> ComponentDescriptor {
             guard !factories.isEmpty else { return self }
@@ -110,6 +116,7 @@ public final class FirmwarePipeline {
                 patcherFactories: patcherFactories + factories,
                 restorable: restorable,
                 replacement: replacement,
+                serialGroup: serialGroup,
             )
         }
     }
@@ -554,9 +561,239 @@ public final class FirmwarePipeline {
         plan: VPhonePatchPlan?,
         judging: Set<VPhoneFirmwareComponent>? = nil,
     ) throws -> [PatchRecord] {
+        if loadedPatchSets.isEmpty {
+            return try patchComponentsParallel(
+                components,
+                restoreDir: restoreDir,
+                plan: plan,
+                judging: judging,
+                loader: loader,
+            )
+        }
+        return try patchComponentsSerial(components, restoreDir: restoreDir, plan: plan, judging: judging)
+    }
+
+    private func patchComponentsParallel(
+        _ components: [ComponentDescriptor],
+        restoreDir: URL,
+        plan: VPhonePatchPlan?,
+        judging: Set<VPhoneFirmwareComponent>?,
+        loader: any FirmwareLoader,
+    ) throws -> [PatchRecord] {
+        struct PreparedItem {
+            let component: ComponentDescriptor
+            let fileURL: URL
+            let sourceURL: URL
+            let stashedNow: Bool
+        }
+        enum StageItem {
+            case parallel(PreparedItem)
+            case serial(ComponentDescriptor)
+        }
+
+        var items: [StageItem] = []
+        var workGroups: [[(stageIndex: Int, item: PreparedItem)]] = []
+        var groupIndexByName: [String: Int] = [:]
+        var newlyStashedURLs: [URL] = []
+        var committedStashes = Set<URL>()
+        var completedParallelLoop = false
+        defer {
+            if !completedParallelLoop {
+                for url in newlyStashedURLs where !committedStashes.contains(url) {
+                    discardStash(for: url)
+                }
+            }
+        }
+
+        for component in components {
+            if component.restorable, !component.patcherFactories.isEmpty, component.replacement == nil {
+                let baseDir = component.inRestoreDir ? restoreDir : vmDirectory
+                let fileURL = try findFile(in: baseDir, patterns: component.searchPatterns, label: component.name)
+                let (sourceURL, stashedNow) = try pristineInput(for: fileURL)
+                if stashedNow {
+                    newlyStashedURLs.append(fileURL)
+                }
+                let prepared = PreparedItem(
+                    component: component,
+                    fileURL: fileURL,
+                    sourceURL: sourceURL,
+                    stashedNow: stashedNow,
+                )
+                let work = (items.count, prepared)
+                if let groupName = component.serialGroup {
+                    if let existingIdx = groupIndexByName[groupName] {
+                        workGroups[existingIdx].append(work)
+                    } else {
+                        groupIndexByName[groupName] = workGroups.count
+                        workGroups.append([work])
+                    }
+                } else {
+                    workGroups.append([work])
+                }
+                items.append(.parallel(prepared))
+            } else {
+                items.append(.serial(component))
+            }
+        }
+
+        guard workGroups.count > 1 else {
+            // Single or zero independent parallel work group: fall back to serial path.
+            for group in workGroups {
+                for (_, item) in group where item.stashedNow {
+                    discardStash(for: item.fileURL)
+                }
+            }
+            completedParallelLoop = true
+            return try patchComponentsSerial(components, restoreDir: restoreDir, plan: plan, judging: judging)
+        }
+
+        struct WorkerOutcome {
+            var rawCount: Int = 0
+            var patchedData: Data = Data()
+            var records: [PatchRecord] = []
+            var outcomes = PatchOutcomes()
+            var logs: [String] = []
+            var error: (any Error)?
+        }
+
+        final class ResultsBox: @unchecked Sendable {
+            var results: [WorkerOutcome?]
+            init(count: Int) {
+                results = Array(repeating: nil, count: count)
+            }
+        }
+
+        let box = ResultsBox(count: items.count)
+        let verbose = self.verbose
+        let expectsPatches = plan == nil
+
+        DispatchQueue.concurrentPerform(iterations: workGroups.count) { groupIdx in
+            for (stageIndex, prepared) in workGroups[groupIdx] {
+                var out = WorkerOutcome()
+                do {
+                    let rawData = try loader.load(from: prepared.sourceURL)
+                    out.rawCount = rawData.count
+                    let (patched, records, localOutcomes, logs) = try Self.patchDataIsolated(
+                        rawData,
+                        componentName: prepared.component.name,
+                        patcherFactories: prepared.component.patcherFactories,
+                        expectsPatches: expectsPatches,
+                        verbose: verbose,
+                    )
+                    out.patchedData = patched
+                    out.records = records
+                    out.outcomes = localOutcomes
+                    out.logs = logs
+                } catch {
+                    out.error = error
+                }
+                box.results[stageIndex] = out
+                if out.error != nil {
+                    // Stop running later dependent members of the same serialGroup.
+                    break
+                }
+            }
+        }
+
+        var allRecords: [PatchRecord] = []
+        for (stageIdx, stageItem) in items.enumerated() {
+            switch stageItem {
+            case let .parallel(prepared):
+                let component = prepared.component
+                let fileURL = prepared.fileURL
+                let sourceURL = prepared.sourceURL
+                let stashedNow = prepared.stashedNow
+                guard let result = box.results[stageIdx] else { continue }
+
+                log("\n\(String(repeating: "=", count: 60))")
+                log("  \(component.name): \(fileURL.path)")
+                log(String(repeating: "=", count: 60))
+                if sourceURL != fileURL {
+                    log(stashedNow
+                        ? "  original: kept in \(Self.originalsDirectoryName)/"
+                        : "  original: re-patching the copy in \(Self.originalsDirectoryName)/")
+                }
+
+                if let error = result.error {
+                    if stashedNow {
+                        discardStash(for: fileURL)
+                        throw staleFirmwareError(component: component.name, underlying: error)
+                    }
+                    throw error
+                }
+
+                log("  format: \(result.rawCount) bytes")
+                for line in result.logs { log(line) }
+                outcomes.merge(result.outcomes)
+
+                if stashedNow, result.records.isEmpty, let plan,
+                   let target = Self.firmwareComponent(named: component.name),
+                   !unexplained(in: [target], records: allRecords, plan: plan).isEmpty
+                {
+                    discardStash(for: fileURL)
+                    throw staleFirmwareError(
+                        component: component.name,
+                        underlying: PatcherError.patchSiteNotFound("\(component.name): no patches found"),
+                    )
+                }
+
+                if result.records.isEmpty {
+                    if try restorePristine(to: fileURL) {
+                        log("  [+] every patch is off, unpatched image restored")
+                    } else {
+                        log("  [=] unchanged, not rewritten")
+                    }
+                    committedStashes.insert(fileURL)
+                } else {
+                    try restorePristine(to: fileURL)
+                    try loader.save(result.patchedData, to: fileURL)
+                    committedStashes.insert(fileURL)
+                    log("  [+] saved")
+                }
+                allRecords.append(contentsOf: result.records)
+
+            case let .serial(component):
+                try runSerialComponent(component, restoreDir: restoreDir, plan: plan, allRecords: &allRecords)
+            }
+        }
+        completedParallelLoop = true
+
+        try judgePatches(
+            of: judging ?? Set(components.compactMap { Self.firmwareComponent(named: $0.name) }),
+            records: allRecords,
+            plan: plan,
+        )
+        return allRecords
+    }
+
+    private func patchComponentsSerial(
+        _ components: [ComponentDescriptor],
+        restoreDir: URL,
+        plan: VPhonePatchPlan?,
+        judging: Set<VPhoneFirmwareComponent>?,
+    ) throws -> [PatchRecord] {
         var allRecords: [PatchRecord] = []
 
         for component in components {
+            try runSerialComponent(component, restoreDir: restoreDir, plan: plan, allRecords: &allRecords)
+        }
+
+        // Only now: a board-presenting guest has two device trees, and a patch
+        // may belong to either.
+        try judgePatches(
+            of: judging ?? Set(components.compactMap { Self.firmwareComponent(named: $0.name) }),
+            records: allRecords,
+            plan: plan,
+        )
+        return allRecords
+    }
+
+    private func runSerialComponent(
+        _ component: ComponentDescriptor,
+        restoreDir: URL,
+        plan: VPhonePatchPlan?,
+        allRecords: inout [PatchRecord],
+    ) throws {
             let baseDir = component.inRestoreDir ? restoreDir : vmDirectory
             // A plan without the boot chain, kernel and TXM sets (the `minimal`
             // preset) leaves those components with no factories, and the pass
@@ -585,7 +822,7 @@ public final class FirmwarePipeline {
                         _ = try? pristineInput(for: fileURL)
                     }
                 }
-                continue
+                return
             }
             let fileURL = try findFile(in: baseDir, patterns: component.searchPatterns, label: component.name)
 
@@ -664,7 +901,7 @@ public final class FirmwarePipeline {
                 log("  [+] saved")
                 allRecords.append(contentsOf: replacementRecords)
                 allRecords.append(contentsOf: componentRecords)
-                continue
+                return
             }
 
             if componentRecords.isEmpty {
@@ -689,16 +926,56 @@ public final class FirmwarePipeline {
             }
 
             allRecords.append(contentsOf: componentRecords)
+    }
+
+    private static func patchDataIsolated(
+        _ rawData: Data,
+        componentName: String,
+        patcherFactories: [(Data, Bool) throws -> any Patcher],
+        expectsPatches: Bool,
+        verbose: Bool,
+    ) throws -> (Data, [PatchRecord], PatchOutcomes, [String]) {
+        var currentData = rawData
+        var componentRecords: [PatchRecord] = []
+        var localOutcomes = PatchOutcomes()
+        var logs: [String] = []
+
+        for makePatcher in patcherFactories {
+            let patcher = try makePatcher(currentData, verbose)
+            let records = try patcher.findAll()
+            if let reporting = patcher as? any PatchOutcomeReporting {
+                localOutcomes.add(reporting)
+            }
+
+            guard !records.isEmpty else {
+                guard !expectsPatches else {
+                    throw PatcherError.patchSiteNotFound("\(componentName): no patches found")
+                }
+                logs.append("  [=] \(componentName): nothing to write")
+                continue
+            }
+
+            let count = try patcher.apply()
+            logs.append("  [+] \(count) \(componentName) patches applied")
+
+            componentRecords.append(contentsOf: records)
+            if let reporting = patcher as? any PatchOutcomeReporting {
+                componentRecords.append(contentsOf: reporting.recordsFromApply)
+                try localOutcomes.addAfterApply(reporting, records: componentRecords)
+            }
+            if let buffered = patcher as? any BufferedPatcher {
+                currentData = buffered.patchedData
+            } else {
+                var data = currentData
+                for record in records {
+                    let range = record.fileOffset ..< record.fileOffset + record.patchedBytes.count
+                    data.replaceSubrange(range, with: record.patchedBytes)
+                }
+                currentData = data
+            }
         }
 
-        // Only now: a board-presenting guest has two device trees, and a patch
-        // may belong to either.
-        try judgePatches(
-            of: judging ?? Set(components.compactMap { Self.firmwareComponent(named: $0.name) }),
-            records: allRecords,
-            plan: plan,
-        )
-        return allRecords
+        return (currentData, componentRecords, localOutcomes, logs)
     }
 
     func patchData(

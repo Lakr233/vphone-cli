@@ -64,28 +64,19 @@ public enum VPhoneBundleOperations {
             // Sparse disk image: create then truncate to size (no bytes written).
             // Decimal GB, the unit iOS reports, so "128 GB" shows as 128 GB
             // in the guest rather than 137.
-            let disk = dir.appendingPathComponent("Disk.img")
-            fm.createFile(atPath: disk.path, contents: nil)
-            let handle = try FileHandle(forWritingTo: disk)
-            do {
-                try handle.truncate(atOffset: spec.diskSizeGB * 1_000_000_000)
-                try handle.close()
-            } catch {
-                try? handle.close()
-                throw error
-            }
+            try Self.createSparseFile(at: dir.appendingPathComponent("Disk.img"), size: spec.diskSizeGB * 1_000_000_000)
 
-            // SEP storage: 512 KB of initialized zero bytes.
-            try Data(count: 512 * 1024).write(to: dir.appendingPathComponent("SEPStorage"))
+            // SEP storage: 512 KB of initialized zero bytes (APFS zero-fills on truncate).
+            try Self.createSparseFile(at: dir.appendingPathComponent("SEPStorage"), size: 512 * 1024)
 
             // ROMs: this bundle's OpenAVB and OpenSEP, each under the name of
-            // its kind.
+            // its kind. Prefer zero-copy APFS clonefile with copyItem fallback.
             let romSource = defaultROMSource(resources: resources)
             let sepromSource = defaultSEPROMSource(resources: resources)
             let romName = try bootROMKind(of: romSource).fileName
             let sepromName = try sepROMKind(of: sepromSource).fileName
-            try fm.copyItem(at: romSource, to: dir.appendingPathComponent(romName))
-            try fm.copyItem(at: sepromSource, to: dir.appendingPathComponent(sepromName))
+            try Self.cloneOrCopy(from: romSource, to: dir.appendingPathComponent(romName), using: fm)
+            try Self.cloneOrCopy(from: sepromSource, to: dir.appendingPathComponent(sepromName), using: fm)
 
             // Manifest.
             let manifest = VPhoneVirtualMachineManifest(
@@ -104,6 +95,24 @@ public enum VPhoneBundleOperations {
             try? fm.removeItem(at: dir)
             throw error
         }
+    }
+
+    private static func createSparseFile(at url: URL, size: UInt64) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: url.path])
+        }
+        defer { close(fd) }
+        guard ftruncate(fd, off_t(size)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: url.path])
+        }
+    }
+
+    private static func cloneOrCopy(from source: URL, to destination: URL, using fm: FileManager) throws {
+        if clonefile(source.path, destination.path, UInt32(CLONE_NOOWNERCOPY)) == 0 {
+            return
+        }
+        try fm.copyItem(at: source, to: destination)
     }
 
     // MARK: - Boot ROM

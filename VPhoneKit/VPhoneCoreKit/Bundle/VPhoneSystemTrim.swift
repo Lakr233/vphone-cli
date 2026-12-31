@@ -433,6 +433,22 @@ public enum VPhoneGuestDiskLayout {
         return (whole, store)
     }
 
+    /// The single synthesized APFS container device (e.g. `"disk9"`) reported
+    /// directly by `diskutil image attach -noMount`, or `nil` when absent or
+    /// ambiguous so callers fall back to `diskutil info -plist`.
+    public static func attachedContainer(fromAttachOutput output: String) -> String? {
+        let containers = output.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 2,
+                  fields[0].hasPrefix("/dev/disk"),
+                  fields[1] == "Apple_APFS_Container"
+            else { return nil }
+            let name = String(fields[0].dropFirst("/dev/".count))
+            return isDeviceName(name) ? name : nil
+        }
+        return containers.count == 1 ? containers[0] : nil
+    }
+
     /// The device of the one volume with the `System` role in `container`,
     /// after the checks of ``volumes(ofContainer:physicalStore:attempts:pause:list:)``.
     public static func systemVolume(ofContainer container: String, physicalStore: String, list: () throws -> Data) throws -> String {

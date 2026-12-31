@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/uio.h>
 #include <time.h>
 
 /* ---------- Constants & Wire Structures ---------- */
@@ -54,6 +55,8 @@ enum {
     MUX_TCP_ACK                = 0x10,
     MUX_MAX_CONNS              = 16,
     MUX_BULK_BUF_SZ            = 65536,
+    USB_EVT_POOL_CAP           = 16,
+    USB_EVT_INLINE_CAP         = 16384,
 };
 
 #define MUX_MAGIC 0xfeedfaceU
@@ -141,12 +144,14 @@ typedef struct {
 typedef struct usb_pending_evt {
     usb_vq0_evt_hdr_t       hdr;
     bool                    has_setup;
+    bool                    from_pool;
     uint8_t                 setup[8];
     uint8_t                *payload;
     uint32_t                payload_len;
     uint32_t                short_retries;
     uint32_t                slot_gen;
     struct usb_pending_evt *next;
+    uint8_t                 inline_buf[USB_EVT_INLINE_CAP];
 } usb_pending_evt_t;
 
 typedef struct {
@@ -190,6 +195,8 @@ typedef struct {
     size_t            out_cap;
     bool              close_after_flush;
     bool              pending_ack;
+    bool              rst_after_ack;
+    uint64_t          rst_deadline_ns;
 } usbmux_client_t;
 
 struct vphone_usb {
@@ -224,9 +231,11 @@ struct vphone_usb {
     uint32_t            simple_vq0_tail;
     uint32_t            simple_vq0_count;
 
-    /* Host -> Guest pending event FIFO */
+    /* Host -> Guest pending event FIFO & reusable slab free-list */
     usb_pending_evt_t  *evt_head;
     usb_pending_evt_t  *evt_tail;
+    usb_pending_evt_t  *evt_pool_head;
+    uint32_t            evt_pool_count;
 
     /* Per-endpoint synchronous transaction state */
     usb_ep_slot_t       eps[USB_MAX_EP_SLOTS];
@@ -313,6 +322,10 @@ void vphone_usb_int_wakeup_pipe_signal(int wfd);
 void vphone_usb_int_wakeup_pipe_drain(int rfd);
 bool vphone_usb_int_fd_read_exact(int fd, void *buf, size_t len, uint32_t timeout_ms);
 bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t timeout_ms);
+bool vphone_usb_int_fd_writev_exact(int fd, struct iovec *iov, int iovcnt, uint32_t timeout_ms);
+usb_pending_evt_t *vphone_usb_int_evt_alloc_locked(vphone_usb_t *usb);
+void vphone_usb_int_evt_free_locked(vphone_usb_t *usb, usb_pending_evt_t *ev);
+void vphone_usb_int_evt_free(vphone_usb_t *usb, usb_pending_evt_t *ev);
 uint64_t vphone_usb_int_monotonic_deadline_ns(uint32_t timeout_ms);
 /* True if the other end of the TCP connection `fd` is a socket of a process that runs as this user. */
 bool     vphone_usb_int_is_own_client(int fd);

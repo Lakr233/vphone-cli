@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -75,28 +76,42 @@ static int clamp_poll_timeout_ms(uint64_t timeout_ms) {
     return (int)timeout_ms;
 }
 
-static int sock_write_all(int fd, const void *buf, size_t len, unsigned int timeout_ms) {
-    const uint8_t *p = (const uint8_t *)buf;
-    size_t sent = 0;
-    while (sent < len) {
+static int sock_writev_all(int fd, struct iovec *iov, int iovcnt, unsigned int timeout_ms) {
+    int idx = 0;
+    int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
+    while (idx < iovcnt) {
+        if (iov[idx].iov_len == 0) {
+            idx++;
+            continue;
+        }
+        ssize_t n = writev(fd, iov + idx, iovcnt - idx);
+        if (n > 0) {
+            size_t adv = (size_t)n;
+            while (idx < iovcnt && adv > 0) {
+                if (adv >= iov[idx].iov_len) {
+                    adv -= iov[idx].iov_len;
+                    idx++;
+                } else {
+                    iov[idx].iov_base = (uint8_t *)iov[idx].iov_base + adv;
+                    iov[idx].iov_len -= adv;
+                    adv = 0;
+                }
+            }
+            continue;
+        }
+        if (n == 0) return -1;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
         struct pollfd pfd;
         pfd.fd = fd;
         pfd.events = POLLOUT;
         pfd.revents = 0;
-        int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
         int pr = poll(&pfd, 1, poll_tmo);
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
         if (pr == 0) return -2;
-        ssize_t n = send(fd, p + sent, len - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
-            return -1;
-        }
-        if (n == 0) return -1;
-        sent += (size_t)n;
     }
     return 0;
 }
@@ -104,25 +119,26 @@ static int sock_write_all(int fd, const void *buf, size_t len, unsigned int time
 static int sock_read_all(int fd, void *buf, size_t len, unsigned int timeout_ms) {
     uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
+    int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
     while (got < len) {
+        ssize_t n = recv(fd, p + got, len - got, MSG_DONTWAIT);
+        if (n > 0) {
+            got += (size_t)n;
+            continue;
+        }
+        if (n == 0) return -1;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
         struct pollfd pfd;
         pfd.fd = fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
         int pr = poll(&pfd, 1, poll_tmo);
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
         if (pr == 0) return -2;
-        ssize_t n = recv(fd, p + got, len - got, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
-            return -1;
-        }
-        if (n == 0) return -1;
-        got += (size_t)n;
     }
     return 0;
 }
@@ -151,9 +167,22 @@ static irecv_error_t rpc_roundtrip(int fd, uint32_t *seq, uint32_t op,
 
     uint64_t io_tmo_u64 = timeout_ms ? ((uint64_t)timeout_ms + 2000ULL) : 10000ULL;
     unsigned int io_tmo = (unsigned int)clamp_poll_timeout_ms(io_tmo_u64);
-    int wr = sock_write_all(fd, &hdr, sizeof(hdr), io_tmo);
-    if (wr == 0 && req_a && req_a_len > 0) wr = sock_write_all(fd, req_a, req_a_len, io_tmo);
-    if (wr == 0 && req_b && req_b_len > 0) wr = sock_write_all(fd, req_b, req_b_len, io_tmo);
+    struct iovec iov[3];
+    int iovcnt = 0;
+    iov[iovcnt].iov_base = &hdr;
+    iov[iovcnt].iov_len = sizeof(hdr);
+    iovcnt++;
+    if (req_a && req_a_len > 0) {
+        iov[iovcnt].iov_base = (void *)req_a;
+        iov[iovcnt].iov_len = req_a_len;
+        iovcnt++;
+    }
+    if (req_b && req_b_len > 0) {
+        iov[iovcnt].iov_base = (void *)req_b;
+        iov[iovcnt].iov_len = req_b_len;
+        iovcnt++;
+    }
+    int wr = sock_writev_all(fd, iov, iovcnt, io_tmo);
     if (wr == -2) return IRECV_E_TIMEOUT;
     if (wr < 0) return IRECV_E_NO_DEVICE;
 
@@ -305,6 +334,9 @@ int vphone_usb_socket_connect(const char *path) {
     int one = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
+    int sock_buf = 512 * 1024;
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
     if (vphone_usb_socket_connect_path(fd, path) != 0) {
         close(fd);
         return -1;

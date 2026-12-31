@@ -204,21 +204,24 @@ public enum VPhoneAPFSInodeTable {
         let context = try openVolumeContext(fd: fd, url: url, selector: volume)
         var inodes: [UInt64: VPhoneAPFSInodeAttributes] = [:]
         try walkFileSystemLeaves(context: context) { block, _, entries in
-            for entry in entries {
-                guard entry.keyLength >= 8 else { continue }
-                let objIdAndType = block.readUInt64LE(at: entry.keyStart)
-                let objType = UInt8(objIdAndType >> 60)
-                guard objType == APFSConstants.jObjTypeInode else { continue }
-                guard entry.valueLength >= APFSConstants.inodeValMinSize else {
-                    throw VPhoneAPFSInodeTableError.corruptedBTree(
-                        "Truncated j_inode_val_t (\(entry.valueLength) bytes) in volume '\(context.volume.name)'",
-                    )
+            try block.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                for entry in entries {
+                    guard entry.keyLength >= 8 else { continue }
+                    let objIdAndType = loadU64LE(base, entry.keyStart)
+                    let objType = UInt8(objIdAndType >> 60)
+                    guard objType == APFSConstants.jObjTypeInode else { continue }
+                    guard entry.valueLength >= APFSConstants.inodeValMinSize else {
+                        throw VPhoneAPFSInodeTableError.corruptedBTree(
+                            "Truncated j_inode_val_t (\(entry.valueLength) bytes) in volume '\(context.volume.name)'",
+                        )
+                    }
+                    let objID = objIdAndType & APFSConstants.objIDMask
+                    let uid = uid_t(loadU32LE(base, entry.valueStart + APFSConstants.inodeOwnerOffset))
+                    let gid = gid_t(loadU32LE(base, entry.valueStart + APFSConstants.inodeGroupOffset))
+                    let mode = mode_t(loadU16LE(base, entry.valueStart + APFSConstants.inodeModeOffset))
+                    inodes[objID] = VPhoneAPFSInodeAttributes(uid: uid, gid: gid, mode: mode)
                 }
-                let objID = objIdAndType & APFSConstants.objIDMask
-                let uid = uid_t(block.readUInt32LE(at: entry.valueStart + APFSConstants.inodeOwnerOffset))
-                let gid = gid_t(block.readUInt32LE(at: entry.valueStart + APFSConstants.inodeGroupOffset))
-                let mode = mode_t(block.readUInt16LE(at: entry.valueStart + APFSConstants.inodeModeOffset))
-                inodes[objID] = VPhoneAPFSInodeAttributes(uid: uid, gid: gid, mode: mode)
             }
         }
         return inodes
@@ -252,50 +255,54 @@ public enum VPhoneAPFSInodeTable {
 
         try walkFileSystemLeaves(context: context) { block, leafPaddr, entries in
             var blockDirty = false
-            for entry in entries {
-                guard entry.keyLength >= 8 else { continue }
-                let objIdAndType = block.readUInt64LE(at: entry.keyStart)
-                let objType = UInt8(objIdAndType >> 60)
-                guard objType == APFSConstants.jObjTypeInode else { continue }
-                guard entry.valueLength >= APFSConstants.inodeValMinSize else {
-                    throw VPhoneAPFSInodeTableError.corruptedBTree(
-                        "Truncated j_inode_val_t (\(entry.valueLength) bytes) in volume '\(context.volume.name)'",
-                    )
-                }
+            try block.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                let roBase = UnsafeRawPointer(base)
+                for entry in entries {
+                    guard entry.keyLength >= 8 else { continue }
+                    let objIdAndType = loadU64LE(roBase, entry.keyStart)
+                    let objType = UInt8(objIdAndType >> 60)
+                    guard objType == APFSConstants.jObjTypeInode else { continue }
+                    guard entry.valueLength >= APFSConstants.inodeValMinSize else {
+                        throw VPhoneAPFSInodeTableError.corruptedBTree(
+                            "Truncated j_inode_val_t (\(entry.valueLength) bytes) in volume '\(context.volume.name)'",
+                        )
+                    }
 
-                let objID = objIdAndType & APFSConstants.objIDMask
-                let uidOffset = entry.valueStart + APFSConstants.inodeOwnerOffset
-                let gidOffset = entry.valueStart + APFSConstants.inodeGroupOffset
-                let modeOffset = entry.valueStart + APFSConstants.inodeModeOffset
+                    let objID = objIdAndType & APFSConstants.objIDMask
+                    let uidOffset = entry.valueStart + APFSConstants.inodeOwnerOffset
+                    let gidOffset = entry.valueStart + APFSConstants.inodeGroupOffset
+                    let modeOffset = entry.valueStart + APFSConstants.inodeModeOffset
 
-                let oldUID = block.readUInt32LE(at: uidOffset)
-                let oldGID = block.readUInt32LE(at: gidOffset)
-                let oldMode = block.readUInt16LE(at: modeOffset)
+                    let oldUID = loadU32LE(roBase, uidOffset)
+                    let oldGID = loadU32LE(roBase, gidOffset)
+                    let oldMode = loadU16LE(roBase, modeOffset)
 
-                let newUID: UInt32
-                let newGID: UInt32
-                let newMode: UInt16
+                    let newUID: UInt32
+                    let newGID: UInt32
+                    let newMode: UInt16
 
-                if let update = updates[objID] {
-                    newUID = UInt32(update.uid)
-                    newGID = UInt32(update.gid)
-                    newMode = (oldMode & fileTypeMask) | UInt16(update.mode & 0o7777)
-                } else if let fallback = defaultForUnknownOwner,
-                          oldUID == unknownUID32 || oldGID == unknownGID32
-                {
-                    newUID = oldUID == unknownUID32 ? UInt32(fallback.uid) : oldUID
-                    newGID = oldGID == unknownGID32 ? UInt32(fallback.gid) : oldGID
-                    newMode = oldMode
-                } else {
-                    continue
-                }
+                    if let update = updates[objID] {
+                        newUID = UInt32(update.uid)
+                        newGID = UInt32(update.gid)
+                        newMode = (oldMode & fileTypeMask) | UInt16(update.mode & 0o7777)
+                    } else if let fallback = defaultForUnknownOwner,
+                              oldUID == unknownUID32 || oldGID == unknownGID32
+                    {
+                        newUID = oldUID == unknownUID32 ? UInt32(fallback.uid) : oldUID
+                        newGID = oldGID == unknownGID32 ? UInt32(fallback.gid) : oldGID
+                        newMode = oldMode
+                    } else {
+                        continue
+                    }
 
-                if newUID != oldUID || newGID != oldGID || newMode != oldMode {
-                    block.writeUInt32LE(newUID, at: uidOffset)
-                    block.writeUInt32LE(newGID, at: gidOffset)
-                    block.writeUInt16LE(newMode, at: modeOffset)
-                    blockDirty = true
-                    modifiedCount += 1
+                    if newUID != oldUID || newGID != oldGID || newMode != oldMode {
+                        storeU32LE(newUID, to: base, at: uidOffset)
+                        storeU32LE(newGID, to: base, at: gidOffset)
+                        storeU16LE(newMode, to: base, at: modeOffset)
+                        blockDirty = true
+                        modifiedCount += 1
+                    }
                 }
             }
 
@@ -445,6 +452,13 @@ private struct APFSBlockIO {
         return try Self.readRaw(fd: fd, url: url, fileSize: fileSize, offset: offset, count: blockSize)
     }
 
+    func readContiguousBlocks(startPaddr: UInt64, count: Int) throws -> Data {
+        guard count > 0 else { return Data() }
+        let startOffset = try blockFileOffset(paddr: startPaddr)
+        _ = try blockFileOffset(paddr: startPaddr &+ UInt64(count - 1))
+        return try Self.readRaw(fd: fd, url: url, fileSize: fileSize, offset: startOffset, count: blockSize * count)
+    }
+
     func writeBlock(_ block: Data, paddr: UInt64) throws {
         guard block.count == blockSize else {
             throw VPhoneAPFSInodeTableError.corruptedBTree("Block write size mismatch (\(block.count) != \(blockSize))")
@@ -473,16 +487,26 @@ private struct APFSBlockIO {
             if raw.count == VPhoneAPFSSnapshot.blockSize {
                 return VPhoneAPFSSnapshot.checksum(raw)
             }
+            guard let base = raw.baseAddress else { return 0 }
             var s1: UInt64 = 0
             var s2: UInt64 = 0
             let modulus: UInt64 = 0xFFFF_FFFF
             var offset = 8
+            var batch = 0
             while offset + 4 <= raw.count {
-                let word = UInt64(raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-                s1 = (s1 + word) % modulus
-                s2 = (s2 + s1) % modulus
-                offset += 4
+                let word = UInt64(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                s1 &+= word
+                s2 &+= s1
+                offset &+= 4
+                batch &+= 1
+                if batch == 512 {
+                    s1 %= modulus
+                    s2 %= modulus
+                    batch = 0
+                }
             }
+            s1 %= modulus
+            s2 %= modulus
             let c1 = modulus - ((s1 + s2) % modulus)
             let c2 = modulus - ((s1 + c1) % modulus)
             return c1 | (c2 << 32)
@@ -894,90 +918,103 @@ private extension VPhoneAPFSInodeTable {
         guard block.count >= APFSConstants.btreeNodeHeaderSize + APFSConstants.btreeInfoSize else {
             throw VPhoneAPFSInodeTableError.corruptedBTree("B-tree node block too small (\(block.count) bytes)")
         }
-        let flags = block.readUInt16LE(at: 32)
-        let nkeys = Int(block.readUInt32LE(at: 36))
-        let tocOffset = Int(block.readUInt16LE(at: 40))
-        let tocLength = Int(block.readUInt16LE(at: 42))
-
-        let tocStart = APFSConstants.btreeNodeHeaderSize + tocOffset
-        let keyAreaStart = tocStart + tocLength
-        let isRoot = (flags & APFSConstants.btnodeRoot) != 0
-        let valAreaEnd = block.count - (isRoot ? APFSConstants.btreeInfoSize : 0)
-
-        guard tocStart >= APFSConstants.btreeNodeHeaderSize,
-              keyAreaStart <= valAreaEnd
-        else {
-            throw VPhoneAPFSInodeTableError.corruptedBTree("Invalid B-tree table_space bounds")
-        }
-
-        let isFixed = (flags & APFSConstants.btnodeFixedKVSize) != 0
-        let entryWidth = isFixed ? 4 : 8
-        guard nkeys * entryWidth <= tocLength else {
-            throw VPhoneAPFSInodeTableError.corruptedBTree(
-                "B-tree nkeys (\(nkeys)) exceeds table_space length (\(tocLength))",
-            )
-        }
-
-        var entries: [APFSBTreeEntry] = []
-        entries.reserveCapacity(nkeys)
-
-        for i in 0 ..< nkeys {
-            let entryPos = tocStart + i * entryWidth
-            if isFixed {
-                let kOff = Int(block.readUInt16LE(at: entryPos))
-                let vOff = block.readUInt16LE(at: entryPos + 2)
-                let keyStart = keyAreaStart + kOff
-                guard keyStart >= keyAreaStart, keyStart + fixedKeySize <= valAreaEnd else {
-                    throw VPhoneAPFSInodeTableError.corruptedBTree("Fixed B-tree key out of bounds at index \(i)")
-                }
-                let valueStart: Int
-                let valueLength: Int
-                if vOff == APFSConstants.btOffInvalid {
-                    valueStart = valAreaEnd
-                    valueLength = 0
-                } else {
-                    valueStart = valAreaEnd - Int(vOff)
-                    valueLength = fixedValueSize
-                    guard valueStart >= keyAreaStart, valueStart + valueLength <= valAreaEnd else {
-                        throw VPhoneAPFSInodeTableError.corruptedBTree("Fixed B-tree value out of bounds at index \(i)")
-                    }
-                }
-                entries.append(APFSBTreeEntry(
-                    keyStart: keyStart,
-                    keyLength: fixedKeySize,
-                    valueStart: valueStart,
-                    valueLength: valueLength,
-                ))
-            } else {
-                let kOff = Int(block.readUInt16LE(at: entryPos))
-                let kLen = Int(block.readUInt16LE(at: entryPos + 2))
-                let vOff = block.readUInt16LE(at: entryPos + 4)
-                let vLen = Int(block.readUInt16LE(at: entryPos + 6))
-                let keyStart = keyAreaStart + kOff
-                guard keyStart >= keyAreaStart, keyStart + kLen <= valAreaEnd else {
-                    throw VPhoneAPFSInodeTableError.corruptedBTree("Variable B-tree key out of bounds at index \(i)")
-                }
-                let valueStart: Int
-                let valueLength: Int
-                if vOff == APFSConstants.btOffInvalid {
-                    valueStart = valAreaEnd
-                    valueLength = 0
-                } else {
-                    valueStart = valAreaEnd - Int(vOff)
-                    valueLength = vLen
-                    guard valueStart >= keyAreaStart, valueStart + valueLength <= valAreaEnd else {
-                        throw VPhoneAPFSInodeTableError.corruptedBTree("Variable B-tree value out of bounds at index \(i)")
-                    }
-                }
-                entries.append(APFSBTreeEntry(
-                    keyStart: keyStart,
-                    keyLength: kLen,
-                    valueStart: valueStart,
-                    valueLength: valueLength,
-                ))
+        return try block.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else {
+                throw VPhoneAPFSInodeTableError.corruptedBTree("Empty B-tree node block")
             }
+            let blockCount = raw.count
+            let flags = loadU16LE(base, 32)
+            let nkeys = Int(loadU32LE(base, 36))
+            let tocOffset = Int(loadU16LE(base, 40))
+            let tocLength = Int(loadU16LE(base, 42))
+
+            let tocStart = APFSConstants.btreeNodeHeaderSize + tocOffset
+            let keyAreaStart = tocStart + tocLength
+            let isRoot = (flags & APFSConstants.btnodeRoot) != 0
+            let valAreaEnd = blockCount - (isRoot ? APFSConstants.btreeInfoSize : 0)
+
+            guard tocStart >= APFSConstants.btreeNodeHeaderSize,
+                  keyAreaStart <= valAreaEnd
+            else {
+                throw VPhoneAPFSInodeTableError.corruptedBTree("Invalid B-tree table_space bounds")
+            }
+
+            let isFixed = (flags & APFSConstants.btnodeFixedKVSize) != 0
+            let entryWidth = isFixed ? 4 : 8
+            guard nkeys * entryWidth <= tocLength else {
+                throw VPhoneAPFSInodeTableError.corruptedBTree(
+                    "B-tree nkeys (\(nkeys)) exceeds table_space length (\(tocLength))",
+                )
+            }
+
+            var entries: [APFSBTreeEntry] = []
+            entries.reserveCapacity(nkeys)
+
+            if isFixed {
+                var i = 0
+                while i < nkeys {
+                    let entryPos = tocStart + i * 4
+                    let kOff = Int(loadU16LE(base, entryPos))
+                    let vOff = loadU16LE(base, entryPos + 2)
+                    let keyStart = keyAreaStart + kOff
+                    guard keyStart >= keyAreaStart, keyStart + fixedKeySize <= valAreaEnd else {
+                        throw VPhoneAPFSInodeTableError.corruptedBTree("Fixed B-tree key out of bounds at index \(i)")
+                    }
+                    let valueStart: Int
+                    let valueLength: Int
+                    if vOff == APFSConstants.btOffInvalid {
+                        valueStart = valAreaEnd
+                        valueLength = 0
+                    } else {
+                        valueStart = valAreaEnd - Int(vOff)
+                        valueLength = fixedValueSize
+                        guard valueStart >= keyAreaStart, valueStart + valueLength <= valAreaEnd else {
+                            throw VPhoneAPFSInodeTableError.corruptedBTree("Fixed B-tree value out of bounds at index \(i)")
+                        }
+                    }
+                    entries.append(APFSBTreeEntry(
+                        keyStart: keyStart,
+                        keyLength: fixedKeySize,
+                        valueStart: valueStart,
+                        valueLength: valueLength,
+                    ))
+                    i &+= 1
+                }
+            } else {
+                var i = 0
+                while i < nkeys {
+                    let entryPos = tocStart + i * 8
+                    let kOff = Int(loadU16LE(base, entryPos))
+                    let kLen = Int(loadU16LE(base, entryPos + 2))
+                    let vOff = loadU16LE(base, entryPos + 4)
+                    let vLen = Int(loadU16LE(base, entryPos + 6))
+                    let keyStart = keyAreaStart + kOff
+                    guard keyStart >= keyAreaStart, keyStart + kLen <= valAreaEnd else {
+                        throw VPhoneAPFSInodeTableError.corruptedBTree("Variable B-tree key out of bounds at index \(i)")
+                    }
+                    let valueStart: Int
+                    let valueLength: Int
+                    if vOff == APFSConstants.btOffInvalid {
+                        valueStart = valAreaEnd
+                        valueLength = 0
+                    } else {
+                        valueStart = valAreaEnd - Int(vOff)
+                        valueLength = vLen
+                        guard valueStart >= keyAreaStart, valueStart + valueLength <= valAreaEnd else {
+                            throw VPhoneAPFSInodeTableError.corruptedBTree("Variable B-tree value out of bounds at index \(i)")
+                        }
+                    }
+                    entries.append(APFSBTreeEntry(
+                        keyStart: keyStart,
+                        keyLength: kLen,
+                        valueStart: valueStart,
+                        valueLength: valueLength,
+                    ))
+                    i &+= 1
+                }
+            }
+            return entries
         }
-        return entries
     }
 
     static func walkFileSystemLeaves(
@@ -989,47 +1026,53 @@ private extension VPhoneAPFSInodeTable {
         var rootFixedKeySize = 0
         var rootFixedValSize = 0
 
-        while let item = stack.popLast() {
-            guard visited.insert(item.paddr).inserted else {
-                throw VPhoneAPFSInodeTableError.corruptedBTree("Cycle detected in FS Root B-tree at block \(item.paddr)")
+        func processNode(block: inout Data, paddr: UInt64, expectedMaxLevel: UInt16?) throws {
+            let (flags, rawType, level, infoKeySize, infoValSize) = block.withUnsafeBytes { raw -> (UInt16, UInt32, UInt16, Int, Int) in
+                let base = raw.baseAddress!
+                let f = loadU16LE(base, 32)
+                let rt = loadU32LE(base, 24)
+                let lv = loadU16LE(base, 34)
+                if (f & APFSConstants.btnodeRoot) != 0 {
+                    let infoStart = raw.count - APFSConstants.btreeInfoSize
+                    return (f, rt, lv, Int(loadU32LE(base, infoStart + 8)), Int(loadU32LE(base, infoStart + 12)))
+                }
+                return (f, rt, lv, 0, 0)
             }
-
-            var block = try context.io.readBlock(paddr: item.paddr)
-            let flags = block.readUInt16LE(at: 32)
-            let rawType = block.readUInt32LE(at: 24)
             let isNoHeader = (flags & APFSConstants.btnodeNoHeader) != 0
             if isNoHeader {
                 // Sealed (APFS_FS_AUTHENTICATED) B-tree nodes zero their 32-byte
                 // obj_phys_t header and rely on parent SHA-256 hashes instead of Fletcher-64.
-                guard block.prefix(32).allSatisfy({ $0 == 0 }) else {
+                let zeroHeader = block.withUnsafeBytes { raw -> Bool in
+                    let p = raw.baseAddress!.assumingMemoryBound(to: UInt64.self)
+                    return (p[0] | p[1] | p[2] | p[3]) == 0
+                }
+                guard zeroHeader else {
                     throw VPhoneAPFSInodeTableError.corruptedBTree(
-                        "Non-zero obj_phys_t header on BTNODE_NOHEADER FS Root B-tree node at block \(item.paddr)",
+                        "Non-zero obj_phys_t header on BTNODE_NOHEADER FS Root B-tree node at block \(paddr)",
                     )
                 }
             } else {
                 guard APFSBlockIO.verifyChecksum(block) else {
                     throw VPhoneAPFSInodeTableError.corruptedBTree(
-                        "Invalid checksum on FS Root B-tree node at block \(item.paddr)",
+                        "Invalid checksum on FS Root B-tree node at block \(paddr)",
                     )
                 }
                 let objType = rawType & APFSConstants.objectTypeMask
                 guard objType == APFSConstants.objectTypeBTree || objType == APFSConstants.objectTypeBTreeNode else {
                     throw VPhoneAPFSInodeTableError.corruptedBTree(
-                        "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(item.paddr)",
+                        "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(paddr)",
                     )
                 }
             }
 
-            let level = block.readUInt16LE(at: 34)
-            if let expectedMaxLevel = item.expectedMaxLevel, level > expectedMaxLevel {
+            if let expectedMaxLevel, level > expectedMaxLevel {
                 throw VPhoneAPFSInodeTableError.corruptedBTree(
                     "FS Root B-tree level \(level) exceeded expected max \(expectedMaxLevel)",
                 )
             }
             if (flags & APFSConstants.btnodeRoot) != 0 {
-                let infoStart = block.count - APFSConstants.btreeInfoSize
-                rootFixedKeySize = Int(block.readUInt32LE(at: infoStart + 8))
-                rootFixedValSize = Int(block.readUInt32LE(at: infoStart + 12))
+                rootFixedKeySize = infoKeySize
+                rootFixedValSize = infoValSize
             }
 
             let indexValSize = (flags & APFSConstants.btnodeHashed) != 0 ? 40 : 8
@@ -1040,19 +1083,27 @@ private extension VPhoneAPFSInodeTable {
             )
 
             if level == 0 {
-                try visitLeaf(&block, item.paddr, entries)
+                try visitLeaf(&block, paddr, entries)
             } else {
                 let childrenArePhysical = context.rootIsPhysical
                     || (rawType & APFSConstants.objectStorageTypeMask) == APFSConstants.objectStoragePhysical
                 var childPaddrs: [UInt64] = []
                 childPaddrs.reserveCapacity(entries.count)
-                for entry in entries {
-                    guard entry.valueLength >= 8 else {
-                        throw VPhoneAPFSInodeTableError.corruptedBTree(
-                            "Short internal node value (\(entry.valueLength) bytes) at block \(item.paddr)",
-                        )
+                let childOIDs: [UInt64] = try block.withUnsafeBytes { raw in
+                    let base = raw.baseAddress!
+                    var oids: [UInt64] = []
+                    oids.reserveCapacity(entries.count)
+                    for entry in entries {
+                        guard entry.valueLength >= 8 else {
+                            throw VPhoneAPFSInodeTableError.corruptedBTree(
+                                "Short internal node value (\(entry.valueLength) bytes) at block \(paddr)",
+                            )
+                        }
+                        oids.append(loadU64LE(base, entry.valueStart))
                     }
-                    let childOID = block.readUInt64LE(at: entry.valueStart)
+                    return oids
+                }
+                for childOID in childOIDs {
                     if childrenArePhysical {
                         childPaddrs.append(childOID)
                     } else {
@@ -1074,11 +1125,90 @@ private extension VPhoneAPFSInodeTable {
                         childPaddrs.append(resolved)
                     }
                 }
-                for childPaddr in childPaddrs.reversed() {
-                    stack.append((childPaddr, level - 1))
+                if level == 1 {
+                    // Batch contiguous physical leaf blocks into fewer pread() syscalls.
+                    let blockSize = context.io.blockSize
+                    let maxRun = 64
+                    var idx = 0
+                    while idx < childPaddrs.count {
+                        let startPaddr = childPaddrs[idx]
+                        var runLen = 1
+                        while runLen < maxRun,
+                              idx + runLen < childPaddrs.count,
+                              childPaddrs[idx + runLen] == startPaddr &+ UInt64(runLen)
+                        {
+                            runLen += 1
+                        }
+                        if runLen == 1 {
+                            guard visited.insert(startPaddr).inserted else {
+                                throw VPhoneAPFSInodeTableError.corruptedBTree(
+                                    "Cycle detected in FS Root B-tree at block \(startPaddr)",
+                                )
+                            }
+                            var leaf = try context.io.readBlock(paddr: startPaddr)
+                            try processNode(block: &leaf, paddr: startPaddr, expectedMaxLevel: 0)
+                        } else {
+                            let batchData = try context.io.readContiguousBlocks(startPaddr: startPaddr, count: runLen)
+                            for offsetIndex in 0 ..< runLen {
+                                let leafPaddr = startPaddr &+ UInt64(offsetIndex)
+                                guard visited.insert(leafPaddr).inserted else {
+                                    throw VPhoneAPFSInodeTableError.corruptedBTree(
+                                        "Cycle detected in FS Root B-tree at block \(leafPaddr)",
+                                    )
+                                }
+                                let sliceStart = offsetIndex * blockSize
+                                var leaf = Data(batchData[sliceStart ..< sliceStart + blockSize])
+                                try processNode(block: &leaf, paddr: leafPaddr, expectedMaxLevel: 0)
+                            }
+                        }
+                        idx += runLen
+                    }
+                } else {
+                    for childPaddr in childPaddrs.reversed() {
+                        stack.append((childPaddr, level - 1))
+                    }
                 }
             }
         }
+
+        while let item = stack.popLast() {
+            guard visited.insert(item.paddr).inserted else {
+                throw VPhoneAPFSInodeTableError.corruptedBTree("Cycle detected in FS Root B-tree at block \(item.paddr)")
+            }
+            var block = try context.io.readBlock(paddr: item.paddr)
+            try processNode(block: &block, paddr: item.paddr, expectedMaxLevel: item.expectedMaxLevel)
+        }
+    }
+}
+
+@inline(__always)
+private func loadU16LE(_ base: UnsafeRawPointer, _ offset: Int) -> UInt16 {
+    UInt16(littleEndian: base.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
+}
+
+@inline(__always)
+private func loadU32LE(_ base: UnsafeRawPointer, _ offset: Int) -> UInt32 {
+    UInt32(littleEndian: base.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+}
+
+@inline(__always)
+private func loadU64LE(_ base: UnsafeRawPointer, _ offset: Int) -> UInt64 {
+    UInt64(littleEndian: base.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+}
+
+@inline(__always)
+private func storeU16LE(_ value: UInt16, to base: UnsafeMutableRawPointer, at offset: Int) {
+    var le = value.littleEndian
+    withUnsafeBytes(of: &le) { src in
+        base.advanced(by: offset).copyMemory(from: src.baseAddress!, byteCount: 2)
+    }
+}
+
+@inline(__always)
+private func storeU32LE(_ value: UInt32, to base: UnsafeMutableRawPointer, at offset: Int) {
+    var le = value.littleEndian
+    withUnsafeBytes(of: &le) { src in
+        base.advanced(by: offset).copyMemory(from: src.baseAddress!, byteCount: 4)
     }
 }
 

@@ -386,15 +386,20 @@ extension VPhoneVirtualMachine {
         // disk writes are flushed before process exit.
         let backend = hypervisorBackend
         let remoteDisk = backend.hasRemoteDisk
+        let dfuMode = isDFU
         DispatchQueue.main.async {
             if remoteDisk {
                 print("[vphone] Writing back the remote disk")
             }
-            backend.destroy()
-            self.finishShaderCache(releaseLock: true)
+            backend.destroyForProcessExit()
+            if !dfuMode {
+                self.finishShaderCache(releaseLock: true)
+            }
             let exitCode = remoteDisk && VPhoneHypervisorBackend.lostDiskWrites()
                 ? VPhoneHypervisorBackend.lostDiskWritesExitCode
                 : status
+            fflush(stdout)
+            fflush(stderr)
             exit(exitCode)
         }
     }

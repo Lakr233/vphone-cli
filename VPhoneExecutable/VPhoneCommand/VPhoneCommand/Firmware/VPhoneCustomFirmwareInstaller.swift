@@ -530,16 +530,22 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
 
-        let info = try tool("/usr/sbin/diskutil", ["info", "-plist", "\(baseDisk)s1"], quiet: true)
-        guard
-            let plist = try PropertyListSerialization.propertyList(
-                from: Data(info.utf8),
-                format: nil,
-            ) as? [String: Any],
-            let container = plist["APFSContainerReference"] as? String,
-            container.hasPrefix("disk")
-        else {
-            throw ValidationError("Unable to read the VM disk image. Try again.")
+        let container: String
+        if let direct = VPhoneGuestDiskLayout.attachedContainer(fromAttachOutput: attached) {
+            container = direct
+        } else {
+            let info = try tool("/usr/sbin/diskutil", ["info", "-plist", "\(baseDisk)s1"], quiet: true)
+            guard
+                let plist = try PropertyListSerialization.propertyList(
+                    from: Data(info.utf8),
+                    format: nil,
+                ) as? [String: Any],
+                let resolved = plist["APFSContainerReference"] as? String,
+                resolved.hasPrefix("disk")
+            else {
+                throw ValidationError("Unable to read the VM disk image. Try again.")
+            }
+            container = resolved
         }
         let volumes = try containerVolumes(
             container,
@@ -563,26 +569,53 @@ struct VPhoneCustomFirmwareInstaller {
             xartLedger = nil
             prebootLedger = nil
         } else {
-            systemLedger = try VPhoneAPFSOwnershipLedger(
-                originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
-                    imageAt: image,
-                    volume: systemSelector,
-                ),
-            )
-            xartLedger = try VPhoneAPFSOwnershipLedger(
-                originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
-                    imageAt: image,
-                    volume: xartSelector,
-                ),
-            )
-            prebootLedger = try prebootVolume != nil
-                ? VPhoneAPFSOwnershipLedger(
-                    originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
-                        imageAt: image,
-                        volume: prebootSelector,
-                    ),
-                )
-                : nil
+            final class InodeReadResults: @unchecked Sendable {
+                private let lock = NSLock()
+                var system: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>?
+                var xart: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>?
+                var preboot: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>?
+
+                func setSystem(_ r: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>) {
+                    lock.lock(); system = r; lock.unlock()
+                }
+                func setXart(_ r: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>) {
+                    lock.lock(); xart = r; lock.unlock()
+                }
+                func setPreboot(_ r: Result<[UInt64: VPhoneAPFSInodeAttributes], any Error>) {
+                    lock.lock(); preboot = r; lock.unlock()
+                }
+            }
+            let results = InodeReadResults()
+            let group = DispatchGroup()
+            let queue = DispatchQueue.global(qos: .userInitiated)
+            let hasPreboot = prebootVolume != nil
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                autoreleasepool {
+                    results.setSystem(Result { try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: image, volume: systemSelector) })
+                }
+            }
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                autoreleasepool {
+                    results.setXart(Result { try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: image, volume: xartSelector) })
+                }
+            }
+            if hasPreboot {
+                group.enter()
+                queue.async {
+                    defer { group.leave() }
+                    autoreleasepool {
+                        results.setPreboot(Result { try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: image, volume: prebootSelector) })
+                    }
+                }
+            }
+            group.wait()
+            systemLedger = VPhoneAPFSOwnershipLedger(originalInodes: try results.system!.get())
+            xartLedger = VPhoneAPFSOwnershipLedger(originalInodes: try results.xart!.get())
+            prebootLedger = hasPreboot ? VPhoneAPFSOwnershipLedger(originalInodes: try results.preboot!.get()) : nil
         }
 
         // s3 is the xART volume, which holds the gigalocker. The guest's Data
@@ -623,8 +656,15 @@ struct VPhoneCustomFirmwareInstaller {
         // installed" signal there), then used again by the Preboot pass.
         var priorGuest = Set<String>()
         var installedOTAUserland: VPhoneRestoreInfo.OSVersion?
+        var wasInstalledForKernelStage = false
         let guestKernelcache = {
-            try stageGuestKernelcache(volumes: volumes, work: work, otaRestore: isOTAUpdate ? restore : nil)
+            let freshRestore = (!wasInstalledForKernelStage && mode == .full && !isOTAUpdate) ? restore : nil
+            return try stageGuestKernelcache(
+                volumes: volumes,
+                work: work,
+                otaRestore: isOTAUpdate ? restore : nil,
+                freshRestore: freshRestore,
+            )
         }
         try autoreleasepool {
             // Every descriptor on a guest volume lives in this scope, so none
@@ -659,6 +699,7 @@ struct VPhoneCustomFirmwareInstaller {
             let hasLaunchdBackup = (try? systemRoot.exists("System/Library/xpc/launchd.plist.bak")) ?? false
             // TV installs deliberately omit vphoned and its launchd backup.
             let wasInstalled = hasLaunchdBackup || (device.usesTVOS && receiptGuest != nil)
+            wasInstalledForKernelStage = wasInstalled
             priorGuest = receiptGuest ?? (wasInstalled ? priorFallback : [])
             if isOTAUpdate {
                 guard wasInstalled, let otaUserland else {
@@ -2145,15 +2186,25 @@ struct VPhoneCustomFirmwareInstaller {
     static let guestVolumeMountTimeout: TimeInterval = 120
 
     /// A copy of the kernelcache the guest will boot: the one in its Preboot
-    /// volume, or the restore tree's when an OTA update is about to replace it.
+    /// volume, or the restore tree's when an OTA update is about to replace it
+    /// (or on a fresh post-restore full install whose Preboot holds that exact
+    /// kernelcache).
     private func stageGuestKernelcache(
         volumes: [[String: Any]],
         work: WorkDirectory,
         otaRestore: VPhoneConfinedDirectory?,
+        freshRestore: VPhoneConfinedDirectory? = nil,
     ) throws -> URL {
         let staged = work.file("guest-kernelcache")
         if let otaRestore {
             try otaRestore.readData("kernelcache.research.vphone600").write(to: staged)
+            return staged
+        }
+        if let freshRestore,
+           let kernelPath = Self.manifestKernelcachePath(in: freshRestore),
+           (try? freshRestore.isRegularFile(kernelPath)) == true
+        {
+            try freshRestore.readData(kernelPath).write(to: staged)
             return staged
         }
         guard
@@ -3163,35 +3214,61 @@ struct VPhoneCustomFirmwareInstaller {
         func wanted(_ id: String) -> Bool {
             on(id) && closedGLES[id] == nil && unavailableGLES[id] == nil
         }
+        // Run enabled read-only GLES / Metal DSC dry-run probes sequentially on
+        // the calling thread inside per-probe autoreleasepools so MachOKit mmap
+        // buffers are released immediately and never contend on diskimagesiod.
+        let dscURL = URL(fileURLWithPath: dsc)
+        let lowersFirst = on(FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining)
+        let wantsDepthClipProbe = on(depthClip)
+            && FirmwareGuestPatchResolution.missingGLESDepthDependencies(
+                enabled: enabledGLES, previouslyApplied: priorGuest).isEmpty
         if on(cacheKey) {
             try probeGLES(cacheKey) {
-                _ = try DyldSharedCacheMetalCacheReusePatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                try autoreleasepool {
+                    _ = try DyldSharedCacheMetalCacheReusePatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true, log: nil)
+                }
             }
         }
         if wanted(FirmwareGuestSystemPatchSet.metalVertexIDFormat) {
             try probeGLES(FirmwareGuestSystemPatchSet.metalVertexIDFormat) {
-                _ = try DyldSharedCacheMetalVertexFormatPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                try autoreleasepool {
+                    _ = try DyldSharedCacheMetalVertexFormatPatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true, log: nil)
+                }
             }
         }
         if wanted(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesPrimitiveRestart) {
-                _ = try DyldSharedCacheGLESPrimitiveRestartPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true,
-                    lowersFirst: on(FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining), log: nil)
+                try autoreleasepool {
+                    _ = try DyldSharedCacheGLESPrimitiveRestartPatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true,
+                        lowersFirst: lowersFirst, log: nil)
+                }
             }
         }
         if wanted(FirmwareGuestSystemPatchSet.glesPointDraw) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesPointDraw) {
-                _ = try DyldSharedCacheGLESPointDrawPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                try autoreleasepool {
+                    _ = try DyldSharedCacheGLESPointDrawPatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true, log: nil)
+                }
             }
         }
         if wanted(FirmwareGuestSystemPatchSet.glesBlitOrientation) {
             try probeGLES(FirmwareGuestSystemPatchSet.glesBlitOrientation) {
-                try DyldSharedCacheGLESBlitPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
+                try autoreleasepool {
+                    try DyldSharedCacheGLESBlitPatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true, log: nil)
+                }
+            }
+        }
+        if wantsDepthClipProbe {
+            try probeGLES(depthClip) {
+                try autoreleasepool {
+                    try DyldSharedCacheGLESDepthClipPatcher.patch(
+                        chunksDirectory: dscURL, dryRun: true, log: nil)
+                }
             }
         }
         if on(compilerIdentity), gpuBundleOn {
@@ -3199,15 +3276,11 @@ struct VPhoneCustomFirmwareInstaller {
                 _ = try CustomFirmwareParavirtGPUCompilerCache.resolve(in: gpuDriverData.get())
             }
         }
-        if on(depthClip),
-           FirmwareGuestPatchResolution.missingGLESDepthDependencies(
-               enabled: enabledGLES, previouslyApplied: priorGuest).isEmpty {
+        if wantsDepthClipProbe,
+           unavailableGLES[depthClip] == nil, unavailableGLES[compilerIdentity] == nil,
+           FirmwareGuestPatchResolution.missingCompilerCacheDependencies(enabled: enabledGLES).isEmpty
+        {
             try probeGLES(depthClip) {
-                try DyldSharedCacheGLESDepthClipPatcher.patch(
-                    chunksDirectory: URL(fileURLWithPath: dsc), dryRun: true, log: nil)
-            }
-            if unavailableGLES[depthClip] == nil, unavailableGLES[compilerIdentity] == nil,
-               FirmwareGuestPatchResolution.missingCompilerCacheDependencies(enabled: enabledGLES).isEmpty {
                 var plugin = try restore.map {
                     try $0.readData(".pcc-gpu/\(VPhonePCCGPUDriver.name)/\(pluginLeaf)")
                 } ?? Data(contentsOf: resources.gpuCompilerPlugin)
@@ -3241,7 +3314,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         try applyDyldPatches(
             dyld.filter { !preservedGLES.contains($0.id) },
-            dsc: dsc, cacheRelative: cacheRelative, system: system, plan: plan, priorGuest: priorGuest,
+            dsc: dsc, cacheRelative: cacheRelative, system: system, work: work, plan: plan, priorGuest: priorGuest,
             disabled: skippedGLES.union(skippedX1).union(leftOut[textRecognition] == nil ? [] : [textRecognition]),
             live: &live, notApplicable: &notApplicable, leftOut: &leftOut, failures: &failures,
         )
@@ -4421,6 +4494,7 @@ struct VPhoneCustomFirmwareInstaller {
         dsc: String,
         cacheRelative: String,
         system: VPhoneConfinedDirectory,
+        work: WorkDirectory,
         plan: VPhoneVirtualMachinePatchPlan?,
         priorGuest: Set<String>,
         disabled: Set<String> = [],
@@ -4470,18 +4544,90 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let recorded = undoLog?.patchIDs ?? []
 
+        func recordOutcome(id: String, output: String) {
+            if let reason = FirmwareGuestPatchOutcome.leftOut(inOutput: output) {
+                leftOut[id] = reason
+            } else if let fact = FirmwareGuestPatchOutcome.notNeededFact(inOutput: output), !recorded.contains(id) {
+                print("  [*] Not needed: \(id) (\(fact))")
+                notApplicable.insert(id)
+            } else {
+                live.insert(id)
+            }
+        }
+
         // A verb also succeeds in a guest that has nothing to patch, so its
         // exit status alone does not put the patch in the guest. The undo log
         // does: it names what an earlier install wrote into this cache.
         func apply(_ entry: (id: String, verb: String, args: [String])) throws {
             let output = try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
-            if let reason = FirmwareGuestPatchOutcome.leftOut(inOutput: output) {
-                leftOut[entry.id] = reason
-            } else if let fact = FirmwareGuestPatchOutcome.notNeededFact(inOutput: output), !recorded.contains(entry.id) {
-                print("  [*] Not needed: \(entry.id) (\(fact))")
-                notApplicable.insert(entry.id)
-            } else {
-                live.insert(entry.id)
+            recordOutcome(id: entry.id, output: output)
+        }
+
+        func runIndividually(_ list: [(id: String, verb: String, args: [String])]) throws {
+            for entry in list {
+                do {
+                    try apply(entry)
+                } catch {
+                    failures[entry.id] = FirmwarePatchMiss.reason(for: error)
+                    print("  [!] \(entry.id): dyld patch failed; inspect the error for recovery details: \(error)")
+                    try requireBootstrap(entry.id, error: error)
+                }
+            }
+        }
+
+        var batchCounter = 0
+        var pendingBatch: [(id: String, verb: String, args: [String])] = []
+        func flushPendingBatch() throws {
+            guard !pendingBatch.isEmpty else { return }
+            let items = pendingBatch
+            pendingBatch.removeAll(keepingCapacity: true)
+            if items.count == 1 {
+                try runIndividually(items)
+                return
+            }
+            batchCounter += 1
+            let specURL = work.file("dsc-batch-spec-\(batchCounter).json")
+            let resultsURL = work.file("dsc-batch-results-\(batchCounter).json")
+            let batchItems = items.map { entry in
+                DyldSharedCacheBatchItem(
+                    id: entry.id,
+                    verb: entry.verb,
+                    args: entry.args,
+                    stopOnError: entry.id == FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
+                )
+            }
+            let outcomes: [DyldSharedCacheBatchOutcome]
+            do {
+                try JSONEncoder().encode(batchItems).write(to: specURL, options: .atomic)
+                _ = try patch("patch-dsc-batch", [
+                    "--spec", specURL.path,
+                    "--results", resultsURL.path,
+                    "--undo-log", undoAbsolute,
+                ])
+                let resultsData = try Data(contentsOf: resultsURL)
+                let decoded = try JSONDecoder().decode([DyldSharedCacheBatchOutcome].self, from: resultsData)
+                let stoppedEarlyOnError = decoded.last?.error != nil
+                guard decoded.count == items.count || stoppedEarlyOnError else {
+                    throw ValidationError("Batched dyld patch runner returned \(decoded.count) outcomes for \(items.count) items")
+                }
+                outcomes = decoded
+            } catch {
+                print("  [*] dyld batch runner failed (\(error)); falling back to isolated per-patch runs")
+                try runIndividually(items)
+                return
+            }
+            for outcome in outcomes {
+                if let errorText = outcome.error {
+                    let err = ValidationError(errorText)
+                    failures[outcome.id] = FirmwarePatchMiss.reason(for: err)
+                    print("  [!] \(outcome.id): dyld patch failed; inspect the error for recovery details: \(errorText)")
+                    try requireBootstrap(outcome.id, error: err)
+                } else {
+                    recordOutcome(id: outcome.id, output: outcome.output)
+                }
+            }
+            if outcomes.count < items.count {
+                try runIndividually(Array(items.dropFirst(outcomes.count)))
             }
         }
 
@@ -4491,6 +4637,7 @@ struct VPhoneCustomFirmwareInstaller {
             let had = priorGuest.contains(entry.id)
             switch (want, had) {
             case (true, true):
+                try flushPendingBatch()
                 // Already applied; leave it, no scan — unless the bytes on disk
                 // are an earlier implementation of the same identifier. Then put
                 // the originals back and apply the current one, in this run.
@@ -4525,14 +4672,9 @@ struct VPhoneCustomFirmwareInstaller {
                     live.insert(entry.id)
                 }
             case (true, false):
-                do {
-                    try apply(entry)
-                } catch {
-                    failures[entry.id] = FirmwarePatchMiss.reason(for: error)
-                    print("  [!] \(entry.id): dyld patch failed; inspect the error for recovery details: \(error)")
-                    try requireBootstrap(entry.id, error: error)
-                }
+                pendingBatch.append(entry)
             case (false, true):
+                try flushPendingBatch()
                 if recorded.contains(entry.id) {
                     revertable.append(entry.id)
                 } else {
@@ -4543,6 +4685,7 @@ struct VPhoneCustomFirmwareInstaller {
                 break
             }
         }
+        try flushPendingBatch()
         if !revertable.isEmpty {
             do {
                 try patch("patch-dsc-revert", [dsc, "--undo-log", undoAbsolute] + revertable.flatMap { ["--patch", $0] })
@@ -4704,32 +4847,54 @@ struct VPhoneCustomFirmwareInstaller {
             // taken from descriptors verified to be the caller's own files.
             let systemImage = try stageCryptexImage(paths.systemOS, from: restore, as: "SystemOS-source.dmg", work: work, owner: owner)
             let appImage = try stageCryptexImage(paths.appOS, from: restore, as: "AppOS.dmg", work: work, owner: owner)
-            // `restore --offline` decrypts the image in place and keeps its
-            // .aea name, so the file may already be a plain disk image.
-            var plain = systemImage
-            if try VPhoneRestoreOperations.isAEAEncrypted(systemImage) {
-                plain = work.file("SystemOS.dmg")
-                let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: systemImage) }
-                try tool(
-                    "/usr/bin/aea",
-                    [
-                        "decrypt", "-i", systemImage.path,
-                        "-o", plain.path, "-key-value", key,
-                    ],
-                    quiet: true,
-                )
-            }
             let osMount = work.mountPoint("mnt-os")
             let appMount = work.mountPoint("mnt-app")
             _ = try work.mountDirectory.directory("mnt-os", create: true, mode: 0o700)
             _ = try work.mountDirectory.directory("mnt-app", create: true, mode: 0o700)
-            var osNeedsDetach = true
-            defer {
-                if osNeedsDetach {
-                    try? detachImage(at: osMount)
-                }
+            let needsDecrypt = try VPhoneRestoreOperations.isAEAEncrypted(systemImage)
+            let plainPath = work.file("SystemOS.dmg")
+
+            // Overlap only SystemOS AEA decryption (host /private/var/tmp CPU+IO)
+            // with AppOS attach + copyTree + detach; keep all diskutil image
+            // attach/detach operations strictly serial on this thread so
+            // diskarbitrationd never contends.
+            final class OSPrepareState: @unchecked Sendable {
+                private let lock = NSLock()
+                var plainURL: URL?
+                var error: (any Error)?
+                func setPlain(_ url: URL) { lock.lock(); plainURL = url; lock.unlock() }
+                func setError(_ err: any Error) { lock.lock(); error = err; lock.unlock() }
+                var resolvedPlain: URL? { lock.lock(); defer { lock.unlock() }; return plainURL }
+                var failure: (any Error)? { lock.lock(); defer { lock.unlock() }; return error }
             }
-            try attachCryptex(plain, at: osMount)
+            let osState = OSPrepareState()
+            let osGroup = DispatchGroup()
+            if needsDecrypt {
+                osGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { osGroup.leave() }
+                    autoreleasepool {
+                        do {
+                            let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: systemImage) }
+                            let res = try VPhoneProcessRunner.runCapturing(
+                                URL(fileURLWithPath: "/usr/bin/aea"),
+                                ["decrypt", "-i", systemImage.path, "-o", plainPath.path, "-key-value", key],
+                            )
+                            guard res.succeeded else {
+                                throw ValidationError("aea failed (\(res.exitCode)): \(res.stderr)")
+                            }
+                            osState.setPlain(plainPath)
+                        } catch {
+                            osState.setError(error)
+                        }
+                    }
+                }
+            } else {
+                osState.setPlain(systemImage)
+            }
+            defer { osGroup.wait() }
+
+            // Copy AppOS while SystemOS is decrypting in the background.
             var appNeedsDetach = true
             defer {
                 if appNeedsDetach {
@@ -4738,18 +4903,31 @@ struct VPhoneCustomFirmwareInstaller {
             }
             try attachCryptex(appImage, at: appMount)
             do {
-                for (mount, destination) in [("mnt-os", os), ("mnt-app", app)] {
-                    let source = try work.mountDirectory.mountedVolume(mount)
-                    // The restored rootfs has dangling Cryptex symlinks; they
-                    // are removed as links. Set-ID bits are kept: this is
-                    // Apple's content for the guest, the guest volume is
-                    // mounted nosuid, and the copy never follows a link.
-                    try system.removeItem(destination)
-                    try system.copyTree(from: source, to: destination, owner: Self.guestOwner, clearSetID: false)
-                }
+                let appSource = try work.mountDirectory.mountedVolume("mnt-app")
+                try system.removeItem(app)
+                try system.copyTree(from: appSource, to: app, owner: Self.guestOwner, clearSetID: false)
             }
             try detachImage(at: appMount)
             appNeedsDetach = false
+
+            // Wait for SystemOS AEA decrypt, then attach + copy + detach serially.
+            osGroup.wait()
+            if let osError = osState.failure {
+                throw osError
+            }
+            let plain = osState.resolvedPlain ?? systemImage
+            var osNeedsDetach = true
+            defer {
+                if osNeedsDetach {
+                    try? detachImage(at: osMount)
+                }
+            }
+            try attachCryptex(plain, at: osMount)
+            do {
+                let osSource = try work.mountDirectory.mountedVolume("mnt-os")
+                try system.removeItem(os)
+                try system.copyTree(from: osSource, to: os, owner: Self.guestOwner, clearSetID: false)
+            }
             try detachImage(at: osMount)
             osNeedsDetach = false
         }

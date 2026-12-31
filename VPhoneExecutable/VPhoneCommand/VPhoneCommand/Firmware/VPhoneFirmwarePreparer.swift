@@ -187,15 +187,44 @@ enum VPhoneFirmwarePreparer {
         try fm.createDirectory(at: phoneTree, withIntermediateDirectories: false)
         try fm.createDirectory(at: cloudTree, withIntermediateDirectories: false)
 
+        let wantsCryptexctl = plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge)
+            && (device.family == .iPhone || device.family == .iPad)
+        let wantsGPUDriver = !device.hasPlainArm64Userland
+            && (plan.isEnabled("system-extensions-boot-gpu_bundle") || plan.isEnabled(FirmwareRestoreImagePatchSet.gpuDriver))
+        let ownReleaseDriver = plan.isEnabled(FirmwareGuestSystemPatchSet.ios18GPUTransport)
+            && (phone.version != "17.7" || usesIOS17GPUTransport(version: phone.version, device: device))
+        let cachedDriver = cachedGPUDriver(for: cloud)
+        let cachedCryptexctl = cachedDriver.deletingLastPathComponent()
+            .appendingPathComponent(VPhonePCCCryptexctl.name)
+        let gpuCacheLooksReady = !wantsGPUDriver || gpuDriverBundle != nil || ownReleaseDriver
+            || fm.fileExists(atPath: cachedDriver.appendingPathComponent("Info.plist").path)
+        let cryptexctlCacheLooksReady = !wantsCryptexctl || fm.isExecutableFile(atPath: cachedCryptexctl.path)
+        let cloudSkippedPaths: Set<String> = (gpuCacheLooksReady && cryptexctlCacheLooksReady)
+            ? skippableCloudOSImagePaths(in: cloud.file)
+            : []
+
         print("[*] Extracting \(restored.productType) and cloudOS IPSWs in parallel...")
-        try extractIPSWsInParallel(
+        if !cloudSkippedPaths.isEmpty {
+            print("[*] Skipping \(cloudSkippedPaths.count) cached cloudOS OS image(s) during extraction")
+        }
+        let cloudFilter: (@Sendable (String) -> Bool)?
+        if cloudSkippedPaths.isEmpty {
+            cloudFilter = nil
+        } else {
+            let skipped = cloudSkippedPaths
+            cloudFilter = { @Sendable path in !skipped.contains(path) }
+        }
+        let phoneAlreadyWritable = try extractIPSWsInParallel(
             phoneArchive: phone.file,
             phoneDestination: phoneTree,
             cloudArchive: cloud.file,
             cloudDestination: cloudTree,
+            cloudFilter: cloudFilter,
         )
 
-        try makeUserWritable(phoneTree)
+        if !phoneAlreadyWritable {
+            try makeUserWritable(phoneTree)
+        }
         try mergeCloudOS(from: cloudTree, into: phoneTree)
         let originalManifest = phoneTree.appendingPathComponent("BuildManifest.plist")
         try clone(originalManifest, to: phoneTree.appendingPathComponent("iPhone-BuildManifest.plist"))
@@ -227,19 +256,11 @@ enum VPhoneFirmwarePreparer {
             try PropertyListSerialization.data(fromPropertyList: version, format: .xml, options: 0)
                 .write(to: phoneTree.appendingPathComponent(FirmwarePipeline.otaVersionFileName))
         }
-        let wantsCryptexctl = plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge)
-            && (device.family == .iPhone || device.family == .iPad)
-
         // A plain-arm64 Apple TV cannot load the arm64e paravirtual GPU driver.
         // `cfw install` installs the driver after the restore, the restore image
         // (the `minimal` preset) before it; both take it from here.
-        if !device.hasPlainArm64Userland,
-           plan.isEnabled("system-extensions-boot-gpu_bundle") || plan.isEnabled(FirmwareRestoreImagePatchSet.gpuDriver)
-        {
-            let cachedDriver = cachedGPUDriver(for: cloud)
+        if wantsGPUDriver {
             // Both legacy GPU clients use the measured cloudOS 18.6 driver.
-            let ownReleaseDriver = plan.isEnabled(FirmwareGuestSystemPatchSet.ios18GPUTransport)
-                && (phone.version != "17.7" || usesIOS17GPUTransport(version: phone.version, device: device))
             let driverRelease = phone.version == "17.7" ? "18.6" : VPhonePCCGPUDriver.release(phone.version)
             if let gpuDriverBundle {
                 print("[*] Staging GPU driver from local bundle...")
@@ -263,6 +284,7 @@ enum VPhoneFirmwarePreparer {
             )) != nil {
                 print("[+] GPU driver reused from cloudOS \(cloud.version) (\(cloud.build)) cache")
             } else {
+                try materializeSkippedCloudOSImages(cloudSkippedPaths, from: cloud.file, into: cloudTree)
                 try stageGPUDriverFromCloudOS(
                     cloudOSDirectory: cloudTree,
                     into: phoneTree,
@@ -312,10 +334,12 @@ enum VPhoneFirmwarePreparer {
             do {
                 if fm.isExecutableFile(atPath: staged.path) {
                     print("[+] cryptexctl staged from cloudOS along with its GPU driver")
-                } else if fm.isExecutableFile(atPath: cached.path) {
-                    try VPhonePCCCryptexctl.stage(file: cached, into: phoneTree)
+                } else if fm.isExecutableFile(atPath: cached.path),
+                          (try? VPhonePCCCryptexctl.stage(file: cached, into: phoneTree)) != nil
+                {
                     print("[+] cryptexctl reused from cloudOS \(cloud.version) (\(cloud.build)) cache")
                 } else {
+                    try materializeSkippedCloudOSImages(cloudSkippedPaths, from: cloud.file, into: cloudTree)
                     print("[*] Staging cryptexctl from cloudOS \(cloud.version) for trusted darwinOS...")
                     do {
                         try VPhonePCCCryptexctl.stage(cloudOSDirectory: cloudTree, into: phoneTree)
@@ -712,21 +736,91 @@ enum VPhoneFirmwarePreparer {
         }
     }
 
+    /// Collects cloudOS `OS` system image member paths that are only needed if
+    /// GPU driver or `cryptexctl` recovery must inspect or restore cloudOS.
+    /// Any path also referenced by a non-`OS` manifest component (such as
+    /// `RestoreRamDisk`) is never skipped.
+    private static func skippableCloudOSImagePaths(in cloudArchive: URL) -> Set<String> {
+        guard let plist = try? VPhoneIPSWCache.buildManifest(of: cloudArchive),
+              let identities = plist["BuildIdentities"] as? [[String: Any]]
+        else { return [] }
+        var osPaths = Set<String>()
+        var otherPaths = Set<String>()
+        for identity in identities {
+            guard let manifest = identity["Manifest"] as? [String: Any] else { continue }
+            for (key, value) in manifest {
+                guard let entry = value as? [String: Any],
+                      let info = entry["Info"] as? [String: Any],
+                      let path = info["Path"] as? String,
+                      !path.isEmpty
+                else { continue }
+                if key == "OS" {
+                    osPaths.insert(path)
+                } else {
+                    otherPaths.insert(path)
+                }
+            }
+        }
+        return osPaths.subtracting(otherPaths)
+    }
+
+    /// Extracts any previously skipped cloudOS OS image members on demand if a
+    /// cached GPU driver or `cryptexctl` failed validation.
+    private static func materializeSkippedCloudOSImages(
+        _ skipped: Set<String>,
+        from cloudArchive: URL,
+        into cloudDestination: URL,
+    ) throws {
+        guard !skipped.isEmpty else { return }
+        let fm = FileManager.default
+        let missing = skipped.filter { !fm.fileExists(atPath: cloudDestination.appendingPathComponent($0).path) }
+        guard !missing.isEmpty else { return }
+        let missingSet = Set(missing)
+        let extracted = try VPhoneLocalZipExtractor.extract(
+            cloudArchive,
+            into: cloudDestination,
+            makeWritable: true,
+            filter: { [missingSet] path in missingSet.contains(path) },
+        )
+        if !extracted {
+            try VPhoneArchiveExtractor.extract(
+                cloudArchive,
+                into: cloudDestination,
+                options: .intoHostDirectory,
+            )
+        }
+    }
+
+    @discardableResult
     private static func extractIPSWsInParallel(
         phoneArchive: URL,
         phoneDestination: URL,
         cloudArchive: URL,
         cloudDestination: URL,
-    ) throws {
+        cloudFilter: (@Sendable (String) -> Bool)? = nil,
+    ) throws -> Bool {
         final class ExtractionState: @unchecked Sendable {
             private let lock = NSLock()
             private var cancelled = false
             private var firstError: Swift.Error?
+            private var phoneFastPath = false
 
             var isCancelled: Bool {
                 lock.lock()
                 defer { lock.unlock() }
                 return cancelled
+            }
+
+            func setPhoneFastPath(_ value: Bool) {
+                lock.lock()
+                phoneFastPath = value
+                lock.unlock()
+            }
+
+            var usedPhoneFastPath: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return phoneFastPath
             }
 
             func recordFailure(_ error: Swift.Error) {
@@ -749,29 +843,43 @@ enum VPhoneFirmwarePreparer {
         let group = DispatchGroup()
         let queue = DispatchQueue.global(qos: .userInitiated)
 
-        let runExtraction: @Sendable (URL, URL) -> Void = { archive, destination in
+        let runExtraction: @Sendable (URL, URL, Bool, (@Sendable (String) -> Bool)?) -> Void = {
+            archive, destination, isPhone, filter in
             defer { group.leave() }
             do {
-                try VPhoneArchiveExtractor.extract(
+                let fast = try VPhoneLocalZipExtractor.extract(
                     archive,
                     into: destination,
-                    options: .intoHostDirectory,
+                    makeWritable: isPhone,
+                    filter: filter,
                     isCancelled: { state.isCancelled },
                 )
+                if isPhone {
+                    state.setPhoneFastPath(fast)
+                }
+                if !fast {
+                    try VPhoneArchiveExtractor.extract(
+                        archive,
+                        into: destination,
+                        options: .intoHostDirectory,
+                        isCancelled: { state.isCancelled },
+                    )
+                }
             } catch {
                 state.recordFailure(error)
             }
         }
 
         group.enter()
-        queue.async { runExtraction(phoneArchive, phoneDestination) }
+        queue.async { runExtraction(phoneArchive, phoneDestination, true, nil) }
         group.enter()
-        queue.async { runExtraction(cloudArchive, cloudDestination) }
+        queue.async { runExtraction(cloudArchive, cloudDestination, false, cloudFilter) }
         group.wait()
 
         if let error = state.error {
             throw error
         }
+        return state.usedPhoneFastPath
     }
 
     private static func clone(_ source: URL, to destination: URL) throws {
@@ -780,7 +888,7 @@ enum VPhoneFirmwarePreparer {
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
         }
-        if clonefile(source.path, destination.path, 0) == 0 {
+        if clonefile(source.path, destination.path, UInt32(CLONE_NOOWNERCOPY)) == 0 {
             return
         }
         if fm.fileExists(atPath: destination.path) {

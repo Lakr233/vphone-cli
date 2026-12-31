@@ -298,6 +298,7 @@ extension FirmwarePipeline {
                 let ramdiskPath = try Self.manifestComponentPath("RestoreRamDisk", in: restoreDir)
                 let trustCachePath = try Self.manifestComponentPath("RestoreTrustCache", in: restoreDir)
                 let sealContext = RestoreRamDiskSealPatchContext()
+                let sealGroup = "restore-ramdisk-seal"
                 components.append(ComponentDescriptor(
                     name: VPhoneFirmwareComponent.restoreRamDisk.rawValue,
                     inRestoreDir: true,
@@ -311,6 +312,7 @@ extension FirmwarePipeline {
                         patcher.gate = gate
                         return patcher
                     }] : [],
+                    serialGroup: sealGroup,
                 ))
                 components.append(ComponentDescriptor(
                     name: VPhoneFirmwareComponent.restoreTrustCache.rawValue,
@@ -325,6 +327,7 @@ extension FirmwarePipeline {
                         patcher.gate = gate
                         return patcher
                     }] : [],
+                    serialGroup: sealGroup,
                 ))
             }
         }

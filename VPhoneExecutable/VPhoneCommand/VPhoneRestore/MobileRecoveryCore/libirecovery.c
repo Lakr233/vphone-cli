@@ -3701,15 +3701,23 @@ irecv_error_t irecv_open_with_ecid_and_attempts(irecv_client_t* pclient, uint64_
 	return IRECV_E_UNSUPPORTED;
 #else
 	int i;
+	int use_vphone_sock = (vphone_usb_socket_get_path() != NULL);
+	int total = (use_vphone_sock && attempts > 1) ? (attempts * 20) : attempts;
 
-	for (i = 0; i < attempts; i++) {
+	for (i = 0; i < total; i++) {
 		if (*pclient) {
 			irecv_close(*pclient);
 			*pclient = NULL;
 		}
 		if (irecv_open_with_ecid(pclient, ecid) != IRECV_E_SUCCESS) {
-			debug("Connection failed. Waiting 1 sec before retry.\n");
-			sleep(1);
+			if (i + 1 < total) {
+				if (use_vphone_sock) {
+					usleep(50000);
+				} else {
+					debug("Connection failed. Waiting 1 sec before retry.\n");
+					sleep(1);
+				}
+			}
 		} else {
 			return IRECV_E_SUCCESS;
 		}
@@ -4875,7 +4883,7 @@ static void *_irecv_event_handler(void* data)
 			}
 			mutex_unlock(&listener_mutex);
 			if (running) {
-				usleep(100000);
+				usleep(15000);
 			}
 		} while (running);
 		return NULL;

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 // MARK: - Activity
 
@@ -198,15 +199,49 @@ public enum VPhoneBundleActivity {
             }
         }
         guard !targets.isEmpty else { return [] }
-        return VPhoneGuestProcesses.allPIDs().filter { holds(pid: $0, anyOf: targets) }
+        let pids = VPhoneGuestProcesses.allPIDs()
+        guard !pids.isEmpty else { return [] }
+        let euid = geteuid()
+        let filterUID: uid_t? = euid == 0 ? nil : euid
+        if pids.count < 64 {
+            return pids.filter { holds(pid: $0, anyOf: targets, filterUID: filterUID) }
+        }
+        let workers = min(8, max(2, pids.count / 32))
+        let chunkSize = (pids.count + workers - 1) / workers
+        let matched = OSAllocatedUnfairLock(initialState: [pid_t]())
+        let targetSet = targets
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            let start = worker * chunkSize
+            let end = min(pids.count, start + chunkSize)
+            guard start < end else { return }
+            var local: [pid_t] = []
+            for idx in start ..< end {
+                let pid = pids[idx]
+                if holds(pid: pid, anyOf: targetSet, filterUID: filterUID) {
+                    local.append(pid)
+                }
+            }
+            if !local.isEmpty {
+                let found = local
+                matched.withLock { $0.append(contentsOf: found) }
+            }
+        }
+        return matched.withLock { $0 }.sorted()
     }
 
-    private struct FileID: Hashable {
+    private struct FileID: Hashable, Sendable {
         let device: dev_t
         let inode: ino_t
     }
 
-    private static func holds(pid: pid_t, anyOf targets: Set<FileID>) -> Bool {
+    private static func holds(pid: pid_t, anyOf targets: Set<FileID>, filterUID: uid_t?) -> Bool {
+        if let filterUID {
+            var bsd = proc_bsdinfo()
+            let got = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, Int32(MemoryLayout<proc_bsdinfo>.size))
+            guard got == Int32(MemoryLayout<proc_bsdinfo>.size),
+                  bsd.pbi_uid == filterUID || bsd.pbi_ruid == filterUID
+            else { return false }
+        }
         // EPERM for another user's process: it is skipped, and the socket
         // probe covers the case that matters (a VM under sudo, whose socket
         // refuses this user with EACCES).

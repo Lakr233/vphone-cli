@@ -285,8 +285,7 @@ public struct VPhoneVirtualMachineCreator {
         print("\n=== Restore phase ===")
         try runRestorePhase(bundleURL: bundleURL, verbosity: v)
 
-        print("[*] Waiting 5s for cleanup before CFW install...")
-        Thread.sleep(forTimeInterval: 5)
+        waitForDiskRelease(in: bundleURL)
         // Under sudo the steps above created the bundle as root, but the CFW
         // installer only accepts a VM folder, Disk.img and restore tree owned
         // by the invoking user. Hand this run's own bundle back first (the
@@ -741,9 +740,11 @@ public struct VPhoneVirtualMachineCreator {
         VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundleURL)
         recordRestoreVersions(bundleURL: bundleURL)
 
-        // wait_for_post_restore_reboot: a plain case-insensitive 'panic' grep —
-        // distinct from (narrower than) BOOT_PANIC_REGEX used elsewhere.
-        print("[*] Restore complete; waiting up to 30s for reboot/panic before stopping DFU...")
+        // wait_for_post_restore_reboot: under vphone-hv --dfu, restored's final
+        // PSCI_SYSTEM_RESET flushes Disk.img and exits cleanly (waitForOutput
+        // returns immediately on process exit). Keep the 30s upper bound so
+        // slower Macs or busy disks never have teardown cut short.
+        print("[*] Restore complete; waiting up to 30s for DFU clean exit before stopping...")
         let dfuOutcome = dfu.waitForOutput(matching: "(?i)panic|kernel panic", timeout: 30)
         trace("DFU managed-process outcome: \(dfuOutcome)", v)
         switch dfuOutcome {
@@ -752,9 +753,27 @@ public struct VPhoneVirtualMachineCreator {
         case .exited:
             print("[*] DFU process exited during post-restore reboot window.")
         case .timedOut:
-            print("[*] No panic marker observed in 30s; stopping DFU anyway.")
+            print("[*] DFU process still running after 30s; stopping DFU now.")
         }
-        // `defer` above terminates the DFU process on every exit path.
+        dfu.terminate()
+        dfu.drainOutput(timeout: 2.0)
+        // `defer` above also ensures DFU cleanup on any earlier exit path.
+    }
+
+    /// Waits briefly only if another process still holds `Disk.img` open after
+    /// DFU teardown; returns immediately once the disk is unused.
+    private func waitForDiskRelease(in bundleURL: URL) {
+        let diskPath = bundleURL.appendingPathComponent("Disk.img").path
+        guard FileManager.default.fileExists(atPath: diskPath) else { return }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let result = try? VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/lsof"), ["-t", "--", diskPath],
+            ), result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
     }
 
     /// Snapshot the just-restored iOS + cloudOS versions to `restore-info.json`,
@@ -781,59 +800,66 @@ public struct VPhoneVirtualMachineCreator {
     private func loadDeviceIdentity(bundleURL: URL) throws -> (udid: String, ecid: String) {
         let predictionFile = bundleURL.appendingPathComponent("udid-prediction.txt")
         let deadline = Date().addingTimeInterval(30)
-        while !FileManager.default.fileExists(atPath: predictionFile.path), Date() < deadline {
-            Thread.sleep(forTimeInterval: 1)
+        var lastUDID = ""
+        var lastECID = ""
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: predictionFile.path) {
+                let text = (try? String(contentsOf: predictionFile, encoding: .utf8)) ?? ""
+                var udid = ""
+                var ecid = ""
+                for line in text.split(whereSeparator: \.isNewline) {
+                    guard let eq = line.firstIndex(of: "=") else { continue }
+                    let key = line[line.startIndex ..< eq]
+                    let value = String(line[line.index(after: eq)...])
+                    if key == "UDID" {
+                        udid = value.uppercased()
+                    }
+                    if key == "ECID" {
+                        ecid = VPhoneBootPatterns.normalizeECID(value) ?? ""
+                    }
+                }
+                lastUDID = udid
+                lastECID = ecid
+                if udid.range(of: "^[0-9A-F]{8}-[0-9A-F]{16}$", options: .regularExpression) != nil {
+                    if ecid.isEmpty {
+                        ecid = udid.split(separator: "-", maxSplits: 1).last.map(String.init) ?? ""
+                    }
+                    if ecid.range(of: "^[0-9A-F]{16}$", options: .regularExpression) != nil {
+                        let udidSuffix = udid.split(separator: "-", maxSplits: 1).last.map(String.init) ?? ""
+                        guard udidSuffix == ecid else {
+                            throw VPhoneVirtualMachineCreationError.udidECIDMismatch(udid: udid, ecid: ecid)
+                        }
+                        return (udid, ecid)
+                    }
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
         }
         guard FileManager.default.fileExists(atPath: predictionFile.path) else {
             throw VPhoneVirtualMachineCreationError.identityTimedOut(predictionFile)
         }
-
-        let text = (try? String(contentsOf: predictionFile, encoding: .utf8)) ?? ""
-        var udid = ""
-        var ecid = ""
-        for line in text.split(whereSeparator: \.isNewline) {
-            guard let eq = line.firstIndex(of: "=") else { continue }
-            let key = line[line.startIndex ..< eq]
-            let value = String(line[line.index(after: eq)...])
-            if key == "UDID" {
-                udid = value.uppercased()
-            }
-            if key == "ECID" {
-                ecid = VPhoneBootPatterns.normalizeECID(value) ?? ""
-            }
+        guard lastUDID.range(of: "^[0-9A-F]{8}-[0-9A-F]{16}$", options: .regularExpression) != nil else {
+            throw VPhoneVirtualMachineCreationError.invalidUDID(lastUDID)
         }
-
-        guard udid.range(of: "^[0-9A-F]{8}-[0-9A-F]{16}$", options: .regularExpression) != nil else {
-            throw VPhoneVirtualMachineCreationError.invalidUDID(udid)
-        }
-        if ecid.isEmpty {
-            ecid = udid.split(separator: "-", maxSplits: 1).last.map(String.init) ?? ""
-        }
-        guard ecid.range(of: "^[0-9A-F]{16}$", options: .regularExpression) != nil else {
-            throw VPhoneVirtualMachineCreationError.invalidECID(ecid)
-        }
-        let udidSuffix = udid.split(separator: "-", maxSplits: 1).last.map(String.init) ?? ""
-        guard udidSuffix == ecid else {
-            throw VPhoneVirtualMachineCreationError.udidECIDMismatch(udid: udid, ecid: ecid)
-        }
-        return (udid, ecid)
+        throw VPhoneVirtualMachineCreationError.invalidECID(lastECID)
     }
 
-    /// 90 attempts, each waiting up to 2 seconds for an endpoint and sleeping 2
-    /// between — the cadence `setup_machine.sh`'s `wait_for_recovery` set, kept
-    /// to the attempt. What is gone is the python process per attempt: the same
-    /// wait is now one `irecv_open_with_ecid_and_attempts` poll per round.
+    /// Polls for the virtual DFU/recovery endpoint using short 1s probes and
+    /// 200ms backoff up to the 180s ceiling.
     private func waitForRecovery(ecid: UInt64?, bundleURL: URL, verbosity v: VPhoneVerbosity) throws {
         print("[*] Waiting for recovery/DFU endpoint...")
-        for _ in 1 ... 90 {
-            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2, vmDir: bundleURL) {
+        let deadline = Date().addingTimeInterval(180)
+        var attempts = 0
+        while Date() < deadline {
+            attempts += 1
+            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 1, vmDir: bundleURL) {
                 print("[+] Device endpoint is reachable")
                 trace("recovery-probe: \(device.productType ?? "device") in \(device.mode)", v)
                 return
             }
-            Thread.sleep(forTimeInterval: 2)
+            Thread.sleep(forTimeInterval: 0.2)
         }
-        trace("recovery-probe: exhausted 90 retries", v)
+        trace("recovery-probe: exhausted \(attempts) retries", v)
         throw VPhoneVirtualMachineCreationError.recoveryTimeout
     }
 

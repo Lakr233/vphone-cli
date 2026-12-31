@@ -29,7 +29,7 @@ static void *watchdog(void *arg) {
                 break;
             }
         }
-        usleep(50000);
+        usleep(10000);
     }
     int max_ticks = wd_expired ? 40 : 100;
     for (int i = 0; i < max_ticks && !atomic_load(&vphone_hv_g_clean_exit); i++) {
