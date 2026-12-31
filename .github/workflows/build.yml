@@ -370,7 +370,9 @@ jobs:
 
       - name: Launchpad regressions
         if: needs.changes.outputs.launchpad == 'true'
-        run: zsh VPhoneLaunchpad/Tests/MachineRefreshTests.sh
+        run: |
+          zsh VPhoneLaunchpad/Tests/MachineRefreshTests.sh
+          zsh VPhoneLaunchpad/Tests/UpdateTests.sh --cleanup-only
 
       - name: Daemon regressions
         if: needs.changes.outputs.daemon == 'true'

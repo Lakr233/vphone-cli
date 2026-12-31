@@ -16,6 +16,7 @@ nonisolated struct VPhoneLaunchpadUpdateInstaller: Sendable {
     private static let identifier = "com.vphone.launchpad"
     private static let appName = "vphone-launchpad.app"
     private static let stagingPrefix = ".vphone-launchpad.update-"
+    private static let receiptName = ".previous-app"
 
     /// The copy to replace.
     var app = Bundle.main.bundleURL
@@ -216,6 +217,15 @@ nonisolated struct VPhoneLaunchpadUpdateInstaller: Sendable {
     /// Swaps `staged` with this copy, which then lies where `staged` was until
     /// `clearLeftovers` finds nothing running from it.
     func install(_ staged: URL) throws {
+        // The old app keeps its file identity across RENAME_SWAP. Record it
+        // before the swap so cleanup can check which copy it found.
+        let staging = staged.deletingLastPathComponent()
+        guard let receipt = Self.receipt(for: app, in: staging),
+              (try? receipt.write(to: staging.appendingPathComponent(Self.receiptName), options: .withoutOverwriting)) != nil
+        else {
+            discard(staged)
+            throw VPhoneLaunchpadError(String(localized: "Unable to put the new version of Launchpad in place. Try again."))
+        }
         guard renamex_np(staged.path, app.path, UInt32(RENAME_SWAP)) == 0 else {
             let reason = String(cString: strerror(errno))
             discard(staged)
@@ -227,29 +237,48 @@ nonisolated struct VPhoneLaunchpadUpdateInstaller: Sendable {
         try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
     }
 
+    private static func receipt(for copy: URL, in staging: URL) -> Data? {
+        var status = stat()
+        guard lstat(copy.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return Data("\(staging.lastPathComponent)\n\(status.st_dev):\(status.st_ino)\n".utf8)
+    }
+
     /// Removes what earlier updates left. A machine started by an old copy
     /// still runs under that copy's launcher, to which macOS attributes its
     /// microphone, camera and location, so that copy stays until later.
     func clearLeftovers() {
         let files = FileManager.default
         let names = ((try? files.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(Self.stagingPrefix) }
-        guard !names.isEmpty else { return }
-        let running = Self.runningExecutables()
+        guard !names.isEmpty, let running = Self.runningExecutables() else { return }
         for name in names where !running.contains(where: { $0.contains("/\(name)/") }) {
+            let suffix = String(name.dropFirst(Self.stagingPrefix.count))
+            guard UUID(uuidString: suffix)?.uuidString == suffix else { continue }
             let leftover = folder.appendingPathComponent(name, isDirectory: true)
+            let copy = leftover.appendingPathComponent(Self.appName, isDirectory: true)
+            let receipt = leftover.appendingPathComponent(Self.receiptName)
             var status = stat()
-            guard lstat(leftover.path, &status) == 0, status.st_uid == getuid(), status.st_mode & S_IFMT == S_IFDIR else {
-                continue
-            }
-            try? files.removeItem(at: leftover)
+            guard lstat(leftover.path, &status) == 0, status.st_uid == getuid(), status.st_mode & S_IFMT == S_IFDIR,
+                  let contents = try? files.contentsOfDirectory(atPath: leftover.path),
+                  Set(contents) == [Self.appName, Self.receiptName],
+                  let expected = Self.receipt(for: copy, in: leftover),
+                  lstat(receipt.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
+                  status.st_size == expected.count, (try? Data(contentsOf: receipt)) == expected
+            else { continue }
+            // Never recursively remove the parent, even if another file appears.
+            guard (try? files.removeItem(at: copy)) != nil else { continue }
+            unlink(receipt.path)
+            rmdir(leftover.path)
         }
     }
 
-    private static func runningExecutables() -> [String] {
-        var ids = [pid_t](repeating: 0, count: Int(max(proc_listallpids(nil, 0), 0)) + 64)
+    private static func runningExecutables() -> [String]? {
+        let estimate = proc_listallpids(nil, 0)
+        guard estimate > 0 else { return nil }
+        var ids = [pid_t](repeating: 0, count: Int(estimate) + 64)
         let count = proc_listallpids(&ids, Int32(ids.count * MemoryLayout<pid_t>.size))
+        guard count > 0, count < ids.count else { return nil }
         var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        return ids.prefix(Int(max(count, 0))).compactMap { id in
+        return ids.prefix(Int(count)).compactMap { id in
             let length = proc_pidpath(id, &path, UInt32(path.count))
             return length > 0 ? String(decoding: path.prefix(Int(length)), as: UTF8.self) : nil
         }
