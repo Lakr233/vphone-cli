@@ -433,12 +433,14 @@ jobs:
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh >"$tmp/2.log" 2>&1 & p2=$!
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-automation-screenshot-tests.zsh >"$tmp/3.log" 2>&1 & p3=$!
           zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-backend-boot-arguments-tests.sh >"$tmp/4.log" 2>&1 & p4=$!
+          zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-http-read-tests.sh >"$tmp/5.log" 2>&1 & p5=$!
           rc=0
           for entry in \
             "1|${p1}|Bluetooth HCI server regressions" \
             "2|${p2}|Bluetooth USB HCI backend regressions" \
             "3|${p3}|Automation screenshot regressions" \
-            "4|${p4}|Backend boot arguments regressions"
+            "4|${p4}|Backend boot arguments regressions" \
+            "5|${p5}|HTTP read regressions"
           do
             idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
             if wait "$pid"; then
