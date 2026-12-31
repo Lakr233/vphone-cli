@@ -262,6 +262,7 @@ final class VPhoneGuestControl {
 
             try Task.checkCancellation()
             try await renameFile(from: path, to: path + ".urlcache")
+            print("[control] moved vphoned URL cache to \(path).urlcache; retrying update on the next probe")
         }
     }
 
