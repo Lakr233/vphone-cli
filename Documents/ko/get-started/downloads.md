@@ -57,6 +57,7 @@ Launchpad를 새 시리즈로 교체해도 머신과 데이터는 그대로 남�
 
 | 시리즈 | 추가된 기능 |
 | --- | --- |
+| 3.7 | `bridged` 네트워킹을 되돌립니다. 게스트는 Launchpad helper가 시작한 root `vphone-vmnet-relay`를 통해 호스트 LAN에 들어갑니다. `vphone-hv`는 권한을 올리지 않습니다. |
 | 3.5 | 같은 서브넷에서 실행 중인 머신끼리 직접 통신할 수 있게 합니다(Bonjour와 IPv6 링크 로컬 포함, 가상 Apple Watch와 가상 iPhone 페어링 지원). 충돌 없는 자동 DHCP 임대와 `--nat-peers off` / **다른 머신에 접근** 격리 스위치를 추가합니다. |
 | 3.4 | `VPhone.bundle`을 업데이트하면 머신 [템플릿](../storage/templates.md)을 다운로드나 복원 없이 그 자리에서 업그레이드합니다. 저장된 게스트 상태를 여러 CPU 코어로 동시에 불러옵니다. |
 | 3.3 | M1을 포함한 모든 Apple Silicon Mac에서 실행됩니다. Xcode와 Finder에서 쓸 수 있도록 [실행 중인 머신을 USB로 Mac에 연결](../launchpad/usb-connection.md)하고, [디스크가 다른 컴퓨터에 있는](../storage/remote-disks.md) 머신을 실행합니다. Mac 키보드가 다시 동작하며, iOS 27.3 화면이 창에 표시됩니다. |

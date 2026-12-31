@@ -32,13 +32,14 @@ extension VPhoneMenuController {
         ])
     }
 
-    /// NAT, tunnel or none. A pick applies to the running guest and is saved
+    /// NAT, bridged, tunnel or none. A pick applies to the running guest and is saved
     /// for the next launch, without a restart.
     private func buildNetworkModeSubmenu() -> NSMenuItem {
         let modes: [(VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode, String)] = [
-            (.nat, "NAT"),
-            (.tunnel, "Tunnel"),
-            (.off, "None"),
+            (.nat, VPhoneLocalization.text("NAT")),
+            (.tunnel, VPhoneLocalization.text("Tunnel")),
+            (.bridged, VPhoneLocalization.text("Bridged")),
+            (.off, VPhoneLocalization.text("None")),
         ]
         let items = modes.map { mode, title -> NSMenuItem in
             let item = makeItem(title, action: #selector(selectNetworkMode(_:)))

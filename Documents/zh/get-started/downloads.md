@@ -57,6 +57,7 @@
 
 | 系列 | 新增 |
 | --- | --- |
+| 3.7 | 恢复 `bridged` 网络：客户机通过 Launchpad helper 启动的 root `vphone-vmnet-relay` 加入主机局域网。`vphone-hv` 仍然不提权。 |
 | 3.5 | 支持同一子网内运行中的虚拟机直接二层互通（包含 Bonjour 与 IPv6 链路本地流量，支持虚拟 Apple Watch 与虚拟 iPhone 配对），自动分配互不冲突的 DHCP 租约，并新增 `--nat-peers off` / **访问其他虚拟机**隔离开关。 |
 | 3.4 | 更新 `VPhone.bundle` 后就地升级虚拟机[模板](../storage/templates.md)，无需下载或重新恢复。读取已保存的客户机状态时，用多个 CPU 核心同时加载。 |
 | 3.3 | 可以在所有 Apple Silicon Mac 上运行，包括 M1。[通过 USB 把运行中的虚拟机连接到 Mac](../launchpad/usb-connection.md)，供 Xcode 和访达使用；支持[磁盘位于另一台计算机上](../storage/remote-disks.md)的虚拟机；Mac 键盘重新可用；窗口能显示 iOS 27.3 的画面。 |

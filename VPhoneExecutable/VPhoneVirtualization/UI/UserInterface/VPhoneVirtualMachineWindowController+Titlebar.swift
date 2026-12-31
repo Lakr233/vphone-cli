@@ -175,6 +175,7 @@ extension VPhoneVirtualMachineWindowController {
             let mode: String? = switch vm.networkMode {
             case .nat: VPhoneLocalization.text("NAT")
             case .tunnel: VPhoneLocalization.text("Tunnel")
+            case .bridged: VPhoneLocalization.text("Bridged")
             case .off: VPhoneLocalization.text("No Network")
             case .hostOnly: nil
             }

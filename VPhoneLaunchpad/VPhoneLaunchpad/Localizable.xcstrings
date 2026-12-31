@@ -3923,6 +3923,40 @@
         }
       }
     },
+    "Bridged" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridged"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブリッジ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브리지"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cầu nối"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桥接"
+          }
+        }
+      }
+    },
     "Bring All to Front" : {
       "localizations" : {
         "en" : {
@@ -25690,6 +25724,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机没有网络设备，始终离线。"
+          }
+        }
+      }
+    },
+    "The guest joins this Mac's LAN and gets its own address on that network." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest joins this Mac's LAN and gets its own address on that network."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストはこの Mac の LAN に参加し、そのネットワーク上で独自のアドレスを取得します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 이 Mac의 LAN에 연결되어 해당 네트워크에서 자체 주소를 받습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách tham gia mạng LAN của máy Mac này và nhận địa chỉ riêng trên mạng đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机加入这台 Mac 的局域网，并在该网络上获得自己的地址。"
           }
         }
       }

@@ -276,6 +276,7 @@ extension VPhoneVirtualMachine {
         case .sharedNAT: ["nat"]
         case let .tunnel(configuration):
             ["tunnel(\(leasedGuestAddress ?? configuration.guestAddress)/\(configuration.prefixLength) via \(configuration.hostAddress))"]
+        case let .bridged(interface): ["bridged(\(interface))"]
         }
         if let mac = plan.macAddress {
             parts.append("mac \(mac)")
@@ -305,6 +306,7 @@ extension VPhoneVirtualMachine {
         // Start draining before the VM touches the NIC, or the guest's first
         // DHCP request is sent into a socket nobody is reading.
         userspaceNetwork?.start()
+        bridgedNetwork?.start()
 
         let hv = hypervisorBackend
         print("[vphone] Starting\(forceDFU ? " DFU" : "")...")

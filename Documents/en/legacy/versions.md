@@ -8,7 +8,7 @@ Machines created by 2.x start in 3.x with their data. In Launchpad, first [bind 
 
 What changes for the machine:
 
-- **Network:** 3.x has no `bridged` mode. Such a machine starts in `nat`, and its fixed address is dropped because it belonged to the LAN. It gets an address from DHCP; set a new fixed one with [`vm config --ip`](../networking/addresses.md) if you need it.
+- **Network:** A 2.x `bridged` machine stays `bridged`. The guest still takes an address on the LAN.
 - **Boot ROMs:** A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead.
 - **Patch plan:** The update of the guest environment needs the machine's recorded `PatchPlan.plist`. Machines made before 2.1.0 have none and cannot use it; change their bundle with **Update guest environment** off. Do not run `fw set-patches` on such a machine: `cfw update-kernel` then refuses it as well.
 - **Screen:** An iPhone17,3 machine made with an older bundle keeps the 1290x2796 panel recorded in its configuration. A new one gets the 1179x2556 panel of the iPhone 16.

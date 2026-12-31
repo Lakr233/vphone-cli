@@ -47,7 +47,7 @@ require_signed_macho() {
     }
 }
 
-for name in vphone-hv vphone-cli libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
+for name in vphone-hv vphone-cli vphone-vmnet-relay libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
     require_signed_macho "$macos/$name"
 done
 x1_probe="${TMPDIR:-/tmp}/vp-validate-x1.$$.o"

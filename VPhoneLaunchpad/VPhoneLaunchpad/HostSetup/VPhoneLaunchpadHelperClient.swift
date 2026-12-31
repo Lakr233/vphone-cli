@@ -324,6 +324,34 @@ final class VPhoneLaunchpadHelperClient {
         }
     }
 
+    /// Starts the store bundle's vmnet relay as root for one machine.
+    func startBridgedRelay(
+        bundleVersion: String,
+        machineName: String,
+        libraryRoot: String,
+        interface: String,
+    ) async throws {
+        await refresh()
+        if case .outdated = state {
+            try await install()
+        }
+        guard case .ready = state else {
+            throw VPhoneLaunchpadError(String(localized: "Update the privileged helper in Host Setup, then try again."))
+        }
+        let authorization = try await authorizationSession.externalForm()
+        try await call { proxy, done in
+            proxy.startBridgedRelay(
+                authorization: authorization,
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                interface: interface,
+            ) { message in
+                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated($0)) })
+            }
+        }
+    }
+
     /// Runs `vm leases --release-orphans --json` as root against the machines
     /// of `libraryRoots`, and returns the command's JSON output.
     func releaseOrphanedLeases(bundleVersion: String, libraryRoots: [String]) async throws -> Data {

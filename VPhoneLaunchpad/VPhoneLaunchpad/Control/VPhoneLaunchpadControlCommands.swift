@@ -58,6 +58,7 @@ struct VPhoneLaunchpadControlCommands {
         case "vm.log": return try await log(request)
         case "vm.create": return try await create(request, emit: emit)
         case "vm.set-bundle": return try await setBundle(request, emit: emit)
+        case "vm.bridged-relay": return try await startBridgedRelay(request)
         case "vm.leases": return try await leases(request)
         case "cfw.install": return try await installCustomFirmware(request, emit: emit)
         case "cfw.update-environment": return try await updateGuestEnvironment(request, emit: emit)
@@ -400,6 +401,12 @@ struct VPhoneLaunchpadControlCommands {
 
     private func report(_ machine: VPhoneLaunchpadMachinePath) -> Any {
         library.machines.first { $0.path == machine }.map(report) ?? ["name": machine.name, "libraryRoot": machine.libraryRoot]
+    }
+
+    private func startBridgedRelay(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let machine = try await machine(request)
+        try await library.startBridgedRelay(machine, interface: request.option("interface"))
+        return ["started": true, "name": machine.name]
     }
 
     private func stopMachine(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {

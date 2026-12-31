@@ -242,6 +242,33 @@ final class VPhoneLaunchpadHelperService: NSObject, VPhoneLaunchpadHelperProtoco
         }
     }
 
+    // MARK: - Bridged relay
+
+    func startBridgedRelay(
+        authorization: Data,
+        bundleVersion: String,
+        machineName: String,
+        libraryRoot: String,
+        interface: String,
+        reply: @escaping @Sendable (String?) -> Void,
+    ) {
+        work.async { [self] in
+            do {
+                try VPhoneLaunchpadHelperAuthorization.require(authorization)
+                try VPhoneLaunchpadHelperBridgedRelay.start(
+                    bundleVersion: bundleVersion,
+                    machineName: machineName,
+                    libraryRoot: libraryRoot,
+                    interface: interface,
+                    callerUID: callerUID,
+                )
+                reply(nil)
+            } catch {
+                reply(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - DHCP leases
 
     func releaseOrphanedLeases(

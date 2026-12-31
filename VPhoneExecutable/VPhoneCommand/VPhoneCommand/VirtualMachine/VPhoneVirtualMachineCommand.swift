@@ -287,7 +287,9 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "Memory (MB)") var memory: UInt64?
     @Option(name: .long, help: "Elastic VirtIO balloon memory floor in MB (>= 2048, <= memory), or off")
     var memoryMin: String?
-    @Option(name: [.customShort("n"), .long], help: "Network mode: nat | tunnel | none") var network: String?
+    @Option(name: [.customShort("n"), .long], help: "Network mode: nat | bridged | tunnel | none") var network: String?
+    @Option(name: .long, help: "Host interface to bridge, for example en0")
+    var bridgeInterface: String?
     @Option(name: .long, help: "Guest NIC MAC address: aa:bb:cc:dd:ee:ff | random | auto (a new one at next boot)")
     var mac: String?
     @Option(name: .long, help: "Fixed guest IPv4 address, address[/prefix] (default /24), or dhcp")
@@ -425,6 +427,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     private func networkEdit(vmName: String) throws -> VPhoneNetworkEdit {
         var edit = try VPhoneNetworkEdit(
             mode: network.map(Self.parseMode),
+            bridgeInterface: bridgeInterface.map { .some($0) },
             removeForwards: removeForward,
             clearForwards: clearForwards,
         )
@@ -562,13 +565,12 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         switch s.lowercased() {
         case "nat": return .nat
         case "tunnel": return .tunnel
+        case "bridged": return .bridged
         case "none", "off": return .off
         case "hostonly", "host-only":
-            throw ValidationError("Host-only networking is not supported. Use nat, tunnel, or none.")
-        case "bridged":
-            throw ValidationError("Bridged networking was removed in vphone 3.0. Use nat, which reaches the network through the Mac and any VPN, with --forward for ports.")
+            throw ValidationError("Host-only networking is not supported. Use nat, bridged, tunnel, or none.")
         default:
-            throw ValidationError("Unknown network mode '\(s)'. Use nat, tunnel, or none.")
+            throw ValidationError("Unknown network mode '\(s)'. Use nat, bridged, tunnel, or none.")
         }
     }
 }

@@ -95,7 +95,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var krw = false
     @Option(name: .long, help: "CPU cores (default 8)") var cpu: UInt?
     @Option(name: .long, help: "Memory (MB, default 8192)") var memory: UInt64?
-    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | tunnel | none")
+    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | bridged | tunnel | none")
     var network: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?

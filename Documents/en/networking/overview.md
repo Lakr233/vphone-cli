@@ -8,9 +8,12 @@ Each VM has one network mode. This page shows how to pick it, change it while th
 | --- | --- | --- |
 | `nat` | Through ordinary connections that `vphone-hv` opens on the Mac | The default. |
 | [`tunnel`](tunnel.md) | The same way, and the guest's connections can also go through a SOCKS5 proxy | A tool on the Mac has to observe or filter the guest's connections. |
+| `bridged` | Directly on a host interface, with its own address on that LAN | Another computer on the LAN has to reach the guest at its own address. |
 | `none` | No network: the card stays, its link is down | The guest must stay offline. |
 
 In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`, and the guest's connections follow the Mac's routing table like any other app's, so a VPN or a proxy app on the Mac carries them. See [How it works](tunnel.md#how-it-works).
+
+In `bridged`, Launchpad's helper starts `vphone-vmnet-relay` as root. The relay attaches the guest to a host interface (`en0` unless `--bridge-interface` names another). `vphone-hv` stays unprivileged.
 
 While the VM runs, choose **Features → Network → Network Mode** and pick a mode. The guest keeps its network device and moves to the new network without restarting. The choice is saved for the next launch. A mode set in Launchpad or with `vm config` applies at the next start.
 

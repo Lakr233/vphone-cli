@@ -41,6 +41,7 @@ public enum VPhoneNetworkingError: Error, Equatable {
     case hostLinkUnsupported(mode: String)
     case hostLinkPortTaken(Int)
     case hostLinkNoAddress(subnet: String)
+    case bridgeInterfaceRequired
 }
 
 extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
@@ -96,6 +97,8 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
             "Host port \(port) cannot be both the host link's and a TCP forward's on 127.0.0.1."
         case let .hostLinkNoAddress(subnet):
             "\(subnet) has no address for this Mac beside the gateway and the guest. Use a prefix length of 29 or less."
+        case .bridgeInterfaceRequired:
+            "Bridged mode needs a host interface. Pass --bridge-interface, for example en0."
         }
     }
 
@@ -152,6 +155,8 @@ public struct VPhoneNetworkPlan: Equatable, Sendable {
         /// describes, without interception.
         case sharedNAT
         case tunnel(VPhoneUserspaceNetworkConfiguration)
+        /// Guest frames go to a root vmnet relay on this host interface.
+        case bridged(interface: String)
     }
 
     public let attachment: Attachment
@@ -238,6 +243,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     public var interceptDNS: String??
     /// `.some(nil)` turns the host link off; `.some(port)` turns it on.
     public var hostLinkPort: Int??
+    /// `.some(nil)` clears the stored interface; `.some(name)` sets it.
+    public var bridgeInterface: String??
     public var addForwards: [PortForward]
     /// Forwards to drop, named as `vm info` lists them or by host port.
     public var removeForwards: [String]
@@ -257,6 +264,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         interceptUDP: Bool? = nil,
         interceptDNS: String?? = nil,
         hostLinkPort: Int?? = nil,
+        bridgeInterface: String?? = nil,
         addForwards: [PortForward] = [],
         removeForwards: [String] = [],
         clearForwards: Bool = false,
@@ -274,6 +282,7 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         self.interceptUDP = interceptUDP
         self.interceptDNS = interceptDNS
         self.hostLinkPort = hostLinkPort
+        self.bridgeInterface = bridgeInterface
         self.addForwards = addForwards
         self.removeForwards = removeForwards
         self.clearForwards = clearForwards
@@ -516,6 +525,10 @@ public enum VPhoneNetworking {
             interceptUDP: interceptEdit.interceptUDP ? true : nil,
             interceptDNS: interceptEdit.interceptDNS,
             hostLinkPort: edit.hostLinkPort ?? current.hostLinkPort,
+            bridgeInterface: {
+                let value = edit.bridgeInterface ?? current.bridgeInterface
+                return newMode == .bridged ? value : nil
+            }(),
         )
         try validate(merged)
         return merged
@@ -710,7 +723,17 @@ public enum VPhoneNetworking {
         if let port = net.hostLinkPort {
             parts.append("host-link 127.0.0.1:\(port)")
         }
+        if net.mode == .bridged, let interface = net.bridgeInterface {
+            parts.append("bridge \(interface)")
+        }
         return parts.joined(separator: ", ")
+    }
+
+    public static func resolveBridgeInterface(requested: String?, current: String?) throws -> String {
+        if let requested, !requested.isEmpty { return requested }
+        if let current, !current.isEmpty { return current }
+        if let fallback = VPhoneVmnetRelay.defaultInterface() { return fallback }
+        throw VPhoneNetworkingError.bridgeInterfaceRequired
     }
 
     static func resolve(_ ipv4: IPv4Config, mode: NetworkMode) throws -> ResolvedIPv4 {
@@ -770,7 +793,7 @@ public enum VPhoneNetworking {
         // Mode none has no network to forward into, but keeps the configured
         // forwards (still validated below) so turning the network back on serves
         // them again.
-        guard mode == .nat || mode == .tunnel || mode == .off else {
+        guard mode == .nat || mode == .tunnel || mode == .bridged || mode == .off else {
             throw VPhoneNetworkingError.portForwardUnsupported(mode: mode.rawValue)
         }
         var seen: [PortForward] = []
@@ -857,6 +880,19 @@ public enum VPhoneNetworking {
                 resolvesMacName: resolvesMacName, reachesPeers: reachesPeers,
                 macAddressForGuest: configuration.hostAddress, forwardingAddress: resolved?.address,
                 hostLink: try hostLink(port: cfg.hostLinkPort, on: configuration),
+            )
+
+        case .bridged:
+            let interface = try resolveBridgeInterface(requested: cfg.bridgeInterface, current: nil)
+            let guestIPv4: VPhoneGuestIPv4Setting = resolved.map {
+                .manual(address: $0.address, subnet: $0.subnet, router: $0.router, dns: $0.dns)
+            } ?? .dhcp
+            return VPhoneNetworkPlan(
+                attachment: .bridged(interface: interface), macAddress: mac, guestIPv4: guestIPv4,
+                portForwards: forwards, localHostName: localHostName,
+                resolvesMacName: resolvesMacName, reachesPeers: false,
+                macAddressForGuest: nil, forwardingAddress: resolved?.address,
+                hostLink: nil,
             )
 
         case .tunnel:
@@ -970,6 +1006,8 @@ public enum VPhoneNetworking {
             )
         case let .tunnel(configuration):
             return configuration
+        case .bridged:
+            return nil
         }
     }
 }

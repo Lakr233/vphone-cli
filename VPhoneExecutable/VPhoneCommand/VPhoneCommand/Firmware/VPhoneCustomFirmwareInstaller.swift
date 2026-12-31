@@ -3934,7 +3934,7 @@ struct VPhoneCustomFirmwareInstaller {
             if on("system-debugserver-cfw-install") {
                 if try patchDebugserver(system: system, work: work, backupSafe: backupSafe("system-debugserver-cfw-install")) {
                     live.insert("system-debugserver-cfw-install")
-                } else {
+                } else if try system.isRegularFile(CustomFirmwareDebugserver.guestPath) {
                     missReasons["system-debugserver-cfw-install"] = "debugserver has no readable entitlements"
                 }
             } else if try revertMachO(system: system, work: work, path: "usr/libexec/debugserver") {
@@ -3985,7 +3985,7 @@ struct VPhoneCustomFirmwareInstaller {
                 if on("system-campo-cfw-entitlements") {
                     if try patchCampo(system: system, work: work, backupSafe: backupSafe("system-campo-cfw-entitlements")) {
                         live.insert("system-campo-cfw-entitlements")
-                    } else {
+                    } else if try system.isRegularFile("Applications/Campo.app/Campo") {
                         missReasons["system-campo-cfw-entitlements"] = "Campo has no readable entitlements"
                     }
                 } else if try revertMachO(system: system, work: work, path: "Applications/Campo.app/Campo") {
@@ -6523,16 +6523,15 @@ struct VPhoneCustomFirmwareInstaller {
         return try system.isRegularFile(path) ? path : nil
     }
 
-    /// Copy an optional guest binary into the work folder, or nil (with a
-    /// note) when it is absent or not a regular file.
+    /// Copy a guest binary into the work folder, or nil when it is absent or
+    /// not a regular file. The caller decides whether that absence is a skip
+    /// or a fault.
     private func stageOptional(
         _ path: String,
         from system: VPhoneConfinedDirectory,
         work: WorkDirectory,
-        label: String,
     ) throws -> URL? {
         guard try system.isRegularFile(path) else {
-            print("[!] \(label) absent; entitlement patch skipped")
             return nil
         }
         let name = (path as NSString).lastPathComponent
@@ -6555,7 +6554,10 @@ struct VPhoneCustomFirmwareInstaller {
     @discardableResult
     private func patchDebugserver(system: VPhoneConfinedDirectory, work: WorkDirectory, backupSafe: Bool) throws -> Bool {
         let target = CustomFirmwareDebugserver.guestPath
-        guard let staged = try stageOptional(target, from: system, work: work, label: "debugserver") else { return false }
+        guard let staged = try stageOptional(target, from: system, work: work) else {
+            print("  [·] system-debugserver-cfw-install: debugserver not on this VM, left out")
+            return false
+        }
         guard
             let source = try VPhoneSigner.entitlements(ofFileAt: staged)
             .first(where: { !$0.isEmpty })
@@ -6595,7 +6597,7 @@ struct VPhoneCustomFirmwareInstaller {
         guard !installLibrary || hasBackup || backupSafe else {
             throw ValidationError("\(name) was patched before backups were kept; restore the VM to install its library.")
         }
-        guard let staged = try stageOptional(hasBackup ? backup : target, from: system, work: work, label: name),
+        guard let staged = try stageOptional(hasBackup ? backup : target, from: system, work: work),
               let source = try VPhoneSigner.entitlements(ofFileAt: staged).first(where: { !$0.isEmpty }) else {
             throw ValidationError("Service access requires \(name) and its original entitlements.")
         }
@@ -6622,7 +6624,10 @@ struct VPhoneCustomFirmwareInstaller {
     /// False when Campo or its entitlements are absent.
     private func patchCampo(system: VPhoneConfinedDirectory, work: WorkDirectory, backupSafe: Bool) throws -> Bool {
         let target = "Applications/Campo.app/Campo"
-        guard let staged = try stageOptional(target, from: system, work: work, label: "Campo") else { return false }
+        guard let staged = try stageOptional(target, from: system, work: work) else {
+            print("  [·] system-campo-cfw-entitlements: Campo not on this VM, left out")
+            return false
+        }
         guard
             let source = try VPhoneSigner.entitlements(ofFileAt: staged)
             .first(where: { !$0.isEmpty })

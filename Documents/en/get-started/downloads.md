@@ -57,6 +57,7 @@ On the command line, for each stopped machine: `vphone-launchpad-cli vm set-bund
 
 | Series | Adds |
 | --- | --- |
+| 3.7 | Restores `bridged` networking: the guest joins a host LAN through a root `vphone-vmnet-relay` started by Launchpad's helper. `vphone-hv` stays unprivileged. |
 | 3.5 | Lets running machines on the same subnet reach each other directly (Bonjour and IPv6 link-local included, so a virtual Apple Watch can pair with a virtual iPhone), with automatic non-conflicting DHCP leases and `--nat-peers off` / **Reach other machines** to isolate a machine. |
 | 3.4 | Upgrades machine [templates](../storage/templates.md) in place when `VPhone.bundle` is updated, without a download or a restore. Loads a saved guest state with several CPU cores at once. |
 | 3.3 | Runs on every Apple Silicon Mac, M1 included. [Connects a running machine to your Mac over USB](../launchpad/usb-connection.md) for Xcode and Finder, runs machines whose [disk is on another computer](../storage/remote-disks.md), takes the Mac's keyboard again, and shows iOS 27.3 in the window. |

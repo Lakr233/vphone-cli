@@ -57,6 +57,7 @@ Launchpad を新しいシリーズのものに置き換えても、マシンと�
 
 | シリーズ | 追加 |
 | --- | --- |
+| 3.7 | `bridged` ネットワークを戻します。ゲストは Launchpad の helper が起動する root の `vphone-vmnet-relay` を通じてホストの LAN に入ります。`vphone-hv` は権限を上げません。 |
 | 3.5 | 同じサブネット上の実行中マシン同士が直接通信できるようになります（Bonjour と IPv6 リンクローカルを含み、仮想 Apple Watch と仮想 iPhone のペアリングに対応）。重複しない DHCP リースの自動割り当てと、`--nat-peers off` / **ほかのマシンにアクセス**による隔離スイッチを追加します。 |
 | 3.4 | `VPhone.bundle` を更新すると、マシンの[テンプレート](../storage/templates.md)をその場でアップグレードします。ダウンロードも復元も不要です。保存したゲストの状態を、複数の CPU コアで同時に読み込みます。 |
 | 3.3 | M1 を含むすべての Apple Silicon Mac で動作します。[実行中のマシンを USB で Mac に接続](../launchpad/usb-connection.md)して Xcode と Finder で使えます。[ディスクが別のコンピュータにある](../storage/remote-disks.md)マシンを動かせます。Mac のキーボードが再び使え、iOS 27.3 の画面がウィンドウに表示されます。 |

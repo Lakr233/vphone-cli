@@ -595,6 +595,17 @@ final class VPhoneLaunchpadMachineLibrary {
             )
             return
         }
+        if machines.first(where: { $0.path == machine })?.network.mode == "bridged" {
+            do {
+                try await startBridgedRelay(machine, interface: nil)
+            } catch {
+                actionError = VPhoneLaunchpadError(
+                    String(localized: "Unable to Start \(machine.name)"),
+                    detail: VPhoneLaunchpadError.message(for: error),
+                )
+                return
+            }
+        }
         var arguments = ["vm", "launch", machine.name] + machine.libraryArguments
         if headless {
             arguments.append("--headless")
@@ -633,6 +644,37 @@ final class VPhoneLaunchpadMachineLibrary {
         } catch {
             actionError = VPhoneLaunchpadError(String(localized: "Unable to Start \(machine.name)"), detail: error.localizedDescription)
         }
+    }
+
+    /// Starts the root vmnet relay for `machine` through the helper.
+    func startBridgedRelay(_ machine: Path, interface: String?) async throws {
+        guard let version = bundleVersion(for: machine) else {
+            throw VPhoneLaunchpadError(String(localized: "No Core Bundle version is installed. Install one in Core Bundle."))
+        }
+        let resolved = try resolveBridgeInterface(machine, requested: interface)
+        try await helper.startBridgedRelay(
+            bundleVersion: version,
+            machineName: machine.name,
+            libraryRoot: machine.libraryRoot,
+            interface: resolved,
+        )
+    }
+
+    private func resolveBridgeInterface(_ machine: Path, requested: String?) throws -> String {
+        if let requested, !requested.isEmpty { return requested }
+        let config = machine.url.appendingPathComponent("config.plist")
+        if let data = try? Data(contentsOf: config),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let network = plist["networkConfig"] as? [String: Any],
+           let interface = network["bridgeInterface"] as? String,
+           !interface.isEmpty
+        {
+            return interface
+        }
+        if let fallback = VPhoneVmnetRelay.defaultInterface() {
+            return fallback
+        }
+        throw VPhoneLaunchpadError("Bridged mode needs a host interface.")
     }
 
     /// False, with `actionError` set, while a process that does not run the
