@@ -288,7 +288,8 @@ public enum VPhoneLocalZipExtractor {
                 return nil
             }
             let zip64Offset = u64(tail, locator + 8)
-            guard zip64Offset + 56 <= fileSize,
+            guard fileSize >= 56,
+                  zip64Offset <= fileSize - 56,
                   let record = readExact(fd: fd, offset: zip64Offset, count: 56),
                   record[0] == 0x50, record[1] == 0x4B, record[2] == 0x06, record[3] == 0x06
             else {
@@ -500,7 +501,8 @@ public enum VPhoneLocalZipExtractor {
         isCancelled: () -> Bool,
     ) throws {
         let entry = planned.entry
-        guard entry.localHeaderOffset + 30 <= fileSize,
+        guard fileSize >= 30,
+              entry.localHeaderOffset <= fileSize - 30,
               let lh = readExact(fd: srcFD, offset: entry.localHeaderOffset, count: 30),
               lh[0] == 0x50, lh[1] == 0x4B, lh[2] == 0x03, lh[3] == 0x04
         else {
@@ -512,8 +514,17 @@ public enum VPhoneLocalZipExtractor {
 
         let nameLen = UInt64(u16(lh, 26))
         let extraLen = UInt64(u16(lh, 28))
-        let dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen
-        guard dataOffset <= fileSize, entry.compressedSize <= fileSize - dataOffset else {
+        let headerLength = 30 + nameLen + extraLen
+        guard headerLength <= fileSize,
+              entry.localHeaderOffset <= fileSize - headerLength
+        else {
+            throw VPhoneArchiveError.readFailed(
+                path: archivePath,
+                reason: "truncated member \(entry.name)",
+            )
+        }
+        let dataOffset = entry.localHeaderOffset + headerLength
+        guard entry.compressedSize <= fileSize - dataOffset else {
             throw VPhoneArchiveError.readFailed(
                 path: archivePath,
                 reason: "truncated member \(entry.name)",

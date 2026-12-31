@@ -741,10 +741,11 @@ public struct VPhoneVirtualMachineCreator {
         recordRestoreVersions(bundleURL: bundleURL)
 
         // wait_for_post_restore_reboot: under vphone-hv --dfu, restored's final
-        // PSCI_SYSTEM_RESET flushes Disk.img and exits cleanly within ~1-2s.
-        // Fall back to stopping DFU after 5s if the guest did not exit on its own.
-        print("[*] Restore complete; waiting up to 5s for DFU clean exit before stopping...")
-        let dfuOutcome = dfu.waitForOutput(matching: "(?i)panic|kernel panic", timeout: 5)
+        // PSCI_SYSTEM_RESET flushes Disk.img and exits cleanly (waitForOutput
+        // returns immediately on process exit). Keep the 30s upper bound so
+        // slower Macs or busy disks never have teardown cut short.
+        print("[*] Restore complete; waiting up to 30s for DFU clean exit before stopping...")
+        let dfuOutcome = dfu.waitForOutput(matching: "(?i)panic|kernel panic", timeout: 30)
         trace("DFU managed-process outcome: \(dfuOutcome)", v)
         switch dfuOutcome {
         case .matched:
@@ -752,7 +753,7 @@ public struct VPhoneVirtualMachineCreator {
         case .exited:
             print("[*] DFU process exited during post-restore reboot window.")
         case .timedOut:
-            print("[*] DFU process still running after 5s; stopping DFU now.")
+            print("[*] DFU process still running after 30s; stopping DFU now.")
         }
         dfu.terminate()
         dfu.drainOutput(timeout: 2.0)

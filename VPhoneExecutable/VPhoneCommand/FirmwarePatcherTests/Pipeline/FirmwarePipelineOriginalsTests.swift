@@ -55,7 +55,7 @@ private final class OnceOnlyBytePatcher: Patcher {
 
 /// Bytes in, bytes out. The shipped loader repackages IM4P containers, which these
 /// synthetic files are not.
-private struct RawFirmwareLoader: FirmwarePipeline.FirmwareLoader {
+private struct RawFirmwareLoader: FirmwarePipeline.FirmwareLoader, Sendable {
     func load(from url: URL) throws -> Data {
         try Data(contentsOf: url)
     }
@@ -292,5 +292,90 @@ struct FirmwarePipelineOriginalsTests {
         #expect(!FileManager.default.fileExists(atPath: vm.stashURL.path))
         #expect(!FileManager.default.fileExists(atPath: secondStash.path))
         #expect(try Data(contentsOf: secondURL) == Data([0x00, 0x33, 0x44]))
+    }
+
+    @Test func `serialGroup runs dependent components in order while other groups run concurrently`() throws {
+        final class SharedSealContext: @unchecked Sendable {
+            var digest: UInt8?
+        }
+        final class ProducerPatcher: Patcher {
+            let component = "RestoreRamDisk"
+            let verbose = false
+            let context: SharedSealContext
+            init(context: SharedSealContext) { self.context = context }
+            func findAll() throws -> [PatchRecord] {
+                // Simulate slower ramdisk mount/edit so an ungrouped consumer would race ahead.
+                Thread.sleep(forTimeInterval: 0.05)
+                context.digest = 0x55
+                return [
+                    PatchRecord(
+                        patchID: "test-seal-producer",
+                        component: component,
+                        fileOffset: 0,
+                        originalBytes: Data([0x00]),
+                        patchedBytes: Data([0x55]),
+                        description: "produce shared digest",
+                    ),
+                ]
+            }
+            func apply() throws -> Int { 1 }
+        }
+        final class ConsumerPatcher: Patcher {
+            let component = "RestoreTrustCache"
+            let verbose = false
+            let context: SharedSealContext
+            init(context: SharedSealContext) { self.context = context }
+            func findAll() throws -> [PatchRecord] {
+                guard let digest = context.digest else {
+                    throw PatcherError.patchSiteNotFound("consumer ran before producer set digest")
+                }
+                return [
+                    PatchRecord(
+                        patchID: "test-seal-consumer",
+                        component: component,
+                        fileOffset: 0,
+                        originalBytes: Data([0x00]),
+                        patchedBytes: Data([digest]),
+                        description: "consume shared digest",
+                    ),
+                ]
+            }
+            func apply() throws -> Int { 1 }
+        }
+
+        let vm = try FakeVM()
+        defer { vm.remove() }
+        let ramdiskURL = vm.restoreDir.appendingPathComponent("Firmware/dfu/ramdisk.dmg")
+        let trustCacheURL = vm.restoreDir.appendingPathComponent("Firmware/dfu/trustcache.im4p")
+        try Data([0x00, 0x01]).write(to: ramdiskURL)
+        try Data([0x00, 0x02]).write(to: trustCacheURL)
+
+        let context = SharedSealContext()
+        let producer = FirmwarePipeline.ComponentDescriptor(
+            name: "RestoreRamDisk",
+            inRestoreDir: true,
+            searchPatterns: ["Firmware/dfu/ramdisk.dmg"],
+            patcherFactories: [{ _, _ in ProducerPatcher(context: context) }],
+            restorable: true,
+            serialGroup: "restore-ramdisk-seal",
+        )
+        let consumer = FirmwarePipeline.ComponentDescriptor(
+            name: "RestoreTrustCache",
+            inRestoreDir: true,
+            searchPatterns: ["Firmware/dfu/trustcache.im4p"],
+            patcherFactories: [{ _, _ in ConsumerPatcher(context: context) }],
+            restorable: true,
+            serialGroup: "restore-ramdisk-seal",
+        )
+
+        // Include vm.descriptor() as a second independent group so concurrentPerform executes.
+        let records = try vm.pipeline().patchComponents(
+            [vm.descriptor(), producer, consumer],
+            restoreDir: vm.restoreDir,
+            plan: nil,
+        )
+        #expect(records.map(\.patchID) == ["test-once", "test-seal-producer", "test-seal-consumer"])
+        #expect(try Data(contentsOf: ramdiskURL) == Data([0x55, 0x01]))
+        #expect(try Data(contentsOf: trustCacheURL) == Data([0x55, 0x02]))
     }
 }

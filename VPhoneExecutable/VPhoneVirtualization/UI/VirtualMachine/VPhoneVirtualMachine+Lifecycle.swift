@@ -400,7 +400,7 @@ extension VPhoneVirtualMachine {
                 : status
             fflush(stdout)
             fflush(stderr)
-            _Exit(exitCode)
+            exit(exitCode)
         }
     }
 

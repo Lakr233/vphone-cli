@@ -1429,6 +1429,7 @@ struct VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand: ParsableCommand {
 
         for item in items {
             var itemError: String?
+            var flushFailed = false
             DyldSharedCacheBatchRuntime.beginCapture()
             autoreleasepool {
                 do {
@@ -1439,7 +1440,16 @@ struct VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand: ParsableCommand {
                         item.args + ["--undo-log", undoLog, "--undo-id", item.id],
                     )
                     try command.run()
+                    do {
+                        try accumulator.flush()
+                    } catch {
+                        flushFailed = true
+                        throw error
+                    }
                 } catch {
+                    if !flushFailed {
+                        try? accumulator.flush()
+                    }
                     itemError = "\(error)"
                 }
             }
@@ -1449,12 +1459,11 @@ struct VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand: ParsableCommand {
                 output: capturedOutput,
                 error: itemError,
             ))
-            if itemError != nil, item.stopOnError {
+            if flushFailed || (itemError != nil && item.stopOnError) {
                 break
             }
         }
 
-        try accumulator.flush()
         let encoded = try JSONEncoder().encode(outcomes)
         try encoded.write(to: URL(fileURLWithPath: resultsPath), options: .atomic)
     }

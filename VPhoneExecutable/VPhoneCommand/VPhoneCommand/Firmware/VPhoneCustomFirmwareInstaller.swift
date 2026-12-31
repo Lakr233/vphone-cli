@@ -4606,10 +4606,8 @@ struct VPhoneCustomFirmwareInstaller {
                 ])
                 let resultsData = try Data(contentsOf: resultsURL)
                 let decoded = try JSONDecoder().decode([DyldSharedCacheBatchOutcome].self, from: resultsData)
-                let stoppedEarlyOnBootstrap = decoded.last.map { last in
-                    last.error != nil && last.id == FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap
-                } ?? false
-                guard decoded.count == items.count || stoppedEarlyOnBootstrap else {
+                let stoppedEarlyOnError = decoded.last?.error != nil
+                guard decoded.count == items.count || stoppedEarlyOnError else {
                     throw ValidationError("Batched dyld patch runner returned \(decoded.count) outcomes for \(items.count) items")
                 }
                 outcomes = decoded
@@ -4627,6 +4625,9 @@ struct VPhoneCustomFirmwareInstaller {
                 } else {
                     recordOutcome(id: outcome.id, output: outcome.output)
                 }
+            }
+            if outcomes.count < items.count {
+                try runIndividually(Array(items.dropFirst(outcomes.count)))
             }
         }
 

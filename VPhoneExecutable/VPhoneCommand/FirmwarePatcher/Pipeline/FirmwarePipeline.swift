@@ -44,7 +44,7 @@ public final class FirmwarePipeline {
     /// Abstraction over IM4P vs raw firmware loading.
     ///
     /// Provide a conforming type to override the default IM4P/raw handling.
-    public protocol FirmwareLoader {
+    public protocol FirmwareLoader: Sendable {
         /// Load firmware from `url`, returning the mutable payload data.
         func load(from url: URL) throws -> Data
         /// Save patched `data` back to `url`, repackaging as needed.
@@ -52,7 +52,7 @@ public final class FirmwarePipeline {
     }
 
     /// Default loader: transparently handles IM4P containers and raw payloads.
-    public struct ContainerFirmwareLoader: FirmwareLoader {
+    public struct ContainerFirmwareLoader: FirmwareLoader, Sendable {
         public init() {}
         public func load(from url: URL) throws -> Data {
             try IM4PHandler.load(contentsOf: url).payload
@@ -100,6 +100,12 @@ public final class FirmwarePipeline {
         /// properties rather than the shipped kernel's.
         var replacement: (() throws -> (container: Data, records: [PatchRecord]))? = nil
 
+        /// Optional ordering group for components that share mutable state (for
+        /// example `RestoreRamDisk` and `RestoreTrustCache`). Components with
+        /// the same non-nil group run sequentially in pipeline order inside one
+        /// worker while independent groups execute concurrently.
+        var serialGroup: String? = nil
+
         /// The same descriptor with more patchers appended after the existing ones.
         func appending(_ factories: [(Data, Bool) throws -> any Patcher]) -> ComponentDescriptor {
             guard !factories.isEmpty else { return self }
@@ -110,6 +116,7 @@ public final class FirmwarePipeline {
                 patcherFactories: patcherFactories + factories,
                 restorable: restorable,
                 replacement: replacement,
+                serialGroup: serialGroup,
             )
         }
     }
@@ -554,8 +561,14 @@ public final class FirmwarePipeline {
         plan: VPhonePatchPlan?,
         judging: Set<VPhoneFirmwareComponent>? = nil,
     ) throws -> [PatchRecord] {
-        if loadedPatchSets.isEmpty, loader is ContainerFirmwareLoader {
-            return try patchComponentsParallel(components, restoreDir: restoreDir, plan: plan, judging: judging)
+        if loadedPatchSets.isEmpty {
+            return try patchComponentsParallel(
+                components,
+                restoreDir: restoreDir,
+                plan: plan,
+                judging: judging,
+                loader: loader,
+            )
         }
         return try patchComponentsSerial(components, restoreDir: restoreDir, plan: plan, judging: judging)
     }
@@ -565,6 +578,7 @@ public final class FirmwarePipeline {
         restoreDir: URL,
         plan: VPhonePatchPlan?,
         judging: Set<VPhoneFirmwareComponent>?,
+        loader: any FirmwareLoader,
     ) throws -> [PatchRecord] {
         struct PreparedItem {
             let component: ComponentDescriptor
@@ -578,7 +592,8 @@ public final class FirmwarePipeline {
         }
 
         var items: [StageItem] = []
-        var parallelWork: [(stageIndex: Int, item: PreparedItem)] = []
+        var workGroups: [[(stageIndex: Int, item: PreparedItem)]] = []
+        var groupIndexByName: [String: Int] = [:]
         var newlyStashedURLs: [URL] = []
         var committedStashes = Set<URL>()
         var completedParallelLoop = false
@@ -604,17 +619,29 @@ public final class FirmwarePipeline {
                     sourceURL: sourceURL,
                     stashedNow: stashedNow,
                 )
-                parallelWork.append((items.count, prepared))
+                let work = (items.count, prepared)
+                if let groupName = component.serialGroup {
+                    if let existingIdx = groupIndexByName[groupName] {
+                        workGroups[existingIdx].append(work)
+                    } else {
+                        groupIndexByName[groupName] = workGroups.count
+                        workGroups.append([work])
+                    }
+                } else {
+                    workGroups.append([work])
+                }
                 items.append(.parallel(prepared))
             } else {
                 items.append(.serial(component))
             }
         }
 
-        guard parallelWork.count > 1 else {
-            // Single or zero parallelizable component: fall back to serial path.
-            for (_, item) in parallelWork where item.stashedNow {
-                discardStash(for: item.fileURL)
+        guard workGroups.count > 1 else {
+            // Single or zero independent parallel work group: fall back to serial path.
+            for group in workGroups {
+                for (_, item) in group where item.stashedNow {
+                    discardStash(for: item.fileURL)
+                }
             }
             completedParallelLoop = true
             return try patchComponentsSerial(components, restoreDir: restoreDir, plan: plan, judging: judging)
@@ -630,43 +657,42 @@ public final class FirmwarePipeline {
         }
 
         final class ResultsBox: @unchecked Sendable {
-            var results: [WorkerOutcome]
+            var results: [WorkerOutcome?]
             init(count: Int) {
-                results = Array(repeating: WorkerOutcome(), count: count)
+                results = Array(repeating: nil, count: count)
             }
         }
 
-        let box = ResultsBox(count: parallelWork.count)
+        let box = ResultsBox(count: items.count)
         let verbose = self.verbose
         let expectsPatches = plan == nil
-        let loader = ContainerFirmwareLoader()
 
-        DispatchQueue.concurrentPerform(iterations: parallelWork.count) { idx in
-            let prepared = parallelWork[idx].item
-            var out = WorkerOutcome()
-            do {
-                let rawData = try loader.load(from: prepared.sourceURL)
-                out.rawCount = rawData.count
-                let (patched, records, localOutcomes, logs) = try Self.patchDataIsolated(
-                    rawData,
-                    componentName: prepared.component.name,
-                    patcherFactories: prepared.component.patcherFactories,
-                    expectsPatches: expectsPatches,
-                    verbose: verbose,
-                )
-                out.patchedData = patched
-                out.records = records
-                out.outcomes = localOutcomes
-                out.logs = logs
-            } catch {
-                out.error = error
+        DispatchQueue.concurrentPerform(iterations: workGroups.count) { groupIdx in
+            for (stageIndex, prepared) in workGroups[groupIdx] {
+                var out = WorkerOutcome()
+                do {
+                    let rawData = try loader.load(from: prepared.sourceURL)
+                    out.rawCount = rawData.count
+                    let (patched, records, localOutcomes, logs) = try Self.patchDataIsolated(
+                        rawData,
+                        componentName: prepared.component.name,
+                        patcherFactories: prepared.component.patcherFactories,
+                        expectsPatches: expectsPatches,
+                        verbose: verbose,
+                    )
+                    out.patchedData = patched
+                    out.records = records
+                    out.outcomes = localOutcomes
+                    out.logs = logs
+                } catch {
+                    out.error = error
+                }
+                box.results[stageIndex] = out
+                if out.error != nil {
+                    // Stop running later dependent members of the same serialGroup.
+                    break
+                }
             }
-            box.results[idx] = out
-        }
-
-        var parallelLookup: [Int: WorkerOutcome] = [:]
-        for (idx, work) in parallelWork.enumerated() {
-            parallelLookup[work.stageIndex] = box.results[idx]
         }
 
         var allRecords: [PatchRecord] = []
@@ -677,7 +703,7 @@ public final class FirmwarePipeline {
                 let fileURL = prepared.fileURL
                 let sourceURL = prepared.sourceURL
                 let stashedNow = prepared.stashedNow
-                let result = parallelLookup[stageIdx]!
+                guard let result = box.results[stageIdx] else { continue }
 
                 log("\n\(String(repeating: "=", count: 60))")
                 log("  \(component.name): \(fileURL.path)")
