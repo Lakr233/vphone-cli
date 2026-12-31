@@ -385,6 +385,15 @@ void vphone_hv_session_destroy(vphone_hv_session_t *s) {
     free(s);
 }
 
+void vphone_hv_session_destroy_for_exit(vphone_hv_session_t *s) {
+    if (!s) return;
+    vphone_hv_session_stop(s);
+    vphone_hv_teardown_engine_ex(false, true);
+    pthread_mutex_lock(&g_session_lock);
+    if (g_active_session == s) g_active_session = NULL;
+    pthread_mutex_unlock(&g_session_lock);
+}
+
 bool vphone_hv_session_is_running(vphone_hv_session_t *s) {
     return s && atomic_load_explicit(&s->running, memory_order_acquire) != 0;
 }

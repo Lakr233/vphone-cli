@@ -72,4 +72,40 @@ struct LocalZipExtractorTests {
         let usedFastPath = try VPhoneLocalZipExtractor.extract(notZip, into: dst)
         #expect(!usedFastPath)
     }
+
+    @Test("Refuses extracting through an intermediate symlink directory under destination")
+    func refusesIntermediateSymlinkDirectory() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vphone-local-zip-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let src = root.appendingPathComponent("src", isDirectory: true)
+        let sub = src.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data("escape-payload".utf8).write(to: sub.appendingPathComponent("payload.bin"))
+
+        let zipURL = root.appendingPathComponent("escape.zip")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        proc.currentDirectoryURL = src
+        proc.arguments = ["-q", "-r", zipURL.path, "sub/payload.bin"]
+        try proc.run()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        let dst = root.appendingPathComponent("dst", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: dst.appendingPathComponent("sub"),
+            withDestinationURL: outside,
+        )
+
+        #expect(throws: VPhoneArchiveError.self) {
+            _ = try VPhoneLocalZipExtractor.extract(zipURL, into: dst)
+        }
+        #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("payload.bin").path))
+    }
 }

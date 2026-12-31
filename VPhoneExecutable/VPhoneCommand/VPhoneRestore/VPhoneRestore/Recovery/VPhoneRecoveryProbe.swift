@@ -92,6 +92,10 @@ public enum VPhoneRecoveryProbe {
                 if let device = openOnce(ecid: ecid, isRecovery: isRecovery) {
                     return device
                 }
+                let remaining = Double(deadline.uptimeNanoseconds &- DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
+                if DispatchTime.now() < deadline, remaining > 0 {
+                    Thread.sleep(forTimeInterval: min(0.025, remaining))
+                }
             }
             // Python's `mode_label`, bug and all: `"recovery" if is_recovery else
             // "dfu/recovery"` says "dfu/recovery" for None AND for False. Keeping
@@ -129,7 +133,7 @@ public enum VPhoneRecoveryProbe {
             // The open SUCCEEDED, so libirecovery did not sleep — a device sat
             // in the wrong mode and will keep sitting there. Pace the loop
             // here instead, or this spins the USB stack flat out.
-            Thread.sleep(forTimeInterval: 1)
+            Thread.sleep(forTimeInterval: 0.05)
             return nil
         }
 

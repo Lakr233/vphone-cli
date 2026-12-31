@@ -624,7 +624,18 @@ static void write_bench_json_file(
     fclose(f);
 }
 
+static void *pci_destroy_worker(void *arg) {
+    vphone_pci_bus_t *pci = (vphone_pci_bus_t *)arg;
+    vphone_pci_destroy_ex(pci, true);
+    vphone_host_link_detach();
+    return NULL;
+}
+
 void vphone_hv_teardown_engine(bool print_stats) {
+    vphone_hv_teardown_engine_ex(print_stats, false);
+}
+
+void vphone_hv_teardown_engine_ex(bool print_stats, bool for_process_exit) {
     uint64_t t_end = mach_absolute_time();
     atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_clean_exit, 1, memory_order_release);
@@ -634,6 +645,8 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (vphone_hv_g_gdb) { vphone_gdb_destroy(vphone_hv_g_gdb); vphone_hv_g_gdb = NULL; }
     if (vphone_hv_g_smp) { vphone_smp_destroy(vphone_hv_g_smp); vphone_hv_g_smp = NULL; }
 
+    pthread_t pci_th;
+    bool pci_async = false;
     uint64_t pgs=0, full=0, va=0, ptes=0, tlbis=0;
     uint32_t roots = 0, copies = 0;
     if (vphone_hv_g_cpu_ctxs[0].shadow) {
@@ -673,6 +686,16 @@ void vphone_hv_teardown_engine(bool print_stats) {
         vphone_hv_g_usb = NULL;
     }
     vphone_hv_g_usb_dev = NULL;
+    if (for_process_exit && !print_stats && vphone_hv_g_pci) {
+        vphone_pci_bus_t *pci_to_destroy = vphone_hv_g_pci;
+        vphone_hv_g_pci = NULL;
+        if (pthread_create(&pci_th, NULL, pci_destroy_worker, pci_to_destroy) == 0) {
+            pci_async = true;
+        } else {
+            vphone_pci_destroy_ex(pci_to_destroy, true);
+            vphone_host_link_detach();
+        }
+    }
     if (vphone_hv_g_pci) {
         vphone_pci_get_stats(vphone_hv_g_pci,&pci_r,&pci_w,&pci_msi,&pci_fb);
         if (print_stats) {
@@ -694,7 +717,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     vphone_pg_bridge_t *pg_to_destroy = vphone_hv_g_pg;
     vphone_hv_g_pg = NULL;
     vphone_hv_pg_unlock();
-    if (pg_to_destroy) {
+    if (pg_to_destroy && !(for_process_exit && vphone_hv_g_dfu_mode)) {
         vphone_pg_destroy(pg_to_destroy);
     }
     if (vphone_hv_g_sep) {
@@ -704,7 +727,10 @@ void vphone_hv_teardown_engine(bool print_stats) {
         }
         vphone_sep_stop(vphone_hv_g_sep);
         vphone_hv_mmio_join_sep_boot();
-        vphone_sep_destroy(vphone_hv_g_sep); vphone_hv_g_sep = NULL;
+        if (!for_process_exit) {
+            vphone_sep_destroy(vphone_hv_g_sep);
+        }
+        vphone_hv_g_sep = NULL;
     } else {
         vphone_hv_mmio_join_sep_boot();
     }
@@ -717,7 +743,12 @@ void vphone_hv_teardown_engine(bool print_stats) {
     }
     if (vphone_hv_g_pl011) { vphone_pl011_destroy(vphone_hv_g_pl011); vphone_hv_g_pl011 = NULL; }
     if (vphone_hv_g_pl061) { vphone_pl061_destroy(vphone_hv_g_pl061); vphone_hv_g_pl061 = NULL; }
+    if (pci_async) pthread_join(pci_th, NULL);
     vphone_hv_mmio_destroy_blks();
+    if (for_process_exit) {
+        vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+        return;
+    }
     {
         vphone_shadow_t *shared_sh = NULL;
         for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {

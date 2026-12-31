@@ -59,7 +59,7 @@ static int fdr_handle_proxy_cmd(fdr_client_t fdr);
 int fdr_connect(idevice_t device, fdr_type_t type, fdr_client_t* fdr)
 {
 	int res = -1, i = 0;
-	int attempts = 10;
+	int attempts = 400;
 	idevice_connection_t connection = NULL;
 	idevice_error_t device_error = IDEVICE_E_SUCCESS;
 	uint16_t port = (type == FDR_CONN ? conn_port : CTRL_PORT);
@@ -79,7 +79,7 @@ int fdr_connect(idevice_t device, fdr_type_t type, fdr_client_t* fdr)
 			return -1;
 		}
 
-		sleep(2);
+		usleep(50000);
 		logger(LL_DEBUG, "Retrying connection...\n");
 	}
 

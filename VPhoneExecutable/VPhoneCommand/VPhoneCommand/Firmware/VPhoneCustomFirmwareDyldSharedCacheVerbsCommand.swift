@@ -20,6 +20,7 @@
 import ArgumentParser
 import FirmwarePatcher
 import Foundation
+import os
 
 /// The optional undo-log flags every cache patch verb carries.
 ///
@@ -53,6 +54,10 @@ struct DyldSharedCacheUndoOptions: ParsableArguments {
     /// words file alone instead of reading and rewriting hundreds of megabytes.
     func persist(_ captured: DyldSharedCacheUndoLog, dryRun: Bool) throws {
         guard let undoLog, captures, !dryRun, !captured.isEmpty else { return }
+        if let batch = DyldSharedCacheBatchRuntime.currentUndoAccumulator(for: undoLog) {
+            batch.record(captured: captured, patchID: undoID ?? "")
+            return
+        }
         let url = URL(fileURLWithPath: undoLog)
         let wordsPath = DyldSharedCacheUndoLog.wordsPath(forLog: undoLog)
         let withWords = captured.words.values.contains { !$0.isEmpty }
@@ -113,6 +118,7 @@ enum VPhoneCustomFirmwareDyldSharedCacheVerbs {
             VPhoneCustomFirmwarePatchLockdownModeCommand.self,
             VPhoneCustomFirmwarePatchMISTrustAuthCommand.self,
             VPhoneCustomFirmwarePatchCameraDyldSharedCacheCommand.self,
+            VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand.self,
         ]
     }
 
@@ -121,11 +127,17 @@ enum VPhoneCustomFirmwareDyldSharedCacheVerbs {
     /// The DSC library defaults some patchers to stderr and some to stdout; the
     /// Python put all of it on stdout, and an install log is read as one stream,
     /// so all eight verbs are pinned here.
-    static let stdout: @Sendable (String) -> Void = { print($0) }
+    static let stdout: @Sendable (String) -> Void = { line in
+        DyldSharedCacheBatchRuntime.recordOutputLine(line)
+        print(line)
+    }
 
     /// Tells the install that ran the verb why the patch is not in the guest.
     static func report(_ outcome: FirmwareGuestPatchOutcome) {
-        if let line = outcome.line { print(line) }
+        if let line = outcome.line {
+            DyldSharedCacheBatchRuntime.recordOutputLine(line)
+            print(line)
+        }
     }
 
     /// `int(value, 0)`, which is how `cfw.py` reads `--target-size 0x560`.
@@ -1245,5 +1257,205 @@ struct VPhoneCustomFirmwareDyldSharedCacheUndoWordsCommand: ParsableCommand {
             let removed = log.words.values.reduce(0) { $0 + $1.count } - words
             print("  [+] dyld undo log: removed \(removed) instruction(s) owned by other patches from the X1 undo")
         }
+    }
+}
+
+// MARK: - patch-dsc-batch
+
+/// Process-local runtime hooks used only while `patch-dsc-batch` executes
+/// multiple DSC verbs inside one child `vphone-cli` process.
+enum DyldSharedCacheBatchRuntime {
+    final class UndoAccumulator: @unchecked Sendable {
+        let undoLogPath: String
+        private let lock = NSLock()
+        private var loaded = false
+        private var loadedWithWords = false
+        private var dirty = false
+        private var dirtyWords = false
+        private var current: DyldSharedCacheUndoLog?
+
+        init(undoLogPath: String) {
+            self.undoLogPath = undoLogPath
+        }
+
+        func record(captured: DyldSharedCacheUndoLog, patchID: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            let withWords = captured.words.values.contains { !$0.isEmpty }
+            let url = URL(fileURLWithPath: undoLogPath)
+            if !loaded {
+                current = withWords
+                    ? (try? DyldSharedCacheUndoLog.load(log: url)) ?? nil
+                    : (try? Data(contentsOf: url)).flatMap { try? DyldSharedCacheUndoLog.decode($0) }
+                loaded = true
+                loadedWithWords = withWords
+            } else if withWords, !loadedWithWords {
+                if let diskWords = (try? DyldSharedCacheUndoLog.load(log: url))?.words, !diskWords.isEmpty {
+                    var upgraded = current ?? DyldSharedCacheUndoLog()
+                    for (k, v) in diskWords where upgraded.words[k] == nil {
+                        upgraded.words[k] = v
+                    }
+                    current = upgraded
+                }
+                loadedWithWords = true
+            }
+            if let merged = DyldSharedCacheUndoLog.updated(
+                existing: current, captured: captured, patchID: patchID,
+            ) {
+                current = merged
+                dirty = true
+                if withWords { dirtyWords = true }
+            }
+        }
+
+        func flush() throws {
+            lock.lock()
+            let shouldWrite = dirty
+            let shouldWriteWords = dirtyWords
+            let logToWrite = current
+            dirty = false
+            dirtyWords = false
+            lock.unlock()
+            guard shouldWrite, let merged = logToWrite else { return }
+            let url = URL(fileURLWithPath: undoLogPath)
+            let wordsPath = DyldSharedCacheUndoLog.wordsPath(forLog: undoLogPath)
+            if shouldWriteWords {
+                try merged.write(log: url)
+            } else {
+                try merged.encoded().write(to: url, options: .atomic)
+            }
+            let mainChunk = DyldSharedCacheChunkSet.mainCacheURL(in: url.deletingLastPathComponent())
+            var metadata = stat()
+            if lstat(mainChunk.path, &metadata) == 0 {
+                for path in [url.path, wordsPath] where FileManager.default.fileExists(atPath: path) {
+                    chmod(path, metadata.st_mode & 0o7777)
+                    chown(path, metadata.st_uid, metadata.st_gid)
+                }
+            }
+        }
+    }
+
+    private struct State: @unchecked Sendable {
+        var accumulator: UndoAccumulator?
+        var capturedLines: [String]?
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    static func installAccumulator(_ acc: UndoAccumulator?) {
+        state.withLock { $0.accumulator = acc }
+    }
+
+    static func currentUndoAccumulator(for path: String) -> UndoAccumulator? {
+        state.withLock { st in
+            guard let acc = st.accumulator, acc.undoLogPath == path else { return nil }
+            return acc
+        }
+    }
+
+    static func beginCapture() {
+        state.withLock { $0.capturedLines = [] }
+    }
+
+    static func recordOutputLine(_ line: String) {
+        state.withLock { st in
+            if st.capturedLines != nil {
+                st.capturedLines?.append(line)
+            }
+        }
+    }
+
+    static func endCapture() -> String {
+        let lines = state.withLock { st -> [String] in
+            let collected = st.capturedLines ?? []
+            st.capturedLines = nil
+            return collected
+        }
+        return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+    }
+}
+
+struct DyldSharedCacheBatchItem: Codable, Sendable {
+    let id: String
+    let verb: String
+    let args: [String]
+    let stopOnError: Bool
+}
+
+struct DyldSharedCacheBatchOutcome: Codable, Sendable {
+    let id: String
+    let output: String
+    let error: String?
+}
+
+struct VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "patch-dsc-batch",
+        abstract: "Internal batched runner for dyld shared cache patch verbs",
+        shouldDisplay: false,
+    )
+
+    @Option(name: .customLong("spec"), help: "Path to JSON array of batch items")
+    var specPath: String
+
+    @Option(name: .customLong("results"), help: "Path to write JSON array of batch outcomes")
+    var resultsPath: String
+
+    @Option(name: .customLong("undo-log"), help: "Shared dyld undo log path")
+    var undoLog: String
+
+    func run() throws {
+        let specData = try Data(contentsOf: URL(fileURLWithPath: specPath))
+        let items = try JSONDecoder().decode([DyldSharedCacheBatchItem].self, from: specData)
+        var byVerb: [String: ParsableCommand.Type] = [:]
+        for commandType in VPhoneCustomFirmwareDyldSharedCacheVerbs.all {
+            if commandType == VPhoneCustomFirmwarePatchDyldSharedCacheBatchCommand.self {
+                continue
+            }
+            if let name = commandType.configuration.commandName {
+                byVerb[name] = commandType
+            }
+        }
+
+        let accumulator = DyldSharedCacheBatchRuntime.UndoAccumulator(undoLogPath: undoLog)
+        DyldSharedCacheBatchRuntime.installAccumulator(accumulator)
+        defer {
+            DyldSharedCacheBatchRuntime.installAccumulator(nil)
+            try? accumulator.flush()
+        }
+
+        var outcomes: [DyldSharedCacheBatchOutcome] = []
+        outcomes.reserveCapacity(items.count)
+
+        for item in items {
+            var itemError: String?
+            DyldSharedCacheBatchRuntime.beginCapture()
+            autoreleasepool {
+                do {
+                    guard let commandType = byVerb[item.verb] else {
+                        throw ValidationError("Unknown dyld shared cache verb '\(item.verb)'")
+                    }
+                    var command = try commandType.parse(
+                        item.args + ["--undo-log", undoLog, "--undo-id", item.id],
+                    )
+                    try command.run()
+                } catch {
+                    itemError = "\(error)"
+                }
+            }
+            let capturedOutput = DyldSharedCacheBatchRuntime.endCapture()
+            outcomes.append(DyldSharedCacheBatchOutcome(
+                id: item.id,
+                output: capturedOutput,
+                error: itemError,
+            ))
+            if itemError != nil, item.stopOnError {
+                break
+            }
+        }
+
+        try accumulator.flush()
+        let encoded = try JSONEncoder().encode(outcomes)
+        try encoded.write(to: URL(fileURLWithPath: resultsPath), options: .atomic)
     }
 }

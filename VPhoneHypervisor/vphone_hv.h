@@ -64,6 +64,7 @@ typedef struct vphone_pci_bus vphone_pci_bus_t;
 vphone_pci_bus_t *vphone_pci_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                     vphone_msi_fn msi_cb, void *msi_ctx);
 void     vphone_pci_destroy(vphone_pci_bus_t *bus);
+void     vphone_pci_destroy_ex(vphone_pci_bus_t *bus, bool for_process_exit);
 int      vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read_only);
 int      vphone_pci_attach_blk_ex(
     vphone_pci_bus_t *bus,

@@ -112,6 +112,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
 int                  vphone_hv_session_start(vphone_hv_session_t *s);
 void                 vphone_hv_session_stop(vphone_hv_session_t *s);
 void                 vphone_hv_session_destroy(vphone_hv_session_t *s);
+void                 vphone_hv_session_destroy_for_exit(vphone_hv_session_t *s);
 bool                 vphone_hv_session_is_running(vphone_hv_session_t *s);
 
 /* Pause / Resume (synchronously parks all AP vCPUs + pauses SEP) */

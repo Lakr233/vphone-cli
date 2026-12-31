@@ -262,4 +262,35 @@ struct FirmwarePipelineOriginalsTests {
         let notRestorable = components.filter { !$0.restorable }.map(\.name).sorted()
         #expect(notRestorable == ["Filesystem", "Manifest"])
     }
+
+    @Test func `parallel failure discards newly created stashes for unwritten later components`() throws {
+        let vm = try FakeVM()
+        defer { vm.remove() }
+        let secondURL = vm.restoreDir.appendingPathComponent("Firmware/dfu/iBEC.im4p")
+        try Data([0x00, 0x33, 0x44]).write(to: secondURL)
+        // Corrupt the first file so it has no patch site and triggers a parallel failure.
+        try Data([0xAA, 0x11, 0x22]).write(to: vm.componentURL)
+
+        let secondDescriptor = FirmwarePipeline.ComponentDescriptor(
+            name: "iBEC",
+            inRestoreDir: true,
+            searchPatterns: ["Firmware/dfu/iBEC.im4p"],
+            patcherFactories: [{ data, _ in OnceOnlyBytePatcher(data: data) }],
+            restorable: true,
+        )
+        let secondStash = vm.root
+            .appendingPathComponent(FirmwarePipeline.originalsDirectoryName)
+            .appendingPathComponent("iPhone17,3_26.6.2_23G90_Restore/Firmware/dfu/iBEC.im4p")
+
+        #expect(throws: PatcherError.self) {
+            _ = try vm.pipeline().patchComponents(
+                [vm.descriptor(), secondDescriptor],
+                restoreDir: vm.restoreDir,
+                plan: nil,
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: vm.stashURL.path))
+        #expect(!FileManager.default.fileExists(atPath: secondStash.path))
+        #expect(try Data(contentsOf: secondURL) == Data([0x00, 0x33, 0x44]))
+    }
 }

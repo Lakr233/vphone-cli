@@ -85,7 +85,7 @@ static void usbmux_reset_and_close_client(vphone_usb_t *usb, usbmux_client_t *cl
     pthread_mutex_lock(&usb->lock);
     bool send_rst = cli->active && cli->fd == cfd &&
                     cli->mode == USBMUX_CLI_STREAM &&
-                    cli->established && !cli->close_after_flush;
+                    cli->established && !cli->close_after_flush && !cli->rst_after_ack;
     uint16_t sport = cli->local_port;
     uint16_t dport = cli->remote_port;
     uint8_t ep_out = usb->mux_ep_out;
@@ -104,6 +104,88 @@ static void usbmux_reset_and_close_client(vphone_usb_t *usb, usbmux_client_t *cl
         );
     }
     usbmux_client_close_if_match(usb, cli, cfd);
+}
+
+static void usbmux_eof_close_client(vphone_usb_t *usb, usbmux_client_t *cli, int cfd) {
+    int close_fd = -1;
+    uint8_t *free_buf = NULL;
+    bool deferred = false;
+    pthread_mutex_lock(&usb->lock);
+    if (!cli->active || cli->fd != cfd) {
+        pthread_mutex_unlock(&usb->lock);
+        return;
+    }
+    if (cli->mode == USBMUX_CLI_STREAM && cli->established &&
+        !cli->close_after_flush && !cli->rst_after_ack &&
+        cli->tx_seq != cli->peer_ack && usb->mux_ep_out != 0) {
+        close_fd = cli->fd;
+        cli->fd = -1;
+        free_buf = cli->out_buf;
+        cli->out_buf = NULL;
+        cli->out_len = cli->out_off = cli->out_cap = 0;
+        cli->rst_after_ack = true;
+        cli->rst_deadline_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC) + 200000000ULL;
+        deferred = true;
+    }
+    pthread_mutex_unlock(&usb->lock);
+    if (deferred) {
+        free(free_buf);
+        if (close_fd >= 0) close(close_fd);
+        return;
+    }
+    usbmux_reset_and_close_client(usb, cli, cfd);
+}
+
+static void usbmux_drain_pending_rsts(vphone_usb_t *usb) {
+    struct {
+        usbmux_client_t *cli;
+        uint16_t         sport;
+        uint16_t         dport;
+        bool             send_rst;
+    } rsts[USBMUX_MAX_CLIENTS];
+    int n_rsts = 0;
+    uint8_t ep_out = 0;
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+
+    pthread_mutex_lock(&usb->lock);
+    ep_out = usb->mux_ep_out;
+    for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
+        usbmux_client_t *c = &usb->usbmux_clients[i];
+        if (!c->active || !c->rst_after_ack) continue;
+        if (c->close_after_flush || c->tx_seq == c->peer_ack || now_ns >= c->rst_deadline_ns || ep_out == 0) {
+            rsts[n_rsts].cli = c;
+            rsts[n_rsts].sport = c->local_port;
+            rsts[n_rsts].dport = c->remote_port;
+            rsts[n_rsts].send_rst = (!c->close_after_flush && ep_out != 0);
+            n_rsts++;
+        }
+    }
+    pthread_mutex_unlock(&usb->lock);
+
+    for (int i = 0; i < n_rsts; i++) {
+        if (rsts[i].send_rst) {
+            (void)vphone_usb_int_mux_send_tcp_packet(
+                usb,
+                ep_out,
+                rsts[i].cli,
+                -1,
+                rsts[i].sport,
+                rsts[i].dport,
+                MUX_TCP_RST,
+                NULL,
+                0
+            );
+        }
+        pthread_mutex_lock(&usb->lock);
+        usbmux_client_t *c = rsts[i].cli;
+        if (c->active && c->rst_after_ack && c->local_port == rsts[i].sport && c->remote_port == rsts[i].dport) {
+            c->rst_after_ack = false;
+            c->close_after_flush = false;
+            c->pending_ack = false;
+            c->active = false;
+        }
+        pthread_mutex_unlock(&usb->lock);
+    }
 }
 
 static void usbmux_drain_pending_acks(vphone_usb_t *usb) {
@@ -158,6 +240,7 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
 
     while (!atomic_load(&usb->stop)) {
         usbmux_drain_pending_acks(usb);
+        usbmux_drain_pending_rsts(usb);
 
         struct pollfd pfds[2 + USBMUX_MAX_CLIENTS];
         int cli_map[USBMUX_MAX_CLIENTS];
@@ -180,9 +263,17 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
         int n_cli = 0;
         bool any_zero_wnd = false;
         bool any_pending_ack = false;
+        uint64_t next_rst_ns = 0;
         for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
             usbmux_client_t *c = &usb->usbmux_clients[i];
-            if (!c->active || c->fd < 0) continue;
+            if (!c->active) continue;
+            if (c->rst_after_ack) {
+                if (next_rst_ns == 0 || c->rst_deadline_ns < next_rst_ns) {
+                    next_rst_ns = c->rst_deadline_ns;
+                }
+                continue;
+            }
+            if (c->fd < 0) continue;
             if (c->pending_ack) {
                 any_pending_ack = true;
             }
@@ -246,6 +337,18 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
             zwp_backoff_ms = 2;
             zwp_next_ns = 0;
         }
+        if (next_rst_ns != 0) {
+            uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+            int rst_ms = 0;
+            if (now_ns < next_rst_ns) {
+                uint64_t rem_ms = ((next_rst_ns - now_ns) + 999999ULL) / 1000000ULL;
+                rst_ms = (rem_ms > 50ULL) ? 50 : (int)rem_ms;
+                if (rst_ms < 1) rst_ms = 1;
+            }
+            if (poll_timeout_ms < 0 || rst_ms < poll_timeout_ms) {
+                poll_timeout_ms = rst_ms;
+            }
+        }
         if (any_pending_ack) {
             poll_timeout_ms = 0;
         }
@@ -262,6 +365,7 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
         }
 
         usbmux_drain_pending_acks(usb);
+        usbmux_drain_pending_rsts(usb);
 
         if (any_zero_wnd) {
             uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
@@ -363,8 +467,12 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
                 }
             }
 
-            if ((rev & (POLLERR | POLLNVAL)) || ((rev & POLLHUP) && !(rev & POLLIN))) {
+            if (rev & (POLLERR | POLLNVAL)) {
                 usbmux_reset_and_close_client(usb, cli, cfd);
+                continue;
+            }
+            if ((rev & POLLHUP) && !(rev & POLLIN)) {
+                usbmux_eof_close_client(usb, cli, cfd);
                 continue;
             }
 
@@ -447,7 +555,10 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
                             usbmux_client_close_if_match(usb, cli, cfd);
                             break;
                         }
-                    } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                    } else if (n == 0) {
+                        usbmux_eof_close_client(usb, cli, cfd);
+                        break;
+                    } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
                         if (ep_out != 0) {
                             (void)vphone_usb_int_mux_send_tcp_packet(
                                 usb,

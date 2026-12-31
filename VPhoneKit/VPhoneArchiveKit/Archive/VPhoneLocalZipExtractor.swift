@@ -18,6 +18,7 @@ public enum VPhoneLocalZipExtractor {
     private struct Entry: Sendable {
         let name: String
         let targetPath: String
+        let relativeComponents: [String]
         let compressionMethod: UInt16
         let crc32: UInt32
         let compressedSize: UInt64
@@ -25,6 +26,12 @@ public enum VPhoneLocalZipExtractor {
         let localHeaderOffset: UInt64
         let mode: mode_t
         let isDirectory: Bool
+    }
+
+    private struct PlannedFile: Sendable {
+        let entry: Entry
+        let parentFD: Int32
+        let leafName: String
     }
 
     private static let storedChunkSize = 2 * 1024 * 1024
@@ -77,37 +84,91 @@ public enum VPhoneLocalZipExtractor {
             return false
         }
 
-        let fm = FileManager.default
-        var directories = Set<String>()
-        var files: [Entry] = []
-        files.reserveCapacity(parsed.count)
-
-        for entry in parsed {
-            if entry.isDirectory {
-                directories.insert(entry.targetPath)
-            } else {
-                let parent = (entry.targetPath as NSString).deletingLastPathComponent
-                if parent != destinationPath {
-                    directories.insert(parent)
-                }
-                files.append(entry)
+        let destFD = open(destinationPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard destFD >= 0 else {
+            throw VPhoneArchiveError.destinationNotWritable(destinationPath)
+        }
+        var dirFDs: [String: Int32] = ["": destFD]
+        defer {
+            for (_, dirFD) in dirFDs {
+                close(dirFD)
             }
         }
 
-        for dir in directories.sorted() {
-            if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
-            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func ensureDirectory(components: [String], memberName: String) throws -> Int32 {
+            var currentFD = destFD
+            var currentKey = ""
+            for component in components {
+                if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
+                let nextKey = currentKey.isEmpty ? component : "\(currentKey)/\(component)"
+                if let cached = dirFDs[nextKey] {
+                    currentFD = cached
+                    currentKey = nextKey
+                    continue
+                }
+                if mkdirat(currentFD, component, 0o755) != 0 && errno != EEXIST {
+                    let err = errno
+                    if err == ELOOP || err == ENOTDIR {
+                        throw VPhoneArchiveError.pathEscapesDestination(
+                            member: memberName,
+                            destination: destinationPath,
+                        )
+                    }
+                    throw VPhoneArchiveError.writeFailed(
+                        path: "\(destinationPath)/\(nextKey)",
+                        reason: String(cString: strerror(err)),
+                    )
+                }
+                let nextFD = openat(currentFD, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard nextFD >= 0 else {
+                    let err = errno
+                    if err == ELOOP || err == ENOTDIR {
+                        throw VPhoneArchiveError.pathEscapesDestination(
+                            member: memberName,
+                            destination: destinationPath,
+                        )
+                    }
+                    throw VPhoneArchiveError.writeFailed(
+                        path: "\(destinationPath)/\(nextKey)",
+                        reason: String(cString: strerror(err)),
+                    )
+                }
+                dirFDs[nextKey] = nextFD
+                currentFD = nextFD
+                currentKey = nextKey
+            }
+            return currentFD
         }
 
-        guard !files.isEmpty else { return true }
+        var plannedFiles: [PlannedFile] = []
+        plannedFiles.reserveCapacity(parsed.count)
+
+        for entry in parsed {
+            if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
+            if entry.isDirectory {
+                _ = try ensureDirectory(components: entry.relativeComponents, memberName: entry.name)
+            } else {
+                guard let leafName = entry.relativeComponents.last else {
+                    throw VPhoneArchiveError.pathEscapesDestination(
+                        member: entry.name,
+                        destination: destinationPath,
+                    )
+                }
+                let parentComponents = Array(entry.relativeComponents.dropLast())
+                let parentFD = try ensureDirectory(components: parentComponents, memberName: entry.name)
+                plannedFiles.append(PlannedFile(entry: entry, parentFD: parentFD, leafName: leafName))
+            }
+        }
+
+        guard !plannedFiles.isEmpty else { return true }
 
         // Largest-Processing-Time scheduling: start multi-GB DMGs & AEAs first
         // so one huge entry does not trail at the end after small files finish.
-        files.sort {
-            if $0.uncompressedSize != $1.uncompressedSize {
-                return $0.uncompressedSize > $1.uncompressedSize
+        plannedFiles.sort {
+            if $0.entry.uncompressedSize != $1.entry.uncompressedSize {
+                return $0.entry.uncompressedSize > $1.entry.uncompressedSize
             }
-            return $0.name < $1.name
+            return $0.entry.name < $1.entry.name
         }
 
         final class SharedState: @unchecked Sendable {
@@ -149,12 +210,12 @@ public enum VPhoneLocalZipExtractor {
             }
         }
 
-        let workerCount = min(files.count, min(8, max(2, ProcessInfo.processInfo.activeProcessorCount)))
+        let workerCount = min(plannedFiles.count, min(8, max(2, ProcessInfo.processInfo.activeProcessorCount)))
         let state = SharedState()
         let group = DispatchGroup()
         let queue = DispatchQueue.global(qos: .userInitiated)
         let archivePath = archive.path
-        let entries = files
+        let entries = plannedFiles
 
         for _ in 0 ..< workerCount {
             group.enter()
@@ -171,6 +232,7 @@ public enum VPhoneLocalZipExtractor {
                             fromFD: fd,
                             fileSize: fileSize,
                             archivePath: archivePath,
+                            destinationPath: destinationPath,
                             makeWritable: makeWritable,
                             isCancelled: { state.isStopped || (isCancelled?() == true) },
                         )
@@ -320,8 +382,8 @@ public enum VPhoneLocalZipExtractor {
                 continue
             }
 
-            // Encrypted entries or non-standard compression fall back to libarchive.
-            if (flags & 0x0001) != 0 {
+            // Encrypted, patched, or non-standard compression entries fall back to libarchive.
+            if (flags & (0x0001 | 0x0020 | 0x0040)) != 0 {
                 return nil
             }
             if method != 0 && method != 8 {
@@ -339,14 +401,17 @@ public enum VPhoneLocalZipExtractor {
             if isDir {
                 let trimmed = name.hasSuffix("/") ? String(name.dropLast()) : name
                 if trimmed.isEmpty { continue }
-                let targetPath = try validatedTargetPath(
+                let (targetPath, relativeComponents) = try validatedTargetPath(
                     member: name,
                     destination: destination,
                     destinationPath: destinationPath,
+                    allowDestinationRoot: true,
                 )
+                if relativeComponents.isEmpty { continue }
                 entries.append(Entry(
                     name: name,
                     targetPath: targetPath,
+                    relativeComponents: relativeComponents,
                     compressionMethod: method,
                     crc32: entryCRC,
                     compressedSize: compressed,
@@ -358,16 +423,18 @@ public enum VPhoneLocalZipExtractor {
                 continue
             }
 
-            let targetPath = try validatedTargetPath(
+            let (targetPath, relativeComponents) = try validatedTargetPath(
                 member: name,
                 destination: destination,
                 destinationPath: destinationPath,
+                allowDestinationRoot: false,
             )
             let permBits = mode_t(unixMode & 0o777)
             let mode: mode_t = (isUnix && permBits != 0) ? permBits : 0o644
             entries.append(Entry(
                 name: name,
                 targetPath: targetPath,
+                relativeComponents: relativeComponents,
                 compressionMethod: method,
                 crc32: entryCRC,
                 compressedSize: compressed,
@@ -385,33 +452,54 @@ public enum VPhoneLocalZipExtractor {
         member: String,
         destination: URL,
         destinationPath: String,
-    ) throws -> String {
-        guard !member.isEmpty, !member.hasPrefix("/") else {
+        allowDestinationRoot: Bool,
+    ) throws -> (targetPath: String, relativeComponents: [String]) {
+        guard !member.isEmpty, !member.hasPrefix("/"), !member.contains("\0") else {
             throw VPhoneArchiveError.pathEscapesDestination(
                 member: member,
                 destination: destinationPath,
             )
         }
         let targetPath = destination.appendingPathComponent(member).standardized.path
-        guard targetPath == destinationPath || targetPath.hasPrefix(destinationPath + "/") else {
+        if targetPath == destinationPath {
+            guard allowDestinationRoot else {
+                throw VPhoneArchiveError.pathEscapesDestination(
+                    member: member,
+                    destination: destinationPath,
+                )
+            }
+            return (targetPath, [])
+        }
+        let prefix = destinationPath == "/" ? "/" : destinationPath + "/"
+        guard targetPath.hasPrefix(prefix) else {
             throw VPhoneArchiveError.pathEscapesDestination(
                 member: member,
                 destination: destinationPath,
             )
         }
-        return targetPath
+        let relative = String(targetPath.dropFirst(prefix.count))
+        let components = relative.split(separator: "/").map(String.init)
+        guard !components.isEmpty else {
+            throw VPhoneArchiveError.pathEscapesDestination(
+                member: member,
+                destination: destinationPath,
+            )
+        }
+        return (targetPath, components)
     }
 
     // MARK: - Single File Extraction
 
     private static func extractFile(
-        _ entry: Entry,
+        _ planned: PlannedFile,
         fromFD srcFD: Int32,
         fileSize: UInt64,
         archivePath: String,
+        destinationPath: String,
         makeWritable: Bool,
         isCancelled: () -> Bool,
     ) throws {
+        let entry = planned.entry
         guard entry.localHeaderOffset + 30 <= fileSize,
               let lh = readExact(fd: srcFD, offset: entry.localHeaderOffset, count: 30),
               lh[0] == 0x50, lh[1] == 0x4B, lh[2] == 0x03, lh[3] == 0x04
@@ -433,15 +521,23 @@ public enum VPhoneLocalZipExtractor {
         }
 
         let fileMode: mode_t = makeWritable ? (entry.mode | 0o200) : entry.mode
-        let outFD = open(
-            entry.targetPath,
+        let outFD = openat(
+            planned.parentFD,
+            planned.leafName,
             O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
             fileMode,
         )
         guard outFD >= 0 else {
+            let err = errno
+            if err == ELOOP {
+                throw VPhoneArchiveError.pathEscapesDestination(
+                    member: entry.name,
+                    destination: destinationPath,
+                )
+            }
             throw VPhoneArchiveError.writeFailed(
                 path: entry.targetPath,
-                reason: String(cString: strerror(errno)),
+                reason: String(cString: strerror(err)),
             )
         }
         defer { close(outFD) }

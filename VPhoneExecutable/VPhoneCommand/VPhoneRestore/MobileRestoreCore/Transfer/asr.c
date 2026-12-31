@@ -58,7 +58,7 @@
 int asr_open_with_timeout(idevice_t device, asr_client_t* asr, uint16_t port)
 {
 	int i = 0;
-	int attempts = 30;
+	int attempts = 1200;
 	idevice_connection_t connection = NULL;
 	idevice_error_t device_error = IDEVICE_E_SUCCESS;
 
@@ -84,7 +84,7 @@ int asr_open_with_timeout(idevice_t device, asr_client_t* asr, uint16_t port)
 			return -1;
 		}
 
-		sleep(2);
+		usleep(50000);
 		logger(LL_VERBOSE, "Retrying connection...\n");
 	}
 

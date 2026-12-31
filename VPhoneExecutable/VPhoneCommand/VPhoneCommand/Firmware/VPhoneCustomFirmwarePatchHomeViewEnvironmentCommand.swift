@@ -14,7 +14,7 @@ struct VPhoneCustomFirmwarePatchHomeViewEnvironmentCommand: ParsableCommand {
     func run() throws {
         let chunks = try DyldSharedCacheChunkSet(directory: chunksDirectory, captureUndo: undo.captures)
         if let fact = try DyldSharedCacheHomeViewEnvironmentPatcher.missingService(in: chunks) {
-            if let line = FirmwareGuestPatchOutcome.notNeeded(fact).line { print(line) }
+            VPhoneCustomFirmwareDyldSharedCacheVerbs.report(.notNeeded(fact))
             return
         }
         let site = try DyldSharedCacheHomeViewEnvironmentPatcher.patch(in: chunks, dryRun: dryRun)

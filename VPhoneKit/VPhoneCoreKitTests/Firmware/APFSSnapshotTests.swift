@@ -183,6 +183,41 @@ struct APFSSnapshotTests {
     }
 
     @Test
+    func `renames records at non-16KiB-aligned 4KiB block offsets past sparse holes`() throws {
+        // On Apple Silicon (16 KiB VM pages), SEEK_DATA can land on an odd 4 KiB
+        // APFS block offset; mmap() requires page-aligned offsets.
+        let offsets = [
+            64 * 1024 * 1024 + VPhoneAPFSSnapshot.blockSize,
+            128 * 1024 * 1024 + 5 * VPhoneAPFSSnapshot.blockSize,
+        ]
+        let name = Self.snapshotName(hash: Self.validHash)
+        let url = try Self.write([])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let handle = try FileHandle(forWritingTo: url)
+        for (idx, off) in offsets.enumerated() {
+            try handle.seek(toOffset: UInt64(off))
+            try handle.write(contentsOf: Data(Self.makeValidBlock(payload: name, at: 100 + idx * 16)))
+        }
+        try handle.truncate(atOffset: 192 * 1024 * 1024)
+        try handle.close()
+
+        let report = try VPhoneAPFSSnapshot.rename(imageAt: url, log: { _ in })
+        #expect(report.blocks.map(\.blockOffset) == offsets)
+
+        let check = try FileHandle(forReadingFrom: url)
+        defer { try? check.close() }
+        for (idx, off) in offsets.enumerated() {
+            try check.seek(toOffset: UInt64(off))
+            let block = try #require(try check.read(upToCount: VPhoneAPFSSnapshot.blockSize))
+            let pos = 100 + idx * 16
+            #expect(String(decoding: block[pos ..< pos + 20], as: UTF8.self)
+                == VPhoneAPFSSnapshot.defaultNewPrefix)
+            #expect(block.withUnsafeBytes { VPhoneAPFSSnapshot.checksum($0) }
+                == block.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) })
+        }
+    }
+
+    @Test
     func `renames snapshot records on both sides of a 64 MiB scan window`() throws {
         let name = Self.snapshotName(hash: Self.validHash)
         let first = Self.makeValidBlock(payload: name, at: 100)

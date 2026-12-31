@@ -357,6 +357,10 @@ bool vphone_pci_set_ram_shared(vphone_pci_bus_t *bus, uint8_t *shared) {
 }
 
 void vphone_pci_destroy(vphone_pci_bus_t *bus) {
+    vphone_pci_destroy_ex(bus, false);
+}
+
+void vphone_pci_destroy_ex(vphone_pci_bus_t *bus, bool for_process_exit) {
     if (!bus) return;
     vphone_pci_resume_workers(bus);
     for (uint32_t s = 0; s < MAX_PCI_SLOTS; s++) {
@@ -435,6 +439,9 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         }
         dev->attached = false;
         pthread_mutex_destroy(&dev->lock);
+    }
+    if (for_process_exit) {
+        return;
     }
     if (bus->ram_shared) {
         (void)munmap(bus->ram_shared, (size_t)bus->dram_size);

@@ -579,12 +579,25 @@ public final class FirmwarePipeline {
 
         var items: [StageItem] = []
         var parallelWork: [(stageIndex: Int, item: PreparedItem)] = []
+        var newlyStashedURLs: [URL] = []
+        var committedStashes = Set<URL>()
+        var completedParallelLoop = false
+        defer {
+            if !completedParallelLoop {
+                for url in newlyStashedURLs where !committedStashes.contains(url) {
+                    discardStash(for: url)
+                }
+            }
+        }
 
         for component in components {
             if component.restorable, !component.patcherFactories.isEmpty, component.replacement == nil {
                 let baseDir = component.inRestoreDir ? restoreDir : vmDirectory
                 let fileURL = try findFile(in: baseDir, patterns: component.searchPatterns, label: component.name)
                 let (sourceURL, stashedNow) = try pristineInput(for: fileURL)
+                if stashedNow {
+                    newlyStashedURLs.append(fileURL)
+                }
                 let prepared = PreparedItem(
                     component: component,
                     fileURL: fileURL,
@@ -603,6 +616,7 @@ public final class FirmwarePipeline {
             for (_, item) in parallelWork where item.stashedNow {
                 discardStash(for: item.fileURL)
             }
+            completedParallelLoop = true
             return try patchComponentsSerial(components, restoreDir: restoreDir, plan: plan, judging: judging)
         }
 
@@ -703,9 +717,11 @@ public final class FirmwarePipeline {
                     } else {
                         log("  [=] unchanged, not rewritten")
                     }
+                    committedStashes.insert(fileURL)
                 } else {
                     try restorePristine(to: fileURL)
                     try loader.save(result.patchedData, to: fileURL)
+                    committedStashes.insert(fileURL)
                     log("  [+] saved")
                 }
                 allRecords.append(contentsOf: result.records)
@@ -714,6 +730,7 @@ public final class FirmwarePipeline {
                 try runSerialComponent(component, restoreDir: restoreDir, plan: plan, allRecords: &allRecords)
             }
         }
+        completedParallelLoop = true
 
         try judgePatches(
             of: judging ?? Set(components.compactMap { Self.firmwareComponent(named: $0.name) }),

@@ -299,6 +299,7 @@ struct SystemTrimTests {
         let disks = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: output)
         #expect(disks.wholeDisk == "disk8")
         #expect(disks.store == "disk8s1")
+        #expect(VPhoneGuestDiskLayout.attachedContainer(fromAttachOutput: output) == "disk9")
         // The container's lines first, as `hdiutil attach` printed them on
         // macOS 27, still give the image's own disk.
         let containerFirst = "/dev/disk9  \tApple_APFS_Container\n/dev/disk9s1\tApple_APFS_Volume\n"
@@ -306,6 +307,12 @@ struct SystemTrimTests {
         let reordered = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: containerFirst)
         #expect(reordered.wholeDisk == "disk8")
         #expect(reordered.store == "disk8s1")
+        #expect(VPhoneGuestDiskLayout.attachedContainer(fromAttachOutput: containerFirst) == "disk9")
+        // Ambiguous or missing container falls back to nil.
+        #expect(VPhoneGuestDiskLayout.attachedContainer(fromAttachOutput: "/dev/disk8s1\tApple_APFS\n") == nil)
+        #expect(VPhoneGuestDiskLayout.attachedContainer(
+            fromAttachOutput: "/dev/disk9\tApple_APFS_Container\n/dev/disk10\tApple_APFS_Container\n",
+        ) == nil)
         // Without the partition-scheme line the store's parent is the disk.
         #expect(VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: "/dev/disk8s1\tApple_APFS\n").wholeDisk == "disk8")
         #expect(VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: "").wholeDisk == nil)

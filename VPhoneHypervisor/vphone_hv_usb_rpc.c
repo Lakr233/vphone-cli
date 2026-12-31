@@ -266,7 +266,7 @@ static void *usb_rpc_client_thread(void *arg) {
 
     while (!atomic_load(&usb->stop)) {
         struct pollfd pfd = { .fd = cfd, .events = POLLIN };
-        int pr = poll(&pfd, 1, 250);
+        int pr = poll(&pfd, 1, 50);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;

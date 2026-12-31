@@ -195,6 +195,8 @@ typedef struct {
     size_t            out_cap;
     bool              close_after_flush;
     bool              pending_ack;
+    bool              rst_after_ack;
+    uint64_t          rst_deadline_ns;
 } usbmux_client_t;
 
 struct vphone_usb {

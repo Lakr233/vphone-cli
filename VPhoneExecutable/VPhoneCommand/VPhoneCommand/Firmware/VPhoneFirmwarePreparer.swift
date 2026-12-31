@@ -334,8 +334,9 @@ enum VPhoneFirmwarePreparer {
             do {
                 if fm.isExecutableFile(atPath: staged.path) {
                     print("[+] cryptexctl staged from cloudOS along with its GPU driver")
-                } else if fm.isExecutableFile(atPath: cached.path) {
-                    try VPhonePCCCryptexctl.stage(file: cached, into: phoneTree)
+                } else if fm.isExecutableFile(atPath: cached.path),
+                          (try? VPhonePCCCryptexctl.stage(file: cached, into: phoneTree)) != nil
+                {
                     print("[+] cryptexctl reused from cloudOS \(cloud.version) (\(cloud.build)) cache")
                 } else {
                     try materializeSkippedCloudOSImages(cloudSkippedPaths, from: cloud.file, into: cloudTree)
@@ -887,7 +888,7 @@ enum VPhoneFirmwarePreparer {
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
         }
-        if clonefile(source.path, destination.path, 0) == 0 {
+        if clonefile(source.path, destination.path, UInt32(CLONE_NOOWNERCOPY)) == 0 {
             return
         }
         if fm.fileExists(atPath: destination.path) {

@@ -353,6 +353,22 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         ownedCStrings.removeAll()
     }
 
+    /// Flushes all persistent disks, sockets, and child processes right before
+    /// immediate process termination (`_Exit`), skipping multi-GiB anonymous
+    /// `munmap` / `hv_vm_unmap` teardown that the OS kernel reclaims on exit.
+    func destroyForProcessExit() {
+        stop()
+        let sessionToDestroy = lifecycleLock.withLock { state -> SessionHandle? in
+            if state.destroyed { return nil }
+            state.destroyed = true
+            let s = state.session
+            state.session = nil
+            return s
+        }
+        guard let sessionToDestroy else { return }
+        vphone_hv_session_destroy_for_exit(sessionToDestroy.raw)
+    }
+
     /// What `vphone-hv` exits with when a remote disk lacks writes the guest
     /// was told are done, as the standalone hypervisor does.
     static let lostDiskWritesExitCode: Int32 = 3

@@ -405,6 +405,11 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
     while (usb->active_rpc_workers > 0) {
         pthread_cond_wait(&usb->rpc_workers_cv, &usb->lock);
     }
+    for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
+        if (usb->usbmux_clients[i].active && usb->usbmux_clients[i].fd >= 0) {
+            (void)shutdown(usb->usbmux_clients[i].fd, SHUT_RDWR);
+        }
+    }
     pthread_mutex_unlock(&usb->lock);
 
     if (usb->usbmuxd_thread_running) pthread_join(usb->usbmuxd_thread, NULL);

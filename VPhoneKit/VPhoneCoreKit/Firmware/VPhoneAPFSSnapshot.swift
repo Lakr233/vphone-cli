@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - VPhoneAPFSSnapshotError
 
@@ -78,17 +79,33 @@ public enum VPhoneAPFSSnapshot {
     /// getting it "right" would make every checksum wrong.
     public static func checksum(_ block: UnsafeRawBufferPointer) -> UInt64 {
         precondition(block.count == blockSize)
+        guard let base = block.baseAddress else { return 0 }
         var s1: UInt64 = 0
         var s2: UInt64 = 0
         let modulus: UInt64 = 0xFFFF_FFFF
-
-        var offset = 8
-        while offset < blockSize {
-            let word = UInt64(block.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-            s1 = (s1 + word) % modulus
-            s2 = (s2 + s1) % modulus
-            offset += 4
+        // Over 1,022 UInt32 words (4088 bytes), s1 <= 1022 * (2^32 - 1) ~ 4.39e12
+        // and s2 <= 522,753 * (2^32 - 1) ~ 2.25e15, both thousands of times below
+        // UInt64.max. Reducing once after the loop yields the exact same Fletcher-64.
+        let wordCount = (blockSize - 8) / 4
+        if (Int(bitPattern: base) & 3) == 0 {
+            let words = (base + 8).assumingMemoryBound(to: UInt32.self)
+            var i = 0
+            while i < wordCount {
+                s1 &+= UInt64(UInt32(littleEndian: words[i]))
+                s2 &+= s1
+                i &+= 1
+            }
+        } else {
+            var offset = 8
+            while offset < blockSize {
+                let word = UInt64(UInt32(littleEndian: block.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                s1 &+= word
+                s2 &+= s1
+                offset &+= 4
+            }
         }
+        s1 %= modulus
+        s2 %= modulus
 
         let c1 = modulus - ((s1 + s2) % modulus)
         let c2 = modulus - ((s1 + c1) % modulus)
@@ -233,37 +250,131 @@ public enum VPhoneAPFSSnapshot {
         // Only windows holding data are mapped. A 128 or 256 GB image has
         // under 10 GB written; scanning its holes faults in the rest as zero
         // pages for nothing, which is where large disks spent their time.
+        let mapAlign = max(blockSize, Int(getpagesize()))
         let windowSize = 64 * 1024 * 1024
+        var windows: [(offset: Int, count: Int)] = []
+        var offset = 0
+        var seekSupported = true
+        while offset < length {
+            if seekSupported {
+                let data = lseek(fd, off_t(offset), SEEK_DATA)
+                if data < 0 {
+                    if errno == ENXIO {
+                        break
+                    }
+                    // Volume cannot report holes (ExFAT, SMB); fall back to fixed windows.
+                    seekSupported = false
+                    continue
+                }
+                let dataStart = max(offset, (Int(data) / mapAlign) * mapAlign)
+                guard dataStart < length else { break }
+                let hole = lseek(fd, off_t(dataStart), SEEK_HOLE)
+                let dataEnd: Int
+                if hole < 0 {
+                    dataEnd = length
+                } else {
+                    let alignedEnd = ((Int(hole) + mapAlign - 1) / mapAlign) * mapAlign
+                    dataEnd = min(length, max(min(length, dataStart + mapAlign), alignedEnd))
+                }
+                var cursor = dataStart
+                while cursor < dataEnd {
+                    let count = min(windowSize, dataEnd - cursor)
+                    windows.append((offset: cursor, count: count))
+                    cursor += count
+                }
+                offset = dataEnd
+            } else {
+                let count = min(windowSize, length - offset)
+                windows.append((offset: offset, count: count))
+                offset += count
+            }
+        }
+
         var blocks: [(blockOffset: Int, offsetsInBlock: [Int])] = []
         var snapshotName: String?
-        var offset = 0
-        while offset < length {
-            let data = lseek(fd, off_t(offset), SEEK_DATA)
-            // ENXIO: nothing but hole from here to the end. Any other failure
-            // means the volume cannot report holes (ExFAT, SMB), so the
-            // window is scanned as before.
-            if data < 0, errno == ENXIO {
-                break
+        if windows.count <= 1 {
+            for window in windows {
+                guard let base = mmap(nil, window.count, PROT_READ, MAP_PRIVATE, fd, off_t(window.offset)),
+                      base != MAP_FAILED
+                else {
+                    throw VPhoneAPFSSnapshotError.cannotMap(url, errno: errno)
+                }
+                let part = scan(UnsafeRawBufferPointer(start: base, count: window.count))
+                _ = munmap(base, window.count)
+                if snapshotName == nil {
+                    snapshotName = part.snapshotName
+                }
+                blocks.append(contentsOf: part.blocks.map {
+                    (blockOffset: window.offset + $0.blockOffset, offsetsInBlock: $0.offsetsInBlock)
+                })
             }
-            if data >= 0, Int(data) >= offset + windowSize {
-                offset = Int(data) / windowSize * windowSize
-                continue
+        } else {
+            final class ScanParts: @unchecked Sendable {
+                private let lock = NSLock()
+                var reports: [Report?]
+                var firstErrno: Int32?
+
+                init(count: Int) {
+                    reports = Array(repeating: nil, count: count)
+                }
+
+                func setReport(_ report: Report, at index: Int) {
+                    lock.lock()
+                    reports[index] = report
+                    lock.unlock()
+                }
+
+                func setError(_ err: Int32) {
+                    lock.lock()
+                    if firstErrno == nil { firstErrno = err }
+                    lock.unlock()
+                }
+
+                var hasError: Bool {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    return firstErrno != nil
+                }
             }
-            let count = min(windowSize, length - offset)
-            guard let base = mmap(nil, count, PROT_READ, MAP_PRIVATE, fd, off_t(offset)),
-                  base != MAP_FAILED
-            else {
-                throw VPhoneAPFSSnapshotError.cannotMap(url, errno: errno)
+            let parts = ScanParts(count: windows.count)
+            let scanWindows = windows
+            let workerCount = min(8, scanWindows.count)
+            let nextIndex = OSAllocatedUnfairLock(initialState: 0)
+            DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+                while true {
+                    if parts.hasError { return }
+                    let idx: Int? = nextIndex.withLock { current in
+                        guard current < scanWindows.count else { return nil }
+                        let assigned = current
+                        current += 1
+                        return assigned
+                    }
+                    guard let idx else { return }
+                    let window = scanWindows[idx]
+                    guard let base = mmap(nil, window.count, PROT_READ, MAP_PRIVATE, fd, off_t(window.offset)),
+                          base != MAP_FAILED
+                    else {
+                        parts.setError(errno)
+                        return
+                    }
+                    let part = scan(UnsafeRawBufferPointer(start: base, count: window.count))
+                    _ = munmap(base, window.count)
+                    parts.setReport(part, at: idx)
+                }
             }
-            let part = scan(UnsafeRawBufferPointer(start: base, count: count))
-            if snapshotName == nil {
-                snapshotName = part.snapshotName
+            if let err = parts.firstErrno {
+                throw VPhoneAPFSSnapshotError.cannotMap(url, errno: err)
             }
-            blocks.append(contentsOf: part.blocks.map {
-                (blockOffset: offset + $0.blockOffset, offsetsInBlock: $0.offsetsInBlock)
-            })
-            _ = munmap(base, count)
-            offset += windowSize
+            for idx in 0 ..< scanWindows.count {
+                guard let part = parts.reports[idx] else { continue }
+                let winOffset = scanWindows[idx].offset
+                if snapshotName == nil {
+                    snapshotName = part.snapshotName
+                }
+                blocks.append(contentsOf: part.blocks.map {
+                    (blockOffset: winOffset + $0.blockOffset, offsetsInBlock: $0.offsetsInBlock)
+                })
+            }
         }
         let report = Report(snapshotName: snapshotName, blocks: blocks)
 

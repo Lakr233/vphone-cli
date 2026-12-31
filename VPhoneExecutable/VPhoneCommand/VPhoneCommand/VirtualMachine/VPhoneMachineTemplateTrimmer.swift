@@ -143,13 +143,19 @@ enum VPhoneMachineTemplateTrimmer {
         guard let store = disks.store, VPhoneGuestDiskLayout.isDeviceName(store) else {
             throw VPhoneSystemTrimError.layout("the image on \(whole) has no APFS partition")
         }
-        let info = try tool("/usr/sbin/diskutil", ["info", "-plist", store])
-        guard
-            let plist = try? PropertyListSerialization.propertyList(from: Data(info.utf8), format: nil) as? [String: Any],
-            let container = plist["APFSContainerReference"] as? String,
-            VPhoneGuestDiskLayout.isDeviceName(container)
-        else {
-            throw VPhoneSystemTrimError.layout("\(store) is not an APFS physical store")
+        let container: String
+        if let direct = VPhoneGuestDiskLayout.attachedContainer(fromAttachOutput: attached) {
+            container = direct
+        } else {
+            let info = try tool("/usr/sbin/diskutil", ["info", "-plist", store])
+            guard
+                let plist = try? PropertyListSerialization.propertyList(from: Data(info.utf8), format: nil) as? [String: Any],
+                let resolved = plist["APFSContainerReference"] as? String,
+                VPhoneGuestDiskLayout.isDeviceName(resolved)
+            else {
+                throw VPhoneSystemTrimError.layout("\(store) is not an APFS physical store")
+            }
+            container = resolved
         }
         let system = try VPhoneGuestDiskLayout.systemVolume(ofContainer: container, physicalStore: store) {
             try Data(tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container]).utf8)
@@ -163,15 +169,19 @@ enum VPhoneMachineTemplateTrimmer {
                 _ = try? tool("/usr/sbin/diskutil", ["unmount", "force", mountPoint.path])
             }
         }
-        // Every descriptor on the volume lives in this scope, so none holds
-        // it busy when the deferred unmount runs.
-        do {
-            let root = try VPhoneConfinedDirectory.pin(absolutePath: work.path).mountedVolume("system")
-            guard try root.mountedFrom() == "/dev/\(system)" else {
-                throw VPhoneSystemTrimError.layout("\(mountPoint.path) is not /dev/\(system)")
+        // Every descriptor on the volume lives in this autoreleasepool scope, so
+        // none holds it busy when the deferred unmount and eject run.
+        var outcome: Result<T, any Error>!
+        autoreleasepool {
+            outcome = Result {
+                let root = try VPhoneConfinedDirectory.pin(absolutePath: work.path).mountedVolume("system")
+                guard try root.mountedFrom() == "/dev/\(system)" else {
+                    throw VPhoneSystemTrimError.layout("\(mountPoint.path) is not /dev/\(system)")
+                }
+                return try body(root)
             }
-            return try body(root)
         }
+        return try outcome.get()
     }
 
     /// `diskutil eject`, and when that fails (a volume still busy), a forced

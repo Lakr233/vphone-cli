@@ -161,8 +161,10 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         // stdio); it is intentionally not gated on verbosity. run() also hands
         // the terminal to the child, which is what lets Ctrl-C reach the guest.
         defer {
-            do { try VPhoneShaderCache.checkpoint(machineDirectory: bundle.url) }
-            catch { fputs("warning: could not save shader cache: \(error)\n", stderr) }
+            if !dfu {
+                do { try VPhoneShaderCache.checkpoint(machineDirectory: bundle.url) }
+                catch { fputs("warning: could not save shader cache: \(error)\n", stderr) }
+            }
         }
         throw try ExitCode(launcher.run(args, cwd: bundle.url))
     }
@@ -235,7 +237,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         var status: Int32?
         let outcome = VPhoneGuestWait.run(
             budget: .seconds(timeoutSeconds),
-            pollInterval: 1,
+            pollInterval: 0.05,
             pingWithin: { VPhoneControlSocket.pingAny(in: bundle.url, within: $0) },
             exited: {
                 if status == nil { status = VPhoneDetachedProcess.exitStatus(pid: pid) }
@@ -316,8 +318,8 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
     // control socket and launch lock, so about 3 s plus the time of up to 31
     // lookups, each a scan of the process table. Reaping completes well under
     // a second; the rest is headroom.
-    private static let releaseWaitSleeps = 30
-    private static let releaseWaitInterval: TimeInterval = 0.1
+    private static let releaseWaitSleeps = 100
+    private static let releaseWaitInterval: TimeInterval = 0.03
 
     func run() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
@@ -383,9 +385,11 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
             close(fd)
             return true
         }()
-        var waited = 0
+        var waited: TimeInterval = 0
+        var didVsockShutdown = false
         if !controlLive, case let .success(fd) = VPhoneUnixSocket.connect(to: vsockPath) {
             close(fd)
+            didVsockShutdown = true
             print("\(name): requesting guest shutdown via vphoned")
             _ = try? VPhoneControlSocket.rpcVsock(
                 "system.shutdown",
@@ -393,26 +397,37 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
                 socketPath: vsockPath,
                 timeout: 5,
             )
-            let shutdownBudget = min(timeout, 15)
-            while waited < shutdownBudget, !remaining().machine.isEmpty {
-                Thread.sleep(forTimeInterval: 1)
-                waited += 1
+            let shutdownDeadline = Date().addingTimeInterval(TimeInterval(min(timeout, 15)))
+            let vsockStart = Date()
+            while Date() < shutdownDeadline, !remaining().machine.isEmpty {
+                Thread.sleep(forTimeInterval: 0.2)
             }
+            waited = Date().timeIntervalSince(vsockStart)
         }
 
-        let afterShutdown = remaining().machine
+        let afterShutdown = didVsockShutdown
+            ? remaining().machine
+            : Array(Set(virtualMachines + initial.machine.map(\.pid))).sorted()
         if !afterShutdown.isEmpty {
             // Without a VM process of this config (one started some other way),
             // only the VM processes holding the disk are left to ask.
-            let currentVMs = VPhoneGuestProcesses.virtualMachinePIDs(config: bundle.configURL)
+            let currentVMs = didVsockShutdown
+                ? VPhoneGuestProcesses.virtualMachinePIDs(config: bundle.configURL)
+                : virtualMachines
             let asked = currentVMs.isEmpty ? afterShutdown : currentVMs
             print("\(name): sending SIGINT to \(asked.map(String.init).joined(separator: ", "))")
             for pid in asked {
                 kill(pid, SIGINT)
             }
-            while waited < timeout, !remaining().machine.isEmpty {
-                Thread.sleep(forTimeInterval: 1)
-                waited += 1
+            let sigintDeadline = Date().addingTimeInterval(max(0, TimeInterval(timeout) - waited))
+            while Date() < sigintDeadline {
+                if !asked.contains(where: { kill($0, 0) == 0 || errno == EPERM }) {
+                    break
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            while Date() < sigintDeadline, !remaining().machine.isEmpty {
+                Thread.sleep(forTimeInterval: 0.1)
             }
         }
         let (survivors, others) = remaining()

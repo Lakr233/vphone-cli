@@ -62,7 +62,7 @@ void recovery_client_free(struct idevicerestore_client_t* client)
 int recovery_client_new(struct idevicerestore_client_t* client)
 {
 	int i = 0;
-	int attempts = 20;
+	int attempts = 800;
 	irecv_client_t recovery = NULL;
 	irecv_error_t recovery_error = IRECV_E_UNKNOWN_ERROR;
 
@@ -86,7 +86,7 @@ int recovery_client_new(struct idevicerestore_client_t* client)
 			return -1;
 		}
 
-		sleep(4);
+		usleep(100000);
 		logger(LL_DEBUG, "Retrying connection...\n");
 	}
 
@@ -486,7 +486,7 @@ int recovery_send_ramdisk(struct idevicerestore_client_t* client, plist_t build_
 		return -1;
 	}
 
-	sleep(2);
+	usleep(50000);
 
 	return 0;
 }

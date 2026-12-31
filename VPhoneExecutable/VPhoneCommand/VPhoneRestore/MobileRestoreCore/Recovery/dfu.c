@@ -639,7 +639,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
 		}
 
 		if (client->mode == MODE_RECOVERY) {
-			sleep(1);
+			usleep(50000);
 			if (irecv_send_command_breq(client->dfu->client, "go", 1) != IRECV_E_SUCCESS) {
 				mutex_unlock(&client->device_event_mutex);
 				logger(LL_ERROR, "Unable to execute iBEC\n");

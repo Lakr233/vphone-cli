@@ -265,7 +265,9 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
                 }
                 if (payload_len > 0) {
                     c->rx_seq += payload_len;
-                    (void)vphone_usb_int_usbmux_client_queue_bytes_locked(c, payload, payload_len);
+                    if (c->fd >= 0) {
+                        (void)vphone_usb_int_usbmux_client_queue_bytes_locked(c, payload, payload_len);
+                    }
                     c->pending_ack = true;
                     need_wakeup = true;
                 }
