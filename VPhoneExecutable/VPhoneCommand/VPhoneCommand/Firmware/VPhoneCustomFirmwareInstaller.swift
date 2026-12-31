@@ -5006,22 +5006,42 @@ struct VPhoneCustomFirmwareInstaller {
         } else {
             linkList = nil
         }
-        if identifier == FirmwareGuestSystemPatchSet.otaUserland || identifier == FirmwareGuestSystemPatchSet.homePodOTAUserland {
+        let fullUpdate = identifier == FirmwareGuestSystemPatchSet.otaUserland
+        var plan = [VPhoneOTAArchive.PayloadChunk]()
+        let started = ContinuousClock.now
+        if fullUpdate || identifier == FirmwareGuestSystemPatchSet.homePodOTAUserland {
             // Root extracts only pinned private copies. Reject traversal and
             // any later member beneath an archive-created symlink first.
             guard let linkList else {
                 throw ValidationError("The full OTA has no links.txt. Stage the complete OTA before installing.")
             }
-            try VPhoneOTAArchive.validatePayloadPaths(chunks.map { work.file($0) }, hardLinks: linkList)
+            plan = try VPhoneOTAArchive.validatePayloadPaths(chunks.map { work.file($0) }, hardLinks: linkList)
         }
         print("  [*] \(identifier): replacing the System volume with \(chunks.count) OTA payload chunks")
         for entry in try system.entries() {
             _ = try system.removeItem(entry)
         }
         let root = try system.path
+        if fullUpdate {
+            let extraction = ContinuousClock.now
+            let volume = try? URL(fileURLWithPath: root).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
+            // Reconstruct ownership serially below. No worker mutates the ledger.
+            try VPhoneOTAArchive.extractPayload(plan, parallel: caseSensitive) { chunk in
+                var args = ["extract", "-t", "4", "-wt", "4", "-d", root, "-i", chunk.url.path]
+                if chunk.useLZFSE { args += ["-afsc", "lzfse"] }
+                let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/bin/aa"), args)
+                guard result.succeeded else {
+                    throw ValidationError("aa failed for \(chunk.url.lastPathComponent) (\(result.exitCode)): \(result.stderr)")
+                }
+            }
+            print("  [+] OTA validation and cleanup \(started.duration(to: extraction)), extraction \(extraction.duration(to: .now)), parallel: \(caseSensitive), LZFSE chunks: \(plan.filter(\.useLZFSE).count)")
+        }
         for chunk in chunks {
             let chunkURL = work.file(chunk)
-            _ = try tool("/usr/bin/aa", ["extract", "-d", root, "-i", chunkURL.path])
+            if !fullUpdate {
+                _ = try tool("/usr/bin/aa", ["extract", "-d", root, "-i", chunkURL.path])
+            }
             if let ledger = system.ownershipLedger {
                 try recordArchiveMetadata(from: chunkURL, into: ledger, system: system)
             }
