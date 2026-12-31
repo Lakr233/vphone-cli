@@ -260,7 +260,7 @@ enum LogicTests {
         let passwdForm = "root:*:0:0:System Administrator:/var/root:/bin/sh\n"
         let skipped = GuestLoginShellRule.rewritingLoginShells(passwdForm)
         expectEqual(skipped.changed, [], "a seven-field passwd line is not an entry")
-        expectEqual(skipped.text == passwdForm, true, "and it is returned as it came in")
+        expect(skipped.text == passwdForm, "and it is returned as it came in")
     }
 
     /// Account database freshness and self-healing when the guest clock lags.
