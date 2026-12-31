@@ -49,7 +49,7 @@ whose Setup Assistant was skipped has it off. `location.services` reads the
 switch (`{enabled}`) and, with `enabled`, sets it through
 `+[CLLocationManager setLocationServicesEnabled:]` (entitlement
 `com.apple.locationd.authorizeapplications`), polls up to 2 s for the state to
-reach the request, and returns it; otherwise it fails with `operation_failed`.
+reach the request, and returns it; otherwise it fails with `unavailable`.
 
 Past that check, `location.set` is IcliKit's `simulateLocation`: it sends locationd's
 `CLSimulationManager` the sequence Xcode uses (`stopLocationSimulation`,
