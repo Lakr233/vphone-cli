@@ -299,6 +299,12 @@ void vp_hinge_reading_publish(double angleDegrees, int hingeState);
 /// Whether the device tree node at `path` (an `IODeviceTree:` path) has the
 /// property `name`, whatever its value.
 bool vp_device_tree_has_property(const char * _Nonnull path, const char * _Nonnull name);
+/// Whether the device tree node at `path` has a `CFData` or `CFString` property
+/// `name` whose bytes begin with `prefix`.
+bool vp_device_tree_property_has_prefix(
+    const char * _Nonnull path,
+    const char * _Nonnull name,
+    const char * _Nonnull prefix);
 
 /// Every display-ish IOService object the guest published, with its small
 /// properties: what the display stack bound, for the foldable display work.

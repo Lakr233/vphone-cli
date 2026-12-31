@@ -574,6 +574,29 @@ enum LogicTests {
         )
         expectEqual(GuestMobileGestaltAnswers.cachedMainScreenPitch(in: Data("half a fi".utf8)), nil, "corrupt plist")
         expectEqual(GuestMobileGestaltAnswers.cachedMainScreenPitch(in: noExtra), nil, "missing CacheExtra")
+
+        for leaked in [
+            "syscfg",
+            "syscfg/RMd#/0x20",
+            "syscfg/Regn/0x20,zeroes/0x20",
+            "syscfg-mismatch/Mod#/0x20",
+            "macaddr/wifiaddr,syscfg/WMac/6",
+            "zeroes/0x20",
+        ] {
+            expect(
+                GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(in: cache(["k": leaked])),
+                "detects leaked template '\(leaked)'",
+            )
+        }
+        expect(
+            !GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(
+                in: cache(["D0cJ8r7U5zve6uA6QbOiLA": "VPHONE01", "zHeENZu+wbg7PUprwNwBWg": "LL/A", "h63QSdBCiT/z0WU6rdQv6Q": "LL"]),
+            ),
+            "clean model/region strings pass",
+        )
+        expect(!GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(in: original), "clean binary/bool entries pass")
+        expect(!GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(in: Data("half a fi".utf8)), "corrupt plist returns false")
+        expect(!GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(in: noExtra), "missing CacheExtra returns false")
     }
 
     static func locationServicesOffError() {

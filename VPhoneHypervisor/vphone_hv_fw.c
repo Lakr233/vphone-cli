@@ -2,6 +2,7 @@
 #include "vphone_hv.h"
 
 #include <compression.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <mach-o/loader.h>
 #include <stdio.h>
@@ -382,7 +383,7 @@ static vphone_dt_node_t *parse_dt_rec(const uint8_t *buf, size_t len, size_t *of
         n->props[i].name[31] = '\0';
         memcpy(&plen, buf + *off + 32, 4);
         *off += 36;
-        uint32_t rl = plen & 0x7fffffffU;
+        uint32_t rl = plen & 0x0fffffffU;
         size_t pad = (size_t)VPHONE_ALIGN4(rl);
         if (pad > len - *off) { vphone_dt_free(n); return NULL; }
         set_prop_bytes(&n->props[i], buf + *off, rl, (plen & 0x80000000U) != 0);
@@ -580,12 +581,194 @@ void vphone_dt_relocate_gic(vphone_dt_node_t *root, uint64_t gicd_base, uint64_t
     for (uint32_t i = 0; i < root->nchildren; i++) vphone_dt_relocate_gic(&root->children[i], gicd_base, gicr_base);
 }
 
-void vphone_dt_sanitize_templates(vphone_dt_node_t *node) {
-    if (!node) return;
-    for (uint32_t i = 0; i < node->nprops; i++) {
-        if (node->props[i].is_tpl && node->props[i].len == 12) node->props[i].name[0] = 0x5f;
+static bool parse_tpl_u32(const char *s, uint32_t *out) {
+    if (!s || s[0] < '0' || s[0] > '9') return false;
+    errno = 0;
+    char *end = NULL;
+    unsigned long v = strtoul(s, &end, 0);
+    if (errno != 0 || !end || *end != '\0' || v > (1UL << 20)) return false;
+    *out = (uint32_t)v;
+    return true;
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool lookup_synth_syscfg(const uint8_t *sv_buf, size_t sv_len, const char tag[4],
+                                const uint8_t **out_data, uint32_t *out_len) {
+    if (!sv_buf) return false;
+    static const struct { char tag[4]; size_t off; } str_entries[] = {
+        { {'S', 'r', 'N', 'm'}, 0x500U },
+        { {'R', 'e', 'g', 'n'}, 0x520U },
+        { {'M', 'o', 'd', '#'}, 0x540U },
+    };
+    for (size_t i = 0; i < sizeof(str_entries) / sizeof(str_entries[0]); i++) {
+        if (memcmp(tag, str_entries[i].tag, 4) == 0) {
+            if (sv_len < str_entries[i].off + 32U) return false;
+            const char *s = (const char *)(sv_buf + str_entries[i].off);
+            size_t n = strnlen(s, 32U);
+            if (n == 0) return false;
+            *out_data = (const uint8_t *)s;
+            *out_len = (uint32_t)n;
+            return true;
+        }
     }
-    for (uint32_t i = 0; i < node->nchildren; i++) vphone_dt_sanitize_templates(&node->children[i]);
+    static const struct { char tag[4]; size_t off; } mac_entries[] = {
+        { {'E', 'M', 'a', 'c'}, 0x040U },
+        { {'E', 'M', 'c', '2'}, 0x048U },
+        { {'W', 'M', 'a', 'c'}, 0x050U },
+        { {'B', 'M', 'a', 'c'}, 0x058U },
+    };
+    for (size_t i = 0; i < sizeof(mac_entries) / sizeof(mac_entries[0]); i++) {
+        if (memcmp(tag, mac_entries[i].tag, 4) == 0) {
+            if (sv_len < mac_entries[i].off + 8U) return false;
+            const uint8_t *slot = sv_buf + mac_entries[i].off;
+            bool non_zero = false;
+            for (size_t b = 0; b < 8U; b++) {
+                if (slot[b] != 0) { non_zero = true; break; }
+            }
+            if (!non_zero) return false;
+            *out_data = slot;
+            *out_len = 6U;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool write_resolved_prop(dt_prop_t *p, const void *src, uint32_t copy_len, uint32_t total_len) {
+    if (copy_len > total_len) return false;
+    uint8_t *buf = calloc(1U, (size_t)total_len + 1U);
+    if (!buf) return false;
+    if (copy_len && src) memcpy(buf, src, copy_len);
+    free(p->val);
+    p->val = buf;
+    p->len = total_len;
+    p->is_tpl = false;
+    return true;
+}
+
+static bool resolve_dt_template_prop(dt_prop_t *p, const uint8_t *sv_buf, size_t sv_len) {
+    if (!p->val) return false;
+    size_t slen = strnlen((const char *)p->val, p->len);
+    char stack_buf[512];
+    char *heap_buf = NULL;
+    char *expr = stack_buf;
+    if (slen >= sizeof(stack_buf)) {
+        heap_buf = malloc(slen + 1U);
+        if (!heap_buf) return false;
+        expr = heap_buf;
+    }
+    if (slen) memcpy(expr, p->val, slen);
+    expr[slen] = '\0';
+
+    bool resolved = false;
+    char *cur = expr;
+    while (cur && !resolved) {
+        char *comma = strchr(cur, ',');
+        if (comma) *comma = '\0';
+        char *next = comma ? (comma + 1) : NULL;
+
+        if (strncmp(cur, "syscfg/", 7) == 0) {
+            const char *rest = cur + 7;
+            const char *slash = strchr(rest, '/');
+            size_t key_len = slash ? (size_t)(slash - rest) : strlen(rest);
+            const uint8_t *sdata = NULL;
+            uint32_t sdlen = 0;
+            if (key_len == 4U && lookup_synth_syscfg(sv_buf, sv_len, rest, &sdata, &sdlen)) {
+                uint32_t total_len = sdlen;
+                uint32_t copy_len = sdlen;
+                bool ok = true;
+                if (slash) {
+                    ok = parse_tpl_u32(slash + 1, &total_len);
+                    copy_len = sdlen < total_len ? sdlen : total_len;
+                }
+                if (ok) resolved = write_resolved_prop(p, sdata, copy_len, total_len);
+            }
+        } else if (strncmp(cur, "syscfg-mismatch/", 16) == 0 || strncmp(cur, "macaddr/", 8) == 0) {
+            /* No mismatched syscfg keys or NVRAM MAC overrides on direct boot. */
+        } else if (strncmp(cur, "zeroes/", 7) == 0) {
+            uint32_t total_len = 0;
+            if (parse_tpl_u32(cur + 7, &total_len))
+                resolved = write_resolved_prop(p, NULL, 0U, total_len);
+        } else if (strncmp(cur, "string/", 7) == 0) {
+            char *rest = cur + 7;
+            char *slash = strchr(rest, '/');
+            if (slash) {
+                *slash = '\0';
+                uint32_t total_len = 0;
+                const char *lit = slash + 1;
+                size_t lit_len = strlen(lit);
+                if (parse_tpl_u32(rest, &total_len) && lit_len <= total_len)
+                    resolved = write_resolved_prop(p, lit, (uint32_t)lit_len, total_len);
+            }
+        } else if (strncmp(cur, "hex/", 4) == 0) {
+            const char *rest = cur + 4;
+            const char *slash = strchr(rest, '/');
+            size_t hex_chars = slash ? (size_t)(slash - rest) : strlen(rest);
+            if ((hex_chars & 1U) == 0U && (hex_chars / 2U) <= (1U << 20)) {
+                uint32_t nbytes = (uint32_t)(hex_chars / 2U);
+                uint32_t total_len = nbytes;
+                bool ok = true;
+                if (slash) {
+                    uint32_t opt_len = 0;
+                    ok = parse_tpl_u32(slash + 1, &opt_len) && (opt_len == 0U || opt_len >= nbytes);
+                    if (ok && opt_len > nbytes) total_len = opt_len;
+                }
+                if (ok) {
+                    uint8_t *decoded = calloc(1U, (size_t)total_len + 1U);
+                    if (decoded) {
+                        bool hex_ok = true;
+                        for (uint32_t j = 0; j < nbytes; j++) {
+                            int hi = hex_nibble(rest[j * 2U]);
+                            int lo = hex_nibble(rest[j * 2U + 1U]);
+                            if (hi < 0 || lo < 0) { hex_ok = false; break; }
+                            decoded[j] = (uint8_t)((hi << 4) | lo);
+                        }
+                        if (hex_ok) {
+                            free(p->val);
+                            p->val = decoded;
+                            p->len = total_len;
+                            p->is_tpl = false;
+                            resolved = true;
+                        } else {
+                            free(decoded);
+                        }
+                    }
+                }
+            }
+        }
+        cur = next;
+    }
+
+    free(heap_buf);
+    return resolved;
+}
+
+void vphone_dt_resolve_templates(vphone_dt_node_t *node, const uint8_t *sv_buf, size_t sv_len) {
+    if (!node) return;
+    uint32_t i = 0;
+    while (i < node->nprops) {
+        if (!node->props[i].is_tpl || resolve_dt_template_prop(&node->props[i], sv_buf, sv_len)) {
+            i++;
+        } else {
+            free(node->props[i].val);
+            if (i + 1U < node->nprops)
+                memmove(&node->props[i], &node->props[i + 1U],
+                        (node->nprops - i - 1U) * sizeof(dt_prop_t));
+            node->nprops--;
+        }
+    }
+    for (uint32_t c = 0; c < node->nchildren; c++)
+        vphone_dt_resolve_templates(&node->children[c], sv_buf, sv_len);
+}
+
+void vphone_dt_sanitize_templates(vphone_dt_node_t *node) {
+    vphone_dt_resolve_templates(node, NULL, 0U);
 }
 
 static void serialize_dt_rec(const vphone_dt_node_t *n, uint8_t *out, size_t *off) {
@@ -594,8 +777,9 @@ static void serialize_dt_rec(const vphone_dt_node_t *n, uint8_t *out, size_t *of
     for (uint32_t i = 0; i < n->nprops; i++) {
         size_t al = (size_t)VPHONE_ALIGN4(n->props[i].len);
         if (out) {
+            uint32_t raw_len = (n->props[i].len & 0x7fffffffU) | (n->props[i].is_tpl ? 0x80000000U : 0U);
             memcpy(out + *off, n->props[i].name, 32);
-            memcpy(out + *off + 32, &n->props[i].len, 4);
+            memcpy(out + *off + 32, &raw_len, 4);
             if (n->props[i].len) memcpy(out + *off + 36, n->props[i].val, n->props[i].len);
             if (al > n->props[i].len) memset(out + *off + 36 + n->props[i].len, 0, al - n->props[i].len);
         }
