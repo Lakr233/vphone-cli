@@ -48,6 +48,23 @@ private enum VPhoneHTTPLimits { case rpc, probe, agentUpdate }
 
     var pendingHealth: CheckedContinuation<Void, Never>?
     var delayHealth = false
+
+    struct GuestRPCFailure: Error, @unchecked Sendable {
+        let body: [String: Any]
+        var message: String { body["message"] as? String ?? "" }
+    }
+
+    var refusal: Error?
+    var directories: [String: [[String: Any]]] = [:]
+    var moves: [String] = []
+
+    private func rpc(_: String, params _: [String: Any], limits _: VPhoneHTTPLimits) async throws -> [String: Any] {
+        if let refusal { throw refusal }
+        return [:]
+    }
+
+    func listFiles(path: String) async throws -> [[String: Any]] { directories[path] ?? [] }
+    func renameFile(from: String, to: String) async throws { moves += [from, to] }
     var pendingRotation: CheckedContinuation<Void, Never>?
     var delayRotation = false
 

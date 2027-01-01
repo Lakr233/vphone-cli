@@ -23,6 +23,44 @@ import Foundation
                 failed += 1
             }
         }
+        let root = "/var/root/Library/Caches"
+        let cache = root + "/vphoned"
+        func row(_ name: String, _ type: String, link: Bool = false) -> [String: Any] {
+            ["name": name, "type": type, "is_symlink": link]
+        }
+        let directory = row("vphoned", "dir")
+        let database = row("Cache.db", "file")
+        let refusal = OrientationControl.GuestRPCFailure(body: [
+            "code": "invalid_operation", "message": "Could not install update",
+        ])
+        let update = OrientationControl()
+        update.directories = [root: [directory], cache: [database, row("fsCachedData", "dir")]]
+        do {
+            try await update.applyAgentUpdate(hash: "test")
+            check("successful install leaves cache alone", update.moves.isEmpty)
+            update.refusal = refusal
+            try await update.applyAgentUpdate(hash: "test")
+            check("preserves cache for next probe", update.moves == [cache, cache + ".urlcache"])
+        } catch { check("unexpected update error", false) }
+
+        for (name, siblings, entries, error) in [
+            ("existing backup", [directory, row("vphoned.urlcache", "dir")], [database], refusal as Error),
+            ("linked directory", [row("vphoned", "dir", link: true)], [database], refusal),
+            ("linked database", [directory], [row("Cache.db", "file", link: true)], refusal),
+            ("unknown file", [directory], [database, row("notes", "file")], refusal),
+            ("empty directory", [directory], [], refusal),
+            ("installed binary", [row("vphoned", "file")], [database], refusal),
+            ("lost connection", [directory], [database], OrientationControl.ControlError.notConnected),
+        ] {
+            let control = OrientationControl()
+            control.refusal = error
+            control.directories = [root: siblings, cache: entries]
+            do {
+                try await control.applyAgentUpdate(hash: "test")
+                check(name, false)
+            } catch { check(name, control.moves.isEmpty) }
+        }
+
         let touch = OrientationControl()
         touch.guestCapabilities = ["touch"]
         check("disconnected guest cannot take Hypervisor touches", !touch.supportsGuestTouch)
