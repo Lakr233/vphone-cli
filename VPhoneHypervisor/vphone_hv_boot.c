@@ -2232,7 +2232,9 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         vphone_hv_set_err(err_buf, err_cap, "DeviceTree parse failed");
         return false;
     }
-    vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus); vphone_dt_remove_child(root, "vram");
+    vphone_dt_resolve_templates(root, vphone_hv_g_sv_buf, sizeof(vphone_hv_g_sv_buf));
+    vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus);
+    vphone_dt_remove_child(root, "vram");
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen");
     /* Rebuild iBoot's long OS version handoff even when the code came from AOT.
      * Use the selected kernel, never a sidecar manifest for a raw override.

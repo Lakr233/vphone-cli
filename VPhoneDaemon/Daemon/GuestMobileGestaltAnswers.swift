@@ -61,6 +61,24 @@ enum GuestMobileGestaltAnswers {
         return pitch
     }
 
+    /// Whether `CacheExtra` still holds an unresolved Apple DeviceTree template
+    /// string (for example `syscfg/RMd#/0x20`, `syscfg/Regn/0x20,zeroes/0x20`,
+    /// or the `RegionCode` `"syscfg"` derived from splitting `RegionInfo` at
+    /// `'/'`).
+    static func hasUnresolvedDeviceTreeTemplate(in cache: Data) -> Bool {
+        guard let plist = try? PropertyListSerialization.propertyList(from: cache, format: nil) as? [String: Any],
+              let extra = plist["CacheExtra"] as? [String: Any]
+        else { return false }
+        return extra.values.contains { value in
+            guard let text = value as? String else { return false }
+            return text == "syscfg"
+                || text.hasPrefix("syscfg/")
+                || text.hasPrefix("syscfg-mismatch/")
+                || text.hasPrefix("macaddr/")
+                || text.hasPrefix("zeroes/")
+        }
+    }
+
     /// `cache` with every key of `answers` answering yes in `CacheExtra`; the
     /// rest of the cache is kept as it is.
     static func answeringYes(_ answers: [String], in cache: Data) -> Update {

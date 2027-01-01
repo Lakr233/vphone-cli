@@ -741,6 +741,33 @@ bool vp_device_tree_has_property(const char *path, const char *name) {
     return value != NULL;
 }
 
+bool vp_device_tree_property_has_prefix(const char *path, const char *name, const char *prefix) {
+    if (!path || !name || !prefix) return false;
+    size_t prefixLen = strlen(prefix);
+    io_registry_entry_t entry = IORegistryEntryFromPath(kIOMainPortDefault, path);
+    if (entry == MACH_PORT_NULL) return false;
+    CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
+    CFTypeRef value = key ? IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0) : NULL;
+    if (key) CFRelease(key);
+    IOObjectRelease(entry);
+    bool match = false;
+    if (value) {
+        if (CFGetTypeID(value) == CFDataGetTypeID()) {
+            CFIndex len = CFDataGetLength((CFDataRef)value);
+            const UInt8 *bytes = CFDataGetBytePtr((CFDataRef)value);
+            match = bytes != NULL && len >= 0 && (size_t)len >= prefixLen && memcmp(bytes, prefix, prefixLen) == 0;
+        } else if (CFGetTypeID(value) == CFStringGetTypeID()) {
+            CFStringRef prefixStr = CFStringCreateWithCString(kCFAllocatorDefault, prefix, kCFStringEncodingUTF8);
+            if (prefixStr) {
+                match = CFStringHasPrefix((CFStringRef)value, prefixStr);
+                CFRelease(prefixStr);
+            }
+        }
+        CFRelease(value);
+    }
+    return match;
+}
+
 uint32_t vp_main_display_dot_pitch(void) {
     typedef kern_return_t (*GetMainDisplayFn)(void **);
     typedef kern_return_t (*GetDotPitchFn)(void *, uint32_t *);

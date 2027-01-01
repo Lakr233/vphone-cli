@@ -3,8 +3,9 @@ import Foundation
 import VphonedNative
 
 /// Drops libMobileGestalt's cache when it is older than the device tree the
-/// guest booted or when its cached main-screen pitch disagrees with the live
-/// display.
+/// guest booted, when it holds unresolved device-tree template strings that the
+/// running host has already fixed, or when its cached main-screen pitch
+/// disagrees with the live display.
 ///
 /// libMobileGestalt works most of its answers out from the device tree and
 /// display driver, and at first boot it writes them to a cache on the Data
@@ -67,9 +68,15 @@ enum GuestMobileGestaltCache {
         } else {
             NSLog("vphoned: MobileGestalt cache: found %ld device trees in %@, skipped device tree age check", trees.count, preboot)
         }
+        guard let data = FileManager.default.contents(atPath: cachePath) else { return }
+        if GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate(in: data),
+           !liveTreeHasUnresolvedTemplates()
+        {
+            dropCache(reason: "MobileGestalt cache holds unresolved device-tree template strings")
+            return
+        }
         let livePitch = vp_main_display_dot_pitch()
         if livePitch > 0,
-           let data = FileManager.default.contents(atPath: cachePath),
            let cachedPitch = GuestMobileGestaltAnswers.cachedMainScreenPitch(in: data),
            cachedPitch != livePitch
         {
@@ -81,6 +88,13 @@ enum GuestMobileGestaltCache {
                 ),
             )
         }
+    }
+
+    private static func liveTreeHasUnresolvedTemplates() -> Bool {
+        vp_device_tree_property_has_prefix("IODeviceTree:/", "region-info", "syscfg/")
+            || vp_device_tree_property_has_prefix("IODeviceTree:/", "model-number", "syscfg/")
+            || vp_device_tree_property_has_prefix("IODeviceTree:/", "regulatory-model-number", "syscfg/")
+            || vp_device_tree_property_has_prefix("IODeviceTree:/chosen", "software-bundle-version", "syscfg/")
     }
 
     private static func dropCache(reason: String) {

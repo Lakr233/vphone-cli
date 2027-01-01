@@ -2,6 +2,87 @@
 
 # Device identity
 
+## Direct-boot device-tree template resolution (2026-12-31)
+
+**Symptom.** Settings → General → About (`Model Number`) on direct-booted 3.x
+guests displayed `syscfg/Mod#/0x20,zeroes/0x20syscfg/Regn/0x20,zeroes/0x20`.
+`libMobileGestalt` also cached poisoned answers in
+`com.apple.MobileGestalt.plist` (`CacheExtra`): `RegionCode = "syscfg"`
+(splitting `RegionInfo` before `'/'`), `RegulatoryModelNumber = "syscfg/RMd#/0x20"`,
+`SoftwareBundleVersion = "syscfg/SBVr/0x10,zeroes/0x10"`, and
+`yK+xavymRGZ3xWc1tb8XDg = "syscfg/Regn/0x20,zeroes/0x20"`.
+
+**Cause.** Apple flattened DeviceTrees mark template properties with bit 31
+(`0x80000000`) in the 32-bit length/flags word (`length = plen & 0x0fffffff`).
+Under direct boot (`vphone_hv_boot_load_direct_fw`), `vphone_dt_sanitize_templates`
+previously only renamed 12-byte template properties (`name[0] = '_'`) and cleared
+bit 31 on serialization, leaving every template whose length was not 12 bytes
+(`model-number`, `region-info`, `regulatory-model-number`, `mlb-serial-number`,
+`config-number`, `/chosen/software-bundle-version`, `/chosen/software-behavior`,
+`mac-address-*`, `local-mac-address`) as raw template DSL ASCII text in
+`IODeviceTree`.
+
+**Reveal procedure (`iBEC.vresearch101.RELEASE.im4p`, 24C101).** String
+cross-references to `"synth_syscfg"` (`0x0b7c74`), `"syscfg/"` (`0x0b7f31`),
+`"syscfg-mismatch/"` (`0x0b7f39`), `"macaddr/"` (`0x0b7f4a`), `"zeroes/"`
+(`0x0b7f53`), `"string/"` (`0x0b7f5b`), and `"hex/"` (`0x0b7f63`) establish
+iBoot's behavior:
+
+1. `0x1cfc0..0x1d268` constructs `synth_syscfg` from the platform configuration
+   page (`vphone_hv_g_sv_buf`, already populated by
+   `vphone_hv_populate_platform_cfg` at the start of
+   `vphone_hv_boot_load_direct_fw`): 32-byte strings at `+0x500` (`SrNm`),
+   `+0x520` (`Regn`, `"LL/A"`), and `+0x540` (`Mod#`, `"VPHONE01"`), plus
+   6-byte MAC addresses at `+0x040/+0x048/+0x050/+0x058` (`EMac`, `EMc2`,
+   `WMac`, `BMac`) when the 8-byte slot is non-zero.
+2. `0x4a40c..0x4a8ac` and `0x4c3b8..0x4c658` evaluate each template property's
+   comma-separated clauses left-to-right (`syscfg/<4CC>[/<len>]`,
+   `syscfg-mismatch/<4CC>[/<len>]`, `macaddr/<var>`, `zeroes/<len>`,
+   `string/<len>/<lit>`, `hex/<hex>[/<len>]`), clearing the template bit on the
+   first match and **removing** the property from the node (`nprops--`) when no
+   clause matches.
+
+**Host and guest fix.** This is an iBoot handoff correction in `vphone-hv`, with
+no firmware binary patch or preset change:
+
+- `vphone_dt_resolve_templates` (`VPhoneHypervisor/vphone_hv_fw.c`, called from
+  `vphone_hv_boot_load_direct_fw` with `vphone_hv_g_sv_buf`) implements the
+  6-operator template evaluator and removes unresolved template properties
+  instead of renaming 12-byte templates to `'_'`. `/device-tree/model-number`
+  resolves to 32-byte zero-padded `"VPHONE01"`, `/device-tree/region-info` to
+  32-byte zero-padded `"LL/A"` (`Model Number` = `VPHONE01LL/A`, `RegionCode` =
+  `"LL"`), `/device-tree/regulatory-model-number` is removed (`nil`), and
+  zeroes-fallback properties (`config-number`, `mlb-serial-number`,
+  `software-bundle-version`, `software-behavior`, `local-mac-address`) evaluate
+  to zero bytes. Covered by `VPhoneHypervisor/Tests/DeviceTreeTemplateTests.c`
+  (`make -C VPhoneHypervisor test-dt-templates`).
+- To self-heal existing guests that already cached leaked template strings on
+  their Data volume, `GuestMobileGestaltCache.dropIfStaleOnStartup`
+  (`VPhoneDaemon/Daemon/GuestMobileGestaltCache.swift`) drops
+  `com.apple.MobileGestalt.plist` once when `CacheExtra` still holds a template
+  string (`GuestMobileGestaltAnswers.hasUnresolvedDeviceTreeTemplate`) and none
+  of the four template-backed properties in live `IODeviceTree`
+  (`region-info`, `model-number`, `regulatory-model-number`, and
+  `/chosen/software-bundle-version`) start with `"syscfg/"`
+  (`vp_device_tree_property_has_prefix`).
+
+**Validation (2026-12-31, Apple M5 Pro Mac17,9, macOS 27.3.1 26C91).**
+Tested on an existing `iPad16,1` guest (`ipad-mini`, iPadOS 27.3.1 `24C101` on
+cloudOS 27.2 `24B115`) upgraded from `3.6.1-local.53ec19be` to the fixed bundle
+(`3.6.1-local.ad3f72be`, `policy = passed`, `preflight = passed`):
+
+| Check | Before (`3.6.1-local.53ec19be`) | After (`3.6.1-local.ad3f72be`, 2 cold boots) |
+| --- | --- | --- |
+| Settings → General → About `ProductModel` | `syscfg/Mod#/0x20,zeroes/0x20syscfg/Regn/0x20,zeroes/0x20` | `VPHONE01LL/A` |
+| `MobileGestalt` `RegionCode` (`h63QSdBCiT/z0WU6rdQv6Q`) | `"syscfg"` | `"LL"` |
+| `MobileGestalt` `RegulatoryModelNumber` (`97JDvERpVwO+GHtthIh7hA`) | `"syscfg/RMd#/0x20"` | absent (`nil`) |
+| `MobileGestalt` `SoftwareBundleVersion` (`DViRIxZ/ZwO007CLcEYvZw`) | `"syscfg/SBVr/0x10,zeroes/0x10"` | `""` |
+| `MobileGestalt` `yK+xavymRGZ3xWc1tb8XDg` | `"syscfg/Regn/0x20,zeroes/0x20"` | `"LL/A"` |
+| `MobileGestalt` leaked template count | 4 | 0 (dropped once on boot 1, rebuilt clean on boot 2 without re-dropping) |
+
+Other guest families (iPhone, watchOS, tvOS, visionOS, HomePod, HomeView) were
+not cold-booted in this pass.
+
 ## iPhone product type for apps (2026-12-25)
 
 `system-apps-cfw-product_type` in Guest System, for iPhone guests that do not
